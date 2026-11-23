@@ -17,7 +17,7 @@
 3. 点击 Run 运行 iPhone 应用。
 4. 若要预览 Apple Watch 端，在 Xcode 中选择配对的 Watch Simulator；先运行 iPhone 应用以同步演示提醒。
 
-项目使用 SwiftUI、WatchConnectivity 与固定版本的 MLX Swift 依赖，目标为 iOS 17 与 watchOS 10。Xcode 会解析运行库；Qwen3 权重通过应用主动下载或 Files 导入，不进入安装包。真机运行时需在 Xcode 中配置 Apple 开发者签名。
+项目使用 SwiftUI、WatchConnectivity 与固定版本的 MLX Swift 依赖，目标为 iOS 17 与 watchOS 10。Xcode 会解析运行库；Qwen3-ASR 和说话人模型由打包脚本准备并放入安装包。真机运行时需在 Xcode 中配置 Apple 开发者签名。
 
 若当前没有 Mac，也可在浏览器中直接打开 Preview/index.html 查看并交互浏览四个 iPhone 页面。
 
@@ -31,7 +31,7 @@
 
 ## 当前实现
 
-- 设置：唯一中文名称的多模型配置、安全凭据、当前表单测试；任务对话与总结独立引用，智能查找跟随对话，外部调用按功能授权。预置不含密钥的博查 `deepseek-v4-flash` 测试配置。
+- 设置：语音转写使用内置 Qwen3-ASR；文字功能默认使用在线 DeepSeek 配置，API Key 保存在安全存储中。
 - 录音分析：iPhone 与 Watch 录音、转写、分析；两端都能把新片段补录到已有录音。Watch 录音结束后通过 WatchConnectivity 自动回传，传输成功后清理 Watch 源文件。
 - 任务：独立新建/编辑页（AI 对话与属性表单）、完整任务属性、本地草稿与版本、列表/网格、查找过滤、详情/依赖图、回收站、今日助手和系统通知；Watch 精简版查看待办、今日任务、最近完成及概要，支持手动同步和离线缓存。
 
@@ -39,4 +39,10 @@
 
 ## 当前限制
 
-当前工作区为 Windows，不能在这里执行 MLX 或运行 Apple 模拟器。规则测试与完整编译通过 macOS Actions 检查；推理准确率、速度、通知呈现与手表后台同步仍须真机验证。本轮语音使用系统离线识别；图片仅提供明确选择的本机 OCR，完整照片场景理解和 WhisperKit 尚未接入。设置支持本机 Qwen3、局域网兼容服务与三种远程文字协议；默认本机不变。完整视觉/WhisperKit 模板目前禁用，其他服务商真实 API 与手机设置交互仍需真机验证。
+录音使用内置 Qwen3-ASR 分段转写并缓存。图片使用本机 OCR。说话人区分使用 pyannote 分段与 ERes2NetV2 声纹模型；人数自动识别可能有误，20 秒转写片段内多人交替说话时，文字可能归错人。模型推理、长时间录音、通知与手表同步需要在真机验证。
+
+## 当前模型与录音
+
+任务可在全局和日历视角间切换，日历按所选日期展示执行记录，并沿用搜索与筛选。录音过程中音频持续写入文件，不再按时长或文件大小自动结束。
+
+打包工作流通过 `scripts/prepare_recorder_models.py` 校验并打包 Qwen3-ASR 和 Qwen3-ForcedAligner。直接使用 Xcode 构建前也需先运行该脚本。语音转写默认使用内置 Qwen3-ASR，文字功能默认使用在线 DeepSeek 配置；请在设置中填写可用服务的 API Key。录音时约 8～12 秒分段识别，分别缓存文字与说话人区间。检测到约 3 秒的连续安静时整理文字接缝。暂停后复用已缓存的文字，并在 iPhone 真机上用 Qwen3-ForcedAligner 对齐说话人时间轴。

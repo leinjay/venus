@@ -74,7 +74,6 @@ final class WatchRecordingStore: ObservableObject {
                     self.seconds = Int(recorder.currentTime)
                     recorder.updateMeters()
                     self.level = min(1, max(0, (Double(recorder.averagePower(forChannel: 0)) + 55) / 55))
-                    if self.seconds >= 1800 { self.stop(using: reminderStore); return }
                 }
             }
         } catch {

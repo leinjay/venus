@@ -1,0 +1,80 @@
+import XCTest
+@testable import VenusChatCore
+
+final class ChatMarkdownTests: XCTestCase {
+    func testHeadingsEmphasisLinksAndParagraphsCopyAsRenderedText() {
+        let document = ChatMarkdownDocument("# 项目计划\n\n这是 **重点**、*强调*、~~删除~~和[链接](https://example.com)。\n\n下一段。")
+        XCTAssertEqual(document.plainText, "项目计划\n\n这是 重点、强调、删除和链接。\n\n下一段。")
+        XCTAssertTrue(document.text.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertTrue(document.text.runs.contains { $0.link == URL(string: "https://example.com") })
+    }
+
+    func testOrderedAndNestedListsKeepReadableStructure() {
+        let document = ChatMarkdownDocument("3. 第三项\n4. 第四项\n   - 子项 **重点**\n   - 另一项\n5. 第五项")
+        XCTAssertEqual(document.plainText, "3. 第三项\n4. 第四项\n  • 子项 重点\n  • 另一项\n5. 第五项")
+    }
+
+    func testCodeKeepsLiteralMarkdownAndIndentation() {
+        let document = ChatMarkdownDocument("代码 `a * b`\n\n```swift\nlet text = \"**原文**\"\n  print(text)\n```\n\n结束")
+        XCTAssertEqual(document.plainText, "代码 a * b\n\nlet text = \"**原文**\"\n  print(text)\n\n结束")
+    }
+
+    func testTablesUseTabsAndNewlinesInsteadOfMarkdownDelimiters() {
+        let document = ChatMarkdownDocument("| 名称 | 结果 |\n| --- | --- |\n| **任务** | 完成 |\n| 录音 | 待办 |")
+        XCTAssertEqual(document.plainText, "名称\t结果\n任务\t完成\n录音\t待办")
+    }
+
+    func testPlainTextLineBreaksUnicodeEscapesAndPartialReply() {
+        XCTAssertEqual(ChatMarkdownDocument("第一行\n第二行👩🏽‍💻\n\n第三段").plainText, "第一行\n第二行👩🏽‍💻\n\n第三段")
+        XCTAssertEqual(ChatMarkdownDocument(#"\*原文\* 和 **尚未结束"#).plainText, "*原文* 和 **尚未结束")
+        XCTAssertEqual(ChatMarkdownDocument("").plainText, "")
+    }
+
+    func testCopyDoesNotIncludeQuotesOrHiddenLinkDestinations() {
+        XCTAssertEqual(ChatMarkdownDocument("> 引用 **重点**\n\n[说明](https://example.com/private)").plainText, "引用 重点\n\n说明")
+    }
+
+    func testStreamRevealPreservesVisiblePrefixAcrossPackets() {
+        var buffer = ChatTextRevealBuffer()
+        buffer.update("我们慢慢整理今天的任务", immediately: false)
+        buffer.advance()
+        let first = buffer.visible
+        XCTAssertFalse(first.isEmpty)
+        XCTAssertNotEqual(first, buffer.target)
+        buffer.update("我们慢慢整理今天的任务，先安排出门。", immediately: false)
+        XCTAssertEqual(buffer.visible, first)
+        while buffer.pending {
+            let previous = buffer.visible
+            buffer.advance()
+            XCTAssertTrue(buffer.visible.hasPrefix(previous))
+        }
+        XCTAssertEqual(buffer.visible, "我们慢慢整理今天的任务，先安排出门。")
+    }
+
+    func testRevealNeverSplitsEmojiAndFlushesCorrectionsAndStop() {
+        var buffer = ChatTextRevealBuffer()
+        buffer.update("👩🏽‍💻🇨🇳今天准备开会", immediately: false)
+        buffer.advance()
+        XCTAssertEqual(buffer.visible, "👩🏽‍💻🇨🇳")
+        buffer.update("更正后的内容", immediately: false)
+        XCTAssertEqual(buffer.visible, "更正后的内容")
+        buffer.update("更正后的内容以及最后收到的部分", immediately: false)
+        XCTAssertTrue(buffer.pending)
+        buffer.update(buffer.target, immediately: true)
+        XCTAssertFalse(buffer.pending)
+        buffer.reset()
+        XCTAssertEqual(buffer.visible, "")
+        XCTAssertEqual(buffer.target, "")
+    }
+
+    func testLongBurstCatchesUpWithoutDroppingText() {
+        var buffer = ChatTextRevealBuffer()
+        let text = String(repeating: "中文👩🏽‍💻", count: 600)
+        buffer.update(text, immediately: false)
+        var frames = 0
+        while buffer.pending && frames < 60 { buffer.advance(); frames += 1 }
+        XCTAssertFalse(buffer.pending)
+        XCTAssertEqual(buffer.visible, text)
+        XCTAssertLessThan(frames, 60)
+    }
+}

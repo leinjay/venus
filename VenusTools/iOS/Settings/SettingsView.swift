@@ -3,6 +3,10 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
+    @AppStorage("diagnostics.localModels.enabled") private var diagnosticsEnabled = true
+    @State private var exportingDiagnostics = false
+    @State private var diagnosticsDocument = LocalModelLogDocument(data: Data())
+    @State private var diagnosticsError: String?
     @ObservedObject private var registry = ModelRegistry.shared
     @EnvironmentObject private var navigation: AppNavigation
     var body: some View {
@@ -25,12 +29,25 @@ struct SettingsView: View {
                 Section {
                     NavigationLink(value: SettingsRoute.models) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Label("模型列表", systemImage: "cpu")
+                            Text("模型列表")
                             Text("\(registry.configurations.count) 个具名配置 · 供各工具引用").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     NavigationLink("使用列表") { ModelBindingsView() }
-                } footer: { Text("默认使用手机本机模型。局域网或第三方模型需自行配置，并按功能确认发送范围。") }
+                } footer: { Text("任务对话和今日总结使用阿里云模型，可分别选择。语音使用内置 Qwen3-ASR 1.7B。") }
+                Section {
+                    Toggle("记录本地模型诊断日志", isOn: $diagnosticsEnabled)
+                    Button("导出诊断日志") {
+                        do {
+                            let retained = try LocalModelDiagnostics.cleanAndRead()
+                            let data = retained.isEmpty ? Data("暂无本地模型诊断记录。\n".utf8) : retained
+                            diagnosticsDocument = LocalModelLogDocument(data: data)
+                            exportingDiagnostics = true
+                        } catch { diagnosticsError = "读取诊断日志失败：\(error.localizedDescription)" }
+                    }
+                } header: { Text("诊断") } footer: {
+                    Text("记录本地模型的操作、时间、错误类型和代码位置，不记录录音、转写内容、提示词或密钥。日志保留一个月，最多约 256 KB；打开应用或导出时清理过期记录。")
+                }
                 if let error = registry.storageError { Section { Text(error).foregroundStyle(.red) } }
             }.navigationTitle("设置")
                 .navigationDestination(for: SettingsRoute.self) { _ in ModelListView() }
@@ -38,7 +55,22 @@ struct SettingsView: View {
         .onChange(of: navigation.settingsPath) { _, path in
             if path.isEmpty && navigation.returnTab != nil { navigation.returnFromSettings() }
         }
+        .fileExporter(isPresented: $exportingDiagnostics, document: diagnosticsDocument,
+                      contentType: .plainText, defaultFilename: "Venus本地模型诊断日志") { result in
+            if case .failure(let error) = result { diagnosticsError = "导出失败：\(error.localizedDescription)" }
+        }
+        .alert("诊断日志", isPresented: Binding(get: { diagnosticsError != nil }, set: { if !$0 { diagnosticsError = nil } })) {
+            Button("好", role: .cancel) { diagnosticsError = nil }
+        } message: { Text(diagnosticsError ?? "") }
     }
+}
+
+private struct LocalModelLogDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
 struct ModelListView: View {
@@ -57,19 +89,25 @@ struct ModelListView: View {
     var body: some View {
         List {
             Section {
-                NavigationLink("添加模型") { ModelConfigurationEditor() }
                 NavigationLink("使用列表") { ModelBindingsView() }
                 Button("导入加密初始化文件") { importer = true }
             }
             Section("模型列表") {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Apple Speech").font(.headline)
-                    Text("离线 · 语音 · 大小由系统管理").font(.caption).foregroundStyle(AppTheme.pine)
-                }
                 if registry.configurations.isEmpty { Text("添加第一个具名配置，工具即可按名称选择。") }
                 ForEach(registry.configurations.filter { !($0.execution == .onDevice && $0.modelID == "mlx-community/Qwen2-VL-2B-Instruct-4bit") }) { config in
                     if ModelConfiguration.localSpeechIDs.contains(config.modelID) {
                         OfflineSpeechModelRow(config: config)
+                    } else if AliyunModels.contains(config.id) {
+                        NavigationLink {
+                            ScrollView { AliyunUsageCard(configuration: config).padding() }
+                                .navigationTitle(config.name).navigationBarTitleDisplayMode(.inline)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(config.name).font(.headline)
+                                Text(config.modelID).font(.caption).foregroundStyle(.secondary)
+                                Text(registry.status(config)).font(.caption).foregroundStyle(AppTheme.pine)
+                            }.padding(.vertical, 4)
+                        }.padding(.vertical, 4)
                     } else {
                     NavigationLink { ModelConfigurationEditor(configuration: config) } label: {
                         VStack(alignment: .leading, spacing: 5) {
@@ -113,7 +151,7 @@ struct ModelListView: View {
             }
             .sheet(isPresented: $importSheet, onDismiss: { importData = nil; importPassword = "" }) {
                 NavigationStack { Form {
-                    Text("此文件用于本次私人初始化。导入后密钥只写入手机 Keychain，不改变任何工具的模型选择或外发授权。")
+                    Text("此文件用于本次私人初始化。导入后密钥只写入手机 Keychain，不改变任何工具的模型选择。")
                     SecureField("初始化口令", text: $importPassword).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("解密并导入") {
                         do {
@@ -159,9 +197,8 @@ struct ModelBindingsView: View {
     var body: some View {
         List {
             Section { ModelBindingPanel(purpose: .dialogue); ModelBindingPanel(purpose: .summary); ModelBindingPanel(purpose: .search); ModelBindingPanel(purpose: .transcription); ModelBindingPanel(purpose: .recordingSummary); ModelBindingPanel(purpose: .recordingTranscription) }
-            Section { Text("模型改名后引用保持有效；禁用、删除或调用参数变更后，旧请求会停止。配置测试仅使用固定样本，不代表已授权发送任务。").font(.caption).foregroundStyle(.secondary) }
+            Section { Text("模型改名后引用保持有效；禁用、删除或调用参数变更后，旧请求会停止。配置测试仅使用固定样本。").font(.caption).foregroundStyle(.secondary) }
         }.navigationTitle("使用列表")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { NavigationLink { ModelListView() } label: { Image(systemName: "cpu") }.accessibilityLabel("模型配置") } }
     }
 }
 
@@ -218,14 +255,18 @@ struct ModelBindingPanel: View {
     @ObservedObject private var registry = ModelRegistry.shared
     @ObservedObject private var speechModels = OfflineSpeechModels.shared
     @ObservedObject private var localModel = LocalQwenService.shared
-    @State private var consent = false
     @State private var error: String?
     private var selected: ModelConfiguration? { registry.selected(purpose) }
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(purpose.title + "模型").font(.headline)
-            if purpose == .search { Text("跟随 AI 对话：\(selected?.name ?? "未配置")").font(.subheadline) }
-            else {
+            if purpose == .transcription || purpose == .recordingTranscription {
+                Text("Qwen3-ASR 1.7B · 本机离线转写").font(.subheadline)
+            } else if purpose == .search { Text("跟随 AI 对话：\(selected?.name ?? "未配置")").font(.subheadline) }
+            else if AliyunModels.isTaskPurpose(purpose) {
+                AliyunModelControl(purpose: purpose)
+                if let selected { AliyunUsageCard(configuration: selected) }
+            } else {
                 Picker("模型", selection: Binding(get: { selected?.id }, set: { id in
                     do { try registry.bind(id, to: purpose) } catch { self.error = error.localizedDescription }
                 })) {
@@ -245,35 +286,83 @@ struct ModelBindingPanel: View {
                 Text("\(config.execution.title) · \(registry.status(config))").font(.caption).foregroundStyle(.secondary)
                 if config.execution != .onDevice {
                     Text("目标：\(config.destination)").font(.caption).textSelection(.enabled)
-                    if registry.authorized(purpose, config: config) {
-                        Button(role: .destructive) { do { try registry.setAuthorization(false, purpose: purpose) } catch { self.error = error.localizedDescription } } label: {
-                            Text("撤回本功能外发授权")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .font(.caption).buttonStyle(.borderless)
-                    } else {
-                        Button { consent = true } label: {
-                            Label("查看并确认发送范围", systemImage: "hand.raised")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .font(.caption.weight(.semibold)).foregroundStyle(AppTheme.pine).buttonStyle(.borderless)
-                    }
+
                 }
-            }
-            if (purpose == .transcription || purpose == .recordingTranscription) && selected == nil {
-                Text(purpose == .transcription
-                     ? "任务语音默认使用手机本机离线识别；也可添加音频转写服务并单独授权。"
-                     : "录音默认使用手机本机离线识别；也可添加音频转写服务，录音外发需单独授权。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             Button("管理模型配置") { if let onManage { onManage() } else { navigation.openModels() } }
                 .font(.caption).buttonStyle(.borderless)
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
         }.padding(.vertical, 6)
-            .confirmationDialog("允许\(purpose.title)发送到 \(selected?.name ?? "")（\(selected?.destination ?? "")）？", isPresented: $consent, titleVisibility: .visible) {
-                Button("允许本功能使用此配置") { do { try registry.setAuthorization(true, purpose: purpose) } catch { self.error = error.localizedDescription } }
-            } message: { Text(purpose.disclosure + "\n服务费用和数据保留由服务商决定。修改目标、模型或协议后需重新确认。") }
+
+    }
+}
+
+/// Also shown beside each conversation's input so switching needs no settings trip.
+struct AliyunModelControl: View {
+    let purpose: ModelPurpose
+    @ObservedObject private var registry = ModelRegistry.shared
+    @State private var showingUsage = false
+    @State private var error: String?
+    private var selected: ModelConfiguration? { registry.selected(purpose) }
+    var body: some View {
+        HStack(spacing: 12) {
+            Menu {
+                ForEach(AliyunModels.models) { model in
+                    Button {
+                        do { try registry.bind(model.id, to: purpose) }
+                        catch { self.error = error.localizedDescription }
+                    } label: {
+                        if selected?.id == model.id {
+                            Label(model.title + (model.directSupply ? " · 阿里直供" : ""), systemImage: "checkmark")
+                        } else { Text(model.title + (model.directSupply ? " · 阿里直供" : "")) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                    Text(AliyunModels.models.first { $0.id == selected?.id }?.title ?? "选择阿里云模型")
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.font(.caption.weight(.medium)).foregroundStyle(AppTheme.pine)
+            }.accessibilityLabel(purpose.title + "模型：" + (selected?.name ?? "未选择"))
+            Spacer(minLength: 0)
+            Button { showingUsage = true } label: {
+                Image(systemName: "chart.bar.xaxis").foregroundStyle(AppTheme.pine).padding(8)
+                    .background(AppTheme.sage, in: Capsule())
+            }.buttonStyle(.plain).accessibilityLabel("查看模型用量")
+                .popover(isPresented: $showingUsage) {
+                    if let selected {
+                        AliyunUsageCard(configuration: selected).padding(20).frame(idealWidth: 340)
+                            .presentationCompactAdaptation(.popover)
+                    }
+                }
+        }
+        .alert("切换模型失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("好") { error = nil }
+        } message: { Text(error ?? "") }
+    }
+}
+
+struct AliyunUsageCard: View {
+    let configuration: ModelConfiguration
+    @ObservedObject private var registry = ModelRegistry.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("剩余用量（免费）", systemImage: "chart.line.uptrend.xyaxis").foregroundStyle(AppTheme.secondary)
+                Spacer()
+                Link("详情 ↗", destination: AliyunModels.consoleURL).font(.caption)
+            }
+            Text("需在阿里云控制台查看").font(.subheadline)
+            Text("API Key 无法查询免费余量；详情中可查看实际剩余量和有效期。")
+                .font(.caption).foregroundStyle(AppTheme.secondary)
+            Divider()
+            Text(configuration.name).font(.caption.weight(.medium))
+            if let usage = registry.usage(for: configuration) {
+                Text("本机累计使用 \(usage.total.formatted()) Token").font(.subheadline.monospacedDigit())
+                Text("输入 \(usage.input.formatted()) · 输出 \(usage.output.formatted())").font(.caption.monospacedDigit()).foregroundStyle(AppTheme.secondary)
+            } else { Text("本机暂无用量记录").font(.caption).foregroundStyle(AppTheme.secondary) }
+            Text("仅统计此设备收到的调用用量，不代表账户余量；中断或未返回用量的请求可能未计入。")
+                .font(.caption2).foregroundStyle(AppTheme.secondary)
+        }.padding(14).background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
     }
 }

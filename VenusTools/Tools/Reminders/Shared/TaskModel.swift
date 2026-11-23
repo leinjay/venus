@@ -307,6 +307,70 @@ struct TaskConversationArchive {
     }
 }
 
+/// Feed the same conversation back to the model, including early instructions.
+/// Long histories keep early excerpts plus the most recent complete turns.
+enum TaskConversationMemory {
+    static func context(_ messages: [TaskMessage], budget: Int = 16_000) -> String {
+        guard budget > 0 else { return "" }
+        let completed = messages.filter { $0.state == nil || $0.state == .complete }
+        let lines = completed.map { ($0.isUser ? "用户：" : "助手：") + $0.text }
+        let full = lines.joined(separator: "\n")
+        if full.count <= budget { return full }
+        let recentBudget = budget * 2 / 3
+        var recent: [String] = [], used = 0
+        var split = lines.count
+        for index in lines.indices.reversed() {
+            let line = lines[index]
+            guard used + line.count + 1 <= recentBudget else { break }
+            recent.insert(line, at: 0); used += line.count + 1; split = index
+        }
+        if recent.isEmpty, let last = lines.last {
+            recent = [String(last.prefix(recentBudget))]; split = lines.count - 1
+        }
+        let separator = "\n最近对话：\n"
+        let header = "较早对话摘录（节选；不完整之处先询问，不重放旧修改）：\n"
+        let remaining = max(0, budget - recent.joined(separator: "\n").count - separator.count - header.count)
+        let early = lines.prefix(split).map { String($0.prefix(240)) }.joined(separator: "\n")
+        return String((header + String(early.prefix(remaining)) + separator + recent.joined(separator: "\n")).prefix(budget))
+    }
+}
+
+struct TaskDailyConversation: Codable {
+    var day: String
+    var messages: [TaskMessage] = []
+    var input = ""
+    var updatedAt = Date()
+}
+
+struct TaskDailyConversationArchive {
+    let directory: URL
+    private func file(_ day: String) throws -> URL {
+        guard day.range(of: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", options: .regularExpression) != nil else {
+            throw TaskFailure("今日对话日期无效")
+        }
+        return directory.appendingPathComponent("daily-conversation-\(day).json")
+    }
+    func load(_ day: String) throws -> TaskDailyConversation? {
+        let url = try file(day)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        var value = try JSONDecoder().decode(TaskDailyConversation.self, from: Data(contentsOf: url))
+        guard value.day == day else { throw TaskFailure("今日对话归属校验失败，原文件已保留") }
+        value.messages = TaskConversation.recovered(value.messages)
+        return value
+    }
+    func save(_ value: TaskDailyConversation) throws {
+        let url = try file(value.day)
+        _ = try load(value.day) // Preserve corrupt or wrongly scoped existing files.
+        var snapshot = value
+        snapshot.messages = TaskConversation.recovered(value.messages)
+        var options: Data.WritingOptions = [.atomic]
+        #if os(iOS)
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+        #endif
+        try JSONEncoder().encode(snapshot).write(to: url, options: options)
+    }
+}
+
 struct TaskImage: Codable, Identifiable, Equatable {
     var id = UUID()
     var filename: String
@@ -326,10 +390,18 @@ struct TaskDraft: Codable {
     var conflictProposal: ReminderItem?
     var selectedImageIDs: [UUID]?
     var conversationID: UUID?
-    var audio: TaskAudio?
+    private var audio: TaskAudio? // Keep the original draft key readable.
+    private var additionalAudio: [TaskAudio]?
+    var audioClips: [TaskAudio] {
+        get { (audio.map { [$0] } ?? []) + (additionalAudio ?? []) }
+        set {
+            audio = newValue.first
+            additionalAudio = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
+        }
+    }
     var key: String { base?.id.uuidString ?? "new" }
     var hasPendingEdits: Bool {
-        base == nil || task != base || !input.isEmpty || !images.isEmpty || audio != nil || !(unresolvedConflicts ?? []).isEmpty
+        base == nil || task != base || !input.isEmpty || !images.isEmpty || !audioClips.isEmpty || !(unresolvedConflicts ?? []).isEmpty
     }
 }
 

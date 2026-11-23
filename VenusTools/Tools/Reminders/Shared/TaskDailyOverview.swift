@@ -1,28 +1,19 @@
 import Foundation
 
 enum TaskCompanionTone {
-    static let greeting = "亲爱的浩浩，今天辛苦了。"
     static let instructions = """
-    你在陪伴一位叫浩浩的女生。用温柔、亲近、体贴的语气回应，让她感到自己的努力被看见。
-    今日详情开场、首次对话或她表达疲惫时，可以自然地称呼“亲爱的浩浩”，说“今天辛苦了”。
-    后续根据情境给予具体的关心，不要每轮重复称呼、机械夸奖或一味催促。
-    任务多时先接住她的情绪，再给一个小而可行的建议；没完成也不责备，允许她慢慢来、休息。
-    称呼与关心只用于面向她的回复，不为表达关心擅自修改任务属性；任务事实和数量以真实数据为准。
+    用简洁、自然、尊重的语气直接回应用户。不要使用亲昵称呼、固定问候、安慰或套话。
+    任务事实和数量以真实数据为准，不擅自修改任务属性。
     """
-
-    static func present(_ message: String, includeGreeting: Bool) -> String {
-        guard includeGreeting, !message.hasPrefix("亲爱的浩浩") else { return message }
-        return greeting + (message.isEmpty ? "" : "\n\n" + message)
-    }
 }
 
 enum TaskOverviewReply {
     static let instructions = TaskCompanionTone.instructions + """
 
-    开场问候由界面添加，不重复固定称呼。首轮概览简短分析今天的任务情况，温柔看见她的努力，再给一个可行建议。
+    首轮概览简短分析今天的任务情况，再给一个可行建议。
     后续对话优先直接回答用户当前的问题，不要不论问什么都重新输出今日摘要；可以回应情绪、解释任务和使用方法。
     只依据给出的真实任务和对话回答，不新建、不修改、不虚构任务；信息不足就说明并询问。不重新计算数量，顶部统计为准。
-    返回JSON：{"message":"对当前问题的回答，不超过600字"}，message先输出，保留任务原名，不输出推理。仅参考前30项时说明范围。
+    返回JSON：{"message":"对当前问题的回答，不超过600字"}，message先输出，保留任务原名，不输出推理。message 可使用 Markdown 的加粗、列表和换行帮助阅读；仅在有重点时使用加粗。仅参考前30项时说明范围。
     """
 
     static func failure(question: String, reason: String, overview: TaskDailyOverview) -> String {

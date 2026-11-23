@@ -63,12 +63,6 @@ struct TaskDetailView: View {
                                 .accessibilityLabel("执行日历")
                         }
                     }
-                    if tab == 1 {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button { modelSettingsRequest += 1 } label: { Image(systemName: "cpu") }
-                                .accessibilityLabel("模型配置")
-                        }
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button("修改记录") { history = true }
@@ -77,7 +71,12 @@ struct TaskDetailView: View {
                         .accessibilityLabel("任务更多操作")
                     }
                 }
-                .confirmationDialog("移到回收站？30 天内可恢复。\(store.reminders.filter { $0.prerequisiteIDs.contains(taskID) }.count) 项后续任务会解除此依赖，恢复时不自动重连。", isPresented: $delete, titleVisibility: .visible) { Button("移到回收站", role: .destructive) { store.remove(task); if store.item(taskID) == nil { dismiss() } } }
+                .alert("移到回收站？", isPresented: $delete) {
+                    Button("移到回收站", role: .destructive) { store.remove(task); if store.item(taskID) == nil { dismiss() } }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("30 天内可恢复。\(store.reminders.filter { $0.prerequisiteIDs.contains(taskID) }.count) 项后续任务会解除此依赖，恢复时不自动重连。")
+                }
                 .sheet(isPresented: $executionCalendar) { TaskExecutionCalendarView(store: store, taskID: taskID) }
                 .sheet(isPresented: $history) {
                     NavigationStack { List(store.versions(taskID)) { version in
@@ -225,7 +224,10 @@ struct TaskRecycleView: View {
             Section { Text("任务在删除 30 天后自动清理。恢复保留任务身份与属性，原依赖关系不重连。").font(.caption) }
             ForEach(store.deleted) { task in VStack(alignment: .leading, spacing: 8) { Text(task.title); Text("删除于 \(task.deletedAt?.formatted() ?? "")").font(.caption); HStack { Button("恢复") { store.restore(task) }; Spacer(); Button("永久删除", role: .destructive) { permanent = task } }.buttonStyle(.bordered) } }
         }.navigationTitle("回收站").toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
-        .confirmationDialog("永久删除任务及其历史？此操作不可恢复。", isPresented: Binding(get: { permanent != nil }, set: { if !$0 { permanent = nil } }), titleVisibility: .visible) { Button("永久删除", role: .destructive) { if let permanent { store.permanentlyDelete(permanent) }; permanent = nil } }
+        .alert("永久删除任务及其历史？", isPresented: Binding(get: { permanent != nil }, set: { if !$0 { permanent = nil } })) {
+            Button("永久删除", role: .destructive) { if let permanent { store.permanentlyDelete(permanent) }; permanent = nil }
+            Button("取消", role: .cancel) { permanent = nil }
+        } message: { Text("此操作不可恢复。") }
         }
     }
 }

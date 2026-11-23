@@ -12,16 +12,12 @@ final class TaskDailyOverviewTests: XCTestCase {
         XCTAssertFalse(first.contains(overview.fallbackDetail))
         XCTAssertEqual(TaskOverviewReply.failure(question: "", reason: "离线", overview: overview), overview.fallbackDetail)
         XCTAssertTrue(TaskOverviewReply.instructions.contains("优先直接回答用户当前的问题"))
-        XCTAssertTrue(TaskOverviewReply.instructions.contains("浩浩"))
     }
 
-    func testCompanionGreetingIsUsedOnlyWhenRequestedAndNeverDoubled() {
-        XCTAssertTrue(TaskCompanionTone.instructions.contains("浩浩"))
-        XCTAssertTrue(TaskCompanionTone.instructions.contains("不要每轮重复"))
-        let opening = TaskCompanionTone.present("我们慢慢来。", includeGreeting: true)
-        XCTAssertEqual(opening, "亲爱的浩浩，今天辛苦了。\n\n我们慢慢来。")
-        XCTAssertEqual(TaskCompanionTone.present(opening, includeGreeting: true), opening)
-        XCTAssertEqual(TaskCompanionTone.present("已经整理到草稿。", includeGreeting: false), "已经整理到草稿。")
+    func testInstructionsAvoidFixedGreetingsAndPersonalAddress() {
+        XCTAssertTrue(TaskCompanionTone.instructions.contains("不要使用亲昵称呼"))
+        XCTAssertFalse(TaskOverviewReply.instructions.contains("浩浩"))
+        XCTAssertFalse(TaskOverviewReply.instructions.contains("今天辛苦了"))
     }
     private let now = ISO8601DateFormatter().date(from: "2026-11-08T12:00:00+08:00")!
     private var calendar: Calendar {

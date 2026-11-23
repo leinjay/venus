@@ -14,7 +14,8 @@ final class TaskVoiceInput: ObservableObject {
     @Published private(set) var starting = false
     @Published private(set) var finalizing = false
     @Published private(set) var level = 0.0
-    private let engine = AVAudioEngine()
+    private lazy var engine = AVAudioEngine()
+    private var ownsAudioSession = false
     private var recognition: SFSpeechRecognitionTask?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var timer: Task<Void, Never>?
@@ -40,7 +41,7 @@ final class TaskVoiceInput: ObservableObject {
         text = ""; error = nil
         do {
             let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.record, mode: .measurement, options: .duckOthers); try audio.setActive(true)
+            try audio.setCategory(.record, mode: .measurement); try audio.setActive(true); ownsAudioSession = true
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.requiresOnDeviceRecognition = true; request.shouldReportPartialResults = true
             self.request = request
@@ -76,10 +77,10 @@ final class TaskVoiceInput: ObservableObject {
         } catch { cancel(); self.error = error.localizedDescription }
     }
     func stop() {
-        engine.stop(); if hasTap { engine.inputNode.removeTap(onBus: 0); hasTap = false }
+        if hasTap || recording { engine.stop(); if hasTap { engine.inputNode.removeTap(onBus: 0); hasTap = false } }
         request?.endAudio(); recording = false; level = 0; timer?.cancel(); timer = nil
         finalizing = false; finalTimer?.cancel(); finalTimer = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if ownsAudioSession { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); ownsAudioSession = false }
     }
     func finish() {
         guard !finalizing else { return }
@@ -117,6 +118,7 @@ final class TaskAudioRecorder: ObservableObject {
     private var recorder: AVAudioRecorder?
     private var timer: Task<Void, Never>?
     private var identity = UUID()
+    private var ownsAudioSession = false
 
     func start(at url: URL) async throws {
         guard !starting && !recording else { return }
@@ -127,10 +129,12 @@ final class TaskAudioRecorder: ObservableObject {
         guard allowed else { throw TaskFailure("请在 iPhone 设置中允许 Venus 使用麦克风；音频模型转写不需要开启 Siri。") }
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.record, mode: .default, options: .duckOthers); try session.setActive(true)
-            let recorder = try AVAudioRecorder(url: url, settings: [AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000])
+            try session.setCategory(.record, mode: .default); try session.setActive(true); ownsAudioSession = true
+            guard session.isInputAvailable else { throw TaskFailure("麦克风暂不可用，请检查是否有通话或其他应用正在使用麦克风。") }
+            let recorder = try AVAudioRecorder(url: url, settings: [AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000])
             recorder.isMeteringEnabled = true
-            guard recorder.prepareToRecord(), recorder.record() else { throw TaskFailure("麦克风录音未能启动，请重试") }
+            guard recorder.prepareToRecord() else { throw TaskFailure("无法准备录音，请检查麦克风是否被占用以及设备存储空间后重试。") }
+            guard recorder.record() else { throw TaskFailure("麦克风未能开始录音，请检查是否有通话或其他应用正在使用麦克风后重试。") }
             self.recorder = recorder; seconds = 0; recording = true
             timer = Task { [weak self] in
                 for tick in 1...1200 {
@@ -147,7 +151,7 @@ final class TaskAudioRecorder: ObservableObject {
     func stop() {
         identity = UUID(); timer?.cancel(); timer = nil
         recorder?.stop(); recorder = nil; recording = false; level = 0
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if ownsAudioSession { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); ownsAudioSession = false }
     }
 }
 

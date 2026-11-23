@@ -3,8 +3,9 @@ import XCTest
 
 final class ModelConfigurationTests: XCTestCase {
     private func remote(_ adapter: ModelAdapter = .openAI) -> ModelConfiguration {
-        var config = ModelConfiguration.defaults().last!
-        config.adapter = adapter; config.credentialRef = "secure-reference"
+        var config = ModelConfiguration(name: "测试模型", execution: .thirdParty, adapter: adapter,
+                                        provider: "测试服务", modelID: "test-model", baseURL: "https://api.example.com/v1",
+                                        requiresKey: true, credentialRef: "secure-reference", generation: ModelGeneration(stream: false))
         if adapter == .anthropic { config.baseURL = "https://api.anthropic.com/v1" }
         if adapter == .gemini { config.baseURL = "https://generativelanguage.googleapis.com/v1beta"; config.modelID = "gemini-test" }
         return config
@@ -43,16 +44,18 @@ final class ModelConfigurationTests: XCTestCase {
         XCTAssertFalse(ModelValidation.isPrivateHost("10..0.0.1"))
     }
     func testBochaBodyMatchesSuppliedChatProtocolAndDoesNotPersistSecret() throws {
-        let config = remote()
+        let config = try XCTUnwrap(ModelConfiguration.defaults().first { $0.baseURL == "https://api.bocha.cn/v1" })
         let request = try ModelWire.request(config, key: "test-secret", system: "system text", prompt: "user text")
         XCTAssertEqual(request.url?.absoluteString, "https://api.bocha.cn/v1/chat/completions")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-secret")
         let object = try body(config)
-        XCTAssertEqual(object["model"] as? String, "deepseek-v4-flash"); XCTAssertEqual(object["stream"] as? Bool, false)
+        XCTAssertEqual(object["model"] as? String, "deepseek-v4-flash"); XCTAssertEqual(object["stream"] as? Bool, true)
         XCTAssertNil(object["max_tokens"]); XCTAssertNil(object["max_completion_tokens"])
         XCTAssertFalse(String(data: try JSONEncoder().encode(config), encoding: .utf8)!.contains("test-secret"))
         var capped = config; capped.generation.maxTokens = 100; capped.generation.tokenField = "max_completion_tokens"
+        capped.generation.stream = false
         let cappedBody = try body(capped); XCTAssertEqual(cappedBody["max_completion_tokens"] as? Int, 100); XCTAssertNil(cappedBody["max_tokens"])
+        XCTAssertEqual(cappedBody["stream"] as? Bool, false)
     }
     func testAnthropicAndGeminiUseDistinctAuthenticationAndShapes() throws {
         let anthropic = remote(.anthropic)
@@ -66,6 +69,11 @@ final class ModelConfigurationTests: XCTestCase {
         XCTAssertEqual(geminiRequest.url?.path, "/v1beta/models/gemini-test:generateContent")
         XCTAssertEqual(geminiRequest.value(forHTTPHeaderField: "x-goog-api-key"), "test-secret")
         let g = try body(gemini); XCTAssertNotNil(g["contents"]); XCTAssertNotNil(g["systemInstruction"]); XCTAssertNil(g["messages"])
+        var streamingGemini = gemini
+        streamingGemini.generation.stream = true
+        let streamingRequest = try ModelWire.request(streamingGemini, key: "test-secret", system: "system text", prompt: "user text")
+        XCTAssertEqual(streamingRequest.url?.path, "/v1beta/models/gemini-test:streamGenerateContent")
+        XCTAssertEqual(streamingRequest.url?.query, "alt=sse")
         var invalidGemini = gemini; invalidGemini.modelID = "models/gemini-test"
         XCTAssertThrowsError(try ModelValidation.validate(invalidGemini, among: []))
     }

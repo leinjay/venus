@@ -34,7 +34,7 @@ enum RecordingTranscriptionModel: String, CaseIterable, Identifiable, Codable, H
         case .whisperBase: return "本机离线 · 速度与准确度平衡 · 分段时间戳"
         case .whisperSmall: return "本机离线 · 更高准确度 · 分段时间戳 · 需要更多存储"
         case .whisperLargeTurbo: return "本机离线 · 准确度优先 · 分段时间戳 · 首次下载约 626 MB"
-        case .configuredService: return "使用设置中绑定的服务 · 需先确认音频外发授权"
+        case .configuredService: return "使用内置 Qwen3-ASR 1.7B 离线转写"
         }
     }
     var whisperModelName: String? {
@@ -83,6 +83,56 @@ struct RecordingTranscriptLine: Codable, Equatable, Identifiable, Sendable {
     var end: TimeInterval
     var speakerID: Int?
     var text: String
+    var candidateSpeakerIDs: [Int]? = nil
+    var simultaneousSpeakerIDs: [Int]? = nil
+
+    func speakerLabel(name: (Int) -> String) -> String? {
+        if let speakers = simultaneousSpeakerIDs, speakers.count >= 2 {
+            return speakers.map(name).joined(separator: "、") + " 同时讲话"
+        }
+        if let candidates = candidateSpeakerIDs, candidates.count >= 2 {
+            return "可能是 " + candidates.prefix(2).map(name).joined(separator: " / ")
+        }
+        return speakerID.map(name)
+    }
+}
+
+struct RecordingAlignmentWord: Sendable {
+    let text: String
+    let start: TimeInterval
+    let end: TimeInterval
+
+    // The aligner omits punctuation and spaces. Map its words back to slices of
+    // the original transcript so playback labels never rewrite the transcript.
+    static func restoringText(_ text: String, from words: [Self], duration: TimeInterval) -> [Self]? {
+        var remaining = text.startIndex
+        var starts: [String.Index] = []
+        let isSpoken: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "'" }
+        var previousStart: TimeInterval = 0
+        for word in words {
+            guard word.start.isFinite, word.end.isFinite, word.start >= previousStart,
+                  word.end >= word.start, word.end <= duration + 0.16 else { return nil }
+            previousStart = word.start
+            let spoken = word.text.filter(isSpoken)
+            guard !spoken.isEmpty else { return nil }
+            for (index, character) in spoken.enumerated() {
+                while remaining < text.endIndex, !isSpoken(text[remaining]) {
+                    text.formIndex(after: &remaining)
+                }
+                guard remaining < text.endIndex, text[remaining] == character else { return nil }
+                if index == 0 { starts.append(remaining) }
+                text.formIndex(after: &remaining)
+            }
+        }
+        guard !starts.isEmpty, !text[remaining...].contains(where: isSpoken),
+              words.contains(where: { $0.end > $0.start }) else { return nil }
+        starts[0] = text.startIndex
+        return words.enumerated().map { index, word in
+            let end = index + 1 < starts.count ? starts[index + 1] : text.endIndex
+            return Self(text: String(text[starts[index]..<end]),
+                        start: min(duration, word.start), end: min(duration, word.end))
+        }
+    }
 }
 
 enum RecordingSentences {
@@ -122,8 +172,41 @@ enum RecordingSentences {
                 data[14] ^= UInt8((index >> 8) & 255)
                 data[15] ^= UInt8(index & 255)
             }
-            return RecordingTranscriptLine(id: UUID(uuid: bytes), start: start, end: end, speakerID: line.speakerID, text: text)
+            var sentence = line
+            sentence.id = UUID(uuid: bytes)
+            sentence.start = start
+            sentence.end = end
+            sentence.text = text
+            return sentence
         }
+    }
+}
+
+enum RecordingSpeakerParagraphs {
+    // Keep source sentence timings intact; only group consecutive attributed lines for display.
+    static func lines(_ lines: [RecordingTranscriptLine]) -> [RecordingTranscriptLine] {
+        var paragraphs: [RecordingTranscriptLine] = []
+        for line in lines {
+            if let currentAttribution = attribution(of: line), let last = paragraphs.indices.last,
+               attribution(of: paragraphs[last]) == currentAttribution {
+                paragraphs[last].text += line.text
+                paragraphs[last].end = max(paragraphs[last].end, line.end)
+            } else {
+                paragraphs.append(line)
+            }
+        }
+        return paragraphs
+    }
+
+    private static func attribution(of line: RecordingTranscriptLine) -> RecordingSpeakerAttribution? {
+        if let ids = line.simultaneousSpeakerIDs, ids.count >= 2 {
+            return .simultaneous(ids.sorted())
+        }
+        if let ids = line.candidateSpeakerIDs, ids.count >= 2 {
+            let candidates = ids.prefix(2).sorted()
+            return .candidates(candidates[0], candidates[1])
+        }
+        return line.speakerID.map { .single($0) }
     }
 }
 
@@ -193,15 +276,20 @@ struct VoiceRecording: Codable, Identifiable, Equatable {
     var speakerCount: Int? = nil
     var transcriptLines: [RecordingTranscriptLine] = []
     var speakerProfiles: [RecordingSpeakerProfile] = []
+    var qwenTranscriptionPending = false
+    var qwenTranscriptionCompleted = false
 
     var audioFileNames: [String] { [audioFileName] + supplementalSegments.map(\.audioFileName) }
-    var hasUntranscribedSupplement: Bool { supplementalSegments.contains { $0.transcript.isEmpty } }
+    var hasUntranscribedSupplement: Bool {
+        if qwenTranscriptionCompleted && !qwenTranscriptionPending { return false }
+        return supplementalSegments.contains { $0.transcript.isEmpty }
+    }
     var transcriptForAnalysis: String { speakerTranscript ?? transcript }
 }
 
 extension VoiceRecording {
     private enum CodingKeys: String, CodingKey {
-        case id, title, createdAt, duration, note, audioFileName, transcript, summary, origin, supplementalSegments, supplementForID, baseTranscript, speakerTranscript, speakerCount, transcriptLines, speakerProfiles
+        case id, title, createdAt, duration, note, audioFileName, transcript, summary, origin, supplementalSegments, supplementForID, baseTranscript, speakerTranscript, speakerCount, transcriptLines, speakerProfiles, qwenTranscriptionPending, qwenTranscriptionCompleted
     }
 
     init(from decoder: Decoder) throws {
@@ -222,6 +310,8 @@ extension VoiceRecording {
         speakerCount = try values.decodeIfPresent(Int.self, forKey: .speakerCount)
         transcriptLines = try values.decodeIfPresent([RecordingTranscriptLine].self, forKey: .transcriptLines) ?? []
         speakerProfiles = try values.decodeIfPresent([RecordingSpeakerProfile].self, forKey: .speakerProfiles) ?? []
+        qwenTranscriptionPending = try values.decodeIfPresent(Bool.self, forKey: .qwenTranscriptionPending) ?? false
+        qwenTranscriptionCompleted = try values.decodeIfPresent(Bool.self, forKey: .qwenTranscriptionCompleted) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -242,6 +332,8 @@ extension VoiceRecording {
         try values.encodeIfPresent(speakerCount, forKey: .speakerCount)
         try values.encode(transcriptLines, forKey: .transcriptLines)
         try values.encode(speakerProfiles, forKey: .speakerProfiles)
+        try values.encode(qwenTranscriptionPending, forKey: .qwenTranscriptionPending)
+        try values.encode(qwenTranscriptionCompleted, forKey: .qwenTranscriptionCompleted)
     }
 }
 
@@ -282,4 +374,94 @@ enum RecordingStorage {
 
 extension Notification.Name {
     static let watchRecordingArrived = Notification.Name("venus.recordings.watch-arrived")
+}
+
+// Only remove a substantial exact overlap; uncertain boundaries retain the original text.
+enum RecordingTranscriptFusion {
+    static func append(_ next: String, to previous: String) -> String {
+        let left = previous.trimmingCharacters(in: .whitespacesAndNewlines)
+        let right = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !left.isEmpty else { return right }
+        guard !right.isEmpty else { return left }
+        let maxLength = min(40, left.count, right.count)
+        if maxLength >= 4 {
+            for count in stride(from: maxLength, through: 4, by: -1) where left.suffix(count) == right.prefix(count) {
+                return left + right.dropFirst(count)
+            }
+        }
+        return left + right
+    }
+}
+
+enum RecordingSpeakerAttribution: Equatable {
+    case single(Int)
+    case candidates(Int, Int)
+    case simultaneous([Int])
+
+    typealias Interval = (start: TimeInterval, end: TimeInterval, id: Int)
+
+    // Diarization yields time intervals rather than calibrated probabilities.
+    static func classify(start: TimeInterval, end: TimeInterval, speakers: [Interval]) -> Self? {
+        let windowEnd = max(end, start + 0.001)
+        var boundaries: [(time: TimeInterval, id: Int, change: Int)] = []
+        var distances: [Int: TimeInterval] = [:]
+        for interval in speakers where interval.end > interval.start {
+            let lower = max(start, interval.start)
+            let upper = min(windowEnd, interval.end)
+            if upper > lower {
+                boundaries.append((lower, interval.id, 1))
+                boundaries.append((upper, interval.id, -1))
+            }
+            let distance = max(0, interval.start - windowEnd, start - interval.end)
+            distances[interval.id] = min(distances[interval.id] ?? .infinity, distance)
+        }
+
+        // A sweep counts each voice only once, even if its intervals overlap.
+        var active: [Int: Int] = [:]
+        var coverage: [Int: TimeInterval] = [:]
+        var simultaneous: [[Int]: TimeInterval] = [:]
+        var previous = start
+        for boundary in boundaries.sorted(by: { $0.time < $1.time }) {
+            let duration = boundary.time - previous
+            if duration > 0 {
+                for id in active.keys { coverage[id, default: 0] += duration }
+                if active.count > 1 { simultaneous[active.keys.sorted(), default: 0] += duration }
+            }
+            active[boundary.id, default: 0] += boundary.change
+            if active[boundary.id] == 0 { active.removeValue(forKey: boundary.id) }
+            previous = boundary.time
+        }
+
+        let ranked = coverage.sorted { lhs, rhs in
+            lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value
+        }
+        if let top = ranked.first {
+            let minimumOverlap = max(0.001, min(0.2, top.value * 0.3))
+            let groups = simultaneous.filter { $0.value >= minimumOverlap }.sorted { lhs, rhs in
+                if lhs.key.count != rhs.key.count { return lhs.key.count > rhs.key.count }
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                return lhs.key.lexicographicallyPrecedes(rhs.key)
+            }
+            if let group = groups.first { return .simultaneous(group.key) }
+            if ranked.count >= 2, ranked[1].value >= top.value * 0.7 {
+                return candidatePair(top.key, ranked[1].key)
+            }
+            return .single(top.key)
+        }
+
+        // A timestamp can fall in silence or outside the detected speech. Use the
+        // nearest detected voices, keeping both when the timing cannot separate them.
+        let nearest = distances.sorted { lhs, rhs in
+            lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value < rhs.value
+        }
+        guard let closest = nearest.first else { return nil }
+        if nearest.count >= 2, nearest[1].value - closest.value <= 0.15 {
+            return candidatePair(closest.key, nearest[1].key)
+        }
+        return .single(closest.key)
+    }
+
+    private static func candidatePair(_ first: Int, _ second: Int) -> Self {
+        .candidates(min(first, second), max(first, second))
+    }
 }

@@ -13,6 +13,8 @@ struct VenusToolsApp: App {
 
 final class ModelDownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        do { _ = try LocalModelDiagnostics.cleanAndRead() }
+        catch { NSLog("Local model diagnostic log cleanup failed") }
         _ = BackgroundModelTransfers.shared
         _ = OfflineSpeechModels.shared
         _ = LocalQwenService.shared

@@ -101,8 +101,8 @@ struct ModelConfigurationEditor: View {
             if config.adapter == .openAI || config.adapter == .transcription { Toggle("使用 Bearer 密钥", isOn: $config.requiresKey) }
             if config.requiresKey { SecureField("API Key（安全保存）", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled() }
             if config.adapter == .anthropic { TextField("API 版本", text: $config.apiVersion) }
-            if config.adapter == .transcription { Text("用于语音转文字：服务须支持 multipart /audio/transcriptions，返回 JSON text。文字聊天模型无法直接转写音频。任务语音和录音转写分别单独授权。").font(.caption).foregroundStyle(.secondary) }
-            Text(config.execution == .lanService ? "localhost / 127.0.0.1 指手机自身。请使用电脑私网地址并开放服务；HTTP 会明文传输，携带真实密钥时必须 HTTPS。若服务转发云端，请选择第三方。" : "内容将发送到填写的服务；保存不会发起请求，工具首次使用仍需单独授权。").font(.caption).foregroundStyle(.secondary)
+            if config.adapter == .transcription { Text("用于语音转文字：服务须支持 multipart /audio/transcriptions，返回 JSON text。文字聊天模型无法直接转写音频。").font(.caption).foregroundStyle(.secondary) }
+            Text(config.execution == .lanService ? "localhost / 127.0.0.1 指手机自身。请使用电脑私网地址并开放服务；HTTP 会明文传输，携带真实密钥时必须 HTTPS。若服务转发云端，请选择第三方。" : "内容将发送到填写的服务；保存不会发起请求，调用时会发送相应内容。").font(.caption).foregroundStyle(.secondary)
         }
     }
     private var advanced: some View {
@@ -122,6 +122,10 @@ struct ModelConfigurationEditor: View {
                     if config.adapter != .transcription {
                         TextField("停止序列（每行一个，最多 4 个）", text: Binding(get: { config.generation.stop.joined(separator: "\n") }, set: { config.generation.stop = $0.components(separatedBy: "\n").filter { !$0.isEmpty } }), axis: .vertical)
                         Toggle("使用流式协议", isOn: $config.generation.stream)
+                        if config.adapter == .openAI {
+                            Text("DeepSeek / OpenAI 兼容服务开启后会请求 stream=true，并逐段显示回复；若服务不支持流式传输，可关闭此项。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if config.adapter != .anthropic { Toggle("请求 JSON 输出（须服务支持）", isOn: $config.generation.jsonOutput) }
                         Text("高级能力未单独验证；文字测试不会认证图片、工具调用或 JSON 模式。未知模型先保留服务商默认值。").font(.caption).foregroundStyle(.secondary)
                     }
@@ -135,7 +139,7 @@ struct ModelConfigurationEditor: View {
     }
     private var testSection: some View {
         Section("测试当前表单") {
-            Text(config.adapter == .transcription ? "仅发送内置的英文连接测试音频，不读取任务或真实录音。测试可能产生服务费用，不会保存表单或授权后续任务语音、录音转写。" : "仅发送固定的‘连接成功’测试文字，不读取任务。外部调用可能产生服务费用；测试不会保存表单或授权任务或录音分析外发。")
+            Text(config.adapter == .transcription ? "仅发送内置的英文连接测试音频，不读取任务或真实录音。测试可能产生服务费用，不会保存表单。" : "仅发送固定的‘连接成功’测试文字，不读取任务。外部调用可能产生服务费用；测试不会保存表单。")
                 .font(.caption).foregroundStyle(.secondary)
             if testing { HStack { ProgressView(); Text("测试中，最多 60 秒"); Button("取消", action: cancelTest) } }
             else { Button("测试配置", action: test) }
@@ -162,7 +166,9 @@ struct ModelConfigurationEditor: View {
     private func applyPreset(_ provider: String, _ adapter: ModelAdapter, _ url: String, _ modelID: String, requiresKey: Bool) {
         cancelTest(); config.provider = provider; config.adapter = adapter; config.baseURL = url; config.modelID = modelID
         config.textCapable = adapter != .transcription
-        config.generation = ModelGeneration(); config.requiresKey = requiresKey; config.credentialRef = nil; key = ""; headers = []; config.test = nil
+        config.generation = ModelGeneration()
+        config.generation.stream = adapter == .openAI && modelID.localizedCaseInsensitiveContains("deepseek")
+        config.requiresKey = requiresKey; config.credentialRef = nil; key = ""; headers = []; config.test = nil
     }
     private func save() {
         do {

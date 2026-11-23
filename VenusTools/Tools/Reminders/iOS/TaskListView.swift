@@ -1,6 +1,67 @@
 import SwiftUI
 import UIKit
 
+private struct TaskCalendar: View {
+    @Binding var selection: Date
+    @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
+    @State private var month = Date()
+
+    private var monthStart: Date { calendar.dateInterval(of: .month, for: month)?.start ?? month }
+    private var weekdays: [String] {
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        let offset = calendar.firstWeekday - 1
+        return Array(symbols[offset...] + symbols[..<offset])
+    }
+    private var leadingDays: Int {
+        (calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7) % 7
+    }
+    private var days: [Date] {
+        let count = calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 0
+        return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: monthStart) }
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(monthStart.formatted(.dateTime.year().month(.wide).locale(locale)))
+                    .font(.footnote.weight(.semibold))
+                Spacer()
+                Button { changeMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    .accessibilityLabel("上个月")
+                Button { changeMonth(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    .accessibilityLabel("下个月")
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 2) {
+                ForEach(Array(weekdays.enumerated()), id: \.offset) { _, day in
+                    Text(day).font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 24)
+                }
+                ForEach(0..<leadingDays, id: \.self) { _ in Color.clear.frame(height: 44) }
+                ForEach(days, id: \.self) { day in
+                    let selected = calendar.isDate(day, inSameDayAs: selection)
+                    Button { selection = day } label: {
+                        Text("\(calendar.component(.day, from: day))")
+                            .font(.footnote.weight(selected ? .semibold : .regular))
+                            .frame(width: 36, height: 36)
+                            .foregroundStyle(selected ? Color.white : AppTheme.ink)
+                            .background(selected ? AppTheme.pine : .clear, in: Circle())
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .onAppear { month = selection }
+        .onChange(of: selection) { _, date in month = date }
+    }
+
+    private func changeMonth(_ offset: Int) {
+        if let date = calendar.date(byAdding: .month, value: offset, to: monthStart) { month = date }
+    }
+}
+
 enum TaskRoute: Hashable {
     case detail(UUID), new, restore(UUID, UUID), models
     var isEditing: Bool { switch self { case .detail, .models: return false; default: return true } }
@@ -20,6 +81,8 @@ struct RemindersView: View {
     @State private var keywords: String?
     @State private var explanation = ""
     @State private var now = Date()
+    @State private var calendarView = false
+    @State private var selectedDate = Date()
     @State private var status = 3
     @State private var priority = -1
     @State private var tagQuery = ""
@@ -39,16 +102,40 @@ struct RemindersView: View {
     @AppStorage("tasks.sortExplicit") private var sortExplicit = false
     @AppStorage("tasks.hideNotificationTitle") private var hideTitle = false
 
+    private var selectedEntries: [UUID: TaskExecutionEntry] {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: selectedDate)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return [:] }
+        let interval = DateInterval(start: start, end: end)
+        var result: [UUID: TaskExecutionEntry] = [:]
+        for task in store.reminders {
+            if let entry = TaskExecutionHistory.entries(task: task, records: store.executions(task.id), in: interval, now: now, calendar: calendar).first {
+                result[task.id] = entry
+            }
+        }
+        return result
+    }
+
     private var filtered: [ReminderItem] {
         let tags = tagQuery.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+        let entries = calendarView ? selectedEntries : [:]
         let result = store.reminders.filter { task in
-            let matchesStatus = status == 3 ? TaskRules.isOverdue(task, now: now) : status == 2 || task.isDone == (status == 1)
+            let entry = entries[task.id]
+            if calendarView && entry == nil { return false }
+            let matchesStatus: Bool
+            if let entry {
+                matchesStatus = status == 2 || (status == 3 && entry.status == .overdue)
+                    || (status == 1 && entry.status == .completed)
+                    || (status == 0 && (entry.status == .pending || entry.status == .planned || entry.status == .overdue))
+            } else {
+                matchesStatus = status == 3 ? TaskRules.isOverdue(task, now: now) : status == 2 || task.isDone == (status == 1)
+            }
             guard matchesStatus, priority < 0 || task.priority.rawValue == priority,
                   TaskRules.matches(task, query: keywords ?? query) else { return false }
-            if let fromDate, task.schedule.trigger().map({ $0 >= Calendar.current.startOfDay(for: fromDate) }) != true { return false }
+            if let fromDate, (entry?.scheduledAt ?? task.schedule.trigger()).map({ $0 >= Calendar.current.startOfDay(for: fromDate) }) != true { return false }
             if let toDate {
                 let end = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: toDate))!
-                if task.schedule.trigger().map({ $0 < end }) != true { return false }
+                if (entry?.scheduledAt ?? task.schedule.trigger()).map({ $0 < end }) != true { return false }
             }
             if !tags.isEmpty {
                 let values = task.tags.map { "\($0.key):\($0.value)".lowercased() }
@@ -73,7 +160,17 @@ struct RemindersView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     overviewCard
-                    if !explanation.isEmpty { HStack(alignment: .top) { Image(systemName: "sparkles"); AIReplyText(text: explanation, generating: searching); Spacer(); Button("清除") { resetFilters() } }.font(.caption).surfaceCard(padding: 12) }
+                    Picker("任务视角", selection: $calendarView) {
+                        Text("全局").tag(false)
+                        Text("日历").tag(true)
+                    }.pickerStyle(.segmented)
+                    if calendarView {
+                        TaskCalendar(selection: $selectedDate)
+                            .surfaceCard(padding: 12)
+                        Text("\(selectedDate.formatted(date: .long, time: .omitted)) · 执行计划")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    if !explanation.isEmpty { HStack(alignment: .top) { Image(systemName: "sparkles"); AIReplyText(text: explanation, generating: searching, animate: !searching); Spacer(); Button("清除") { resetFilters() } }.font(.caption).surfaceCard(padding: 12) }
                     HStack {
                         Image(systemName: "magnifyingglass").foregroundStyle(AppTheme.secondary)
                         TextField("标题、内容、标签或自然语言", text: $query)
@@ -98,13 +195,26 @@ struct RemindersView: View {
                     } else {
                         LazyVGrid(columns: grid ? [GridItem(.flexible()), GridItem(.flexible())] : [GridItem(.flexible())], spacing: 12) {
                             ForEach(filtered) { task in
-                                TaskCard(
-                                    task: task, blocked: store.unfinishedPrerequisites(task), now: now, compact: grid,
-                                    revealedTaskID: $revealedTaskID,
-                                    onOpen: { path.append(.detail(task.id)) },
-                                    onToggle: { store.toggle(task) },
-                                    onDelete: { taskToDelete = task }
-                                )
+                                if calendarView, let entry = selectedEntries[task.id] {
+                                    Button { path.append(.detail(task.id)) } label: {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(task.title).font(.headline).foregroundStyle(AppTheme.ink)
+                                                Text(entry.scheduledAt.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(AppTheme.secondary)
+                                            }
+                                            Spacer()
+                                            AccentLabel(title: entry.status.title, color: entry.status == .completed ? .green : entry.status == .overdue ? .red : AppTheme.pine)
+                                        }.surfaceCard(padding: 14)
+                                    }.buttonStyle(.plain)
+                                } else {
+                                    TaskCard(
+                                        task: task, blocked: store.unfinishedPrerequisites(task), now: now, compact: grid,
+                                        revealedTaskID: $revealedTaskID,
+                                        onOpen: { path.append(.detail(task.id)) },
+                                        onToggle: { store.toggle(task) },
+                                        onDelete: { taskToDelete = task }
+                                    )
+                                }
                             }
                         }
                     }
@@ -116,10 +226,6 @@ struct RemindersView: View {
             .navigationTitle("任务提醒").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button { path.append(.new) } label: { Image(systemName: "plus") }.accessibilityLabel("新建任务") }
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink(value: TaskRoute.models) { Image(systemName: "cpu") }
-                        .accessibilityLabel("任务使用的模型")
-                }
                 ToolbarItem(placement: .topBarTrailing) { Menu {
                     Button("回收站（\(store.deleted.count)）") { recycle = true }
                     Button("重试通知与同步") { store.retryDelivery() }
@@ -155,6 +261,7 @@ struct RemindersView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
+        .onChange(of: calendarView) { _, value in if value { status = 2 } }
         .onChange(of: query) { _, _ in searchTask?.cancel(); searchID = UUID(); searching = false; keywords = nil; explanation = "" }
         .onChange(of: hideTitle) { _, _ in store.refreshNotifications() }
         .onAppear { now = Date() }
@@ -166,13 +273,18 @@ struct RemindersView: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { now = Date(); store.refreshNotifications() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in store.refreshNotifications() }
         .onChange(of: store.notificationTaskID) { _, id in if let id { if store.item(id) != nil { path = [.detail(id)] } else { searchError = "该任务已删除或不存在" }; store.notificationTaskID = nil } }
-        .confirmationDialog("移到回收站？", isPresented: Binding(
+        .alert("移到回收站？", isPresented: Binding(
             get: { taskToDelete != nil },
             set: { if !$0 { taskToDelete = nil } }
-        ), titleVisibility: .visible, presenting: taskToDelete) { task in
+        )) {
+            if let task = taskToDelete {
             Button("删除", role: .destructive) { store.remove(task) }
-        } message: { task in
+            }
+            Button("取消", role: .cancel) { taskToDelete = nil }
+        } message: {
+            if let task = taskToDelete {
             Text("30 天内可恢复。\(store.reminders.filter { $0.prerequisiteIDs.contains(task.id) }.count) 项后续任务会解除此依赖。")
+            }
         }
         .alert("请检查", isPresented: Binding(get: { store.errorMessage != nil || searchError != nil }, set: { if !$0 { store.errorMessage = nil; searchError = nil } })) { Button("知道了") { store.errorMessage = nil; searchError = nil } } message: { Text(searchError ?? store.errorMessage ?? "") }
     }
@@ -182,12 +294,11 @@ struct RemindersView: View {
 
     private var overviewCard: some View {
         HStack(spacing: 12) {
-            Image(systemName: "sparkles").font(.title3).foregroundStyle(AppTheme.pine)
-                .symbolEffect(.pulse, isActive: overviewSummary.generating)
+            AIActivityOrb(active: overviewSummary.generating, size: 28)
             VStack(alignment: .leading, spacing: 4) {
                 Text("今日概览 · \(overviewSummary.source)").font(.caption2.weight(.semibold)).foregroundStyle(AppTheme.secondary)
                     .accessibilityHint(overviewSummary.failureReason ?? "")
-                AIReplyText(text: overviewSummary.text, generating: overviewSummary.generating, replayID: overviewSummary.replayID.uuidString)
+                AIReplyText(text: overviewSummary.text, generating: overviewSummary.generating, animate: !overviewSummary.generating, replayID: overviewSummary.replayID.uuidString)
                     .font(.system(size: 13)).lineLimit(2).foregroundStyle(AppTheme.ink)
                     .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             }
@@ -199,6 +310,7 @@ struct RemindersView: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(LinearGradient(colors: [AppTheme.surface, AppTheme.sage.opacity(0.65)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).stroke(AppTheme.line.opacity(0.8)) }
+        .overlay { AIResponseHalo(active: overviewSummary.generating) }
     }
 
     private func filterLabel(_ title: String) -> some View {
@@ -491,7 +603,7 @@ struct TaskCard: View {
     }
 }
 
-private struct TaskCardTouchSurface: UIViewRepresentable {
+struct TaskCardTouchSurface: UIViewRepresentable {
     var isRevealed: Bool
     var onTap: () -> Void
     var onSwipeChanged: (CGFloat) -> Void

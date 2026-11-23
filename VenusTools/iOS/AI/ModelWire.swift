@@ -3,6 +3,10 @@ import Foundation
 import FoundationNetworking
 #endif
 
+enum ModelResponsePhase: String {
+    case waiting, thinking, responding, validating
+}
+
 enum ModelWire {
     static func request(_ config: ModelConfiguration, key: String?, system: String, prompt: String, deadline: TimeInterval = 60) throws -> URLRequest {
         try ModelValidation.validate(config, among: [])
@@ -17,6 +21,11 @@ enum ModelWire {
         case .openAI:
             address = root + "/chat/completions"
             body = ["model": config.modelID, "messages": [["role": "system", "content": system], ["role": "user", "content": prompt]], "stream": g.stream]
+            if AliyunModels.contains(config.id) {
+                if g.stream { body["stream_options"] = ["include_usage": true] }
+                // Qwen's hybrid models otherwise spend task latency on hidden reasoning.
+                if config.modelID.hasPrefix("qwen") { body["enable_thinking"] = false }
+            }
             if let n = g.maxTokens { body[g.tokenField] = n }
             if let t = g.temperature { body["temperature"] = t }
             if let p = g.topP { body["top_p"] = p }
@@ -58,13 +67,21 @@ enum ModelWire {
     static func response(_ data: Data, config: ModelConfiguration, status: Int) throws -> String {
         guard data.count <= 2_000_000 else { throw ModelFailure("响应过大，请降低输出上限") }
         guard (200...299).contains(status) else {
+            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let error = object?["error"] as? [String: Any]
+            let code = (error?["code"] as? String ?? error?["type"] as? String ?? object?["code"] as? String ?? "").lowercased()
+            if AliyunModels.contains(config.id) {
+                if code.contains("freetieronly") {
+                    throw ModelFailure("此模型免费额度已用尽或到期，请在阿里云控制台查看额度或切换模型")
+                }
+                if code.contains("arrearage") || code.contains("insufficient_balance") || code.contains("insufficientquota") {
+                    throw ModelFailure("阿里云账户余额或额度不足，请在控制台查看或切换模型")
+                }
+            }
             switch status {
             case 401, 403: throw ModelFailure("鉴权失败（\(status)），请检查密钥和模型权限")
             case 402: throw ModelFailure("服务余额不足（402），请检查服务商账户")
             case 429:
-                let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                let error = object?["error"] as? [String: Any]
-                let code = (error?["code"] as? String ?? error?["type"] as? String ?? "").lowercased()
                 if code.contains("quota") || code.contains("balance") { throw ModelFailure("服务额度或余额不足（429），请检查服务商账户") }
                 throw ModelFailure("服务限流（429），请稍后重试并检查额度")
             case 404: throw ModelFailure("模型或接口不存在（404），请检查模型 ID 和 API 根路径")
@@ -118,6 +135,8 @@ struct ModelStreamDecoder {
     private var byteCount = 0
     private(set) var text = ""
     private(set) var packets = 0
+    private(set) var usage: ModelTokenUsage?
+    private(set) var phase = ModelResponsePhase.waiting
     private var terminated = false
 
     mutating func append(_ byte: UInt8) throws -> Bool {
@@ -140,7 +159,16 @@ struct ModelStreamDecoder {
         guard !terminated else { return false }
         if value == "[DONE]", adapter == .openAI { terminated = true; return true }
         guard let bytes = value.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any], object["error"] == nil else { throw ModelFailure("流式响应包含错误或无效片段") }
-        text += try ModelWire.content(object, adapter: adapter); packets += 1
+        if let value = ModelTokenUsage.decode(object) { usage = value }
+        let content = try ModelWire.content(object, adapter: adapter)
+        if !content.isEmpty { phase = .responding }
+        else if text.isEmpty,
+                let choices = object["choices"] as? [[String: Any]],
+                choices.contains(where: { choice in
+                    let delta = choice["delta"] as? [String: Any]
+                    return !(delta?["reasoning_content"] as? String ?? "").isEmpty
+                }) { phase = .thinking }
+        text += content; packets += 1
         if adapter == .gemini, let candidates = object["candidates"] as? [[String: Any]], candidates.first?["finishReason"] as? String == "STOP" { terminated = true }
         if adapter == .anthropic, object["type"] as? String == "message_stop" { terminated = true }
         return true

@@ -10,6 +10,15 @@ enum TaskDetailSwipe {
     }
 }
 
+enum TaskCreationSwipe {
+    enum Action: Equatable { case none, exit, tab(Int) }
+    static func action(tab: Int, translation: CGSize) -> Action {
+        guard abs(translation.width) >= 80, abs(translation.width) > abs(translation.height) * 1.5 else { return .none }
+        if translation.width < 0 { return tab == 0 ? .tab(1) : .none }
+        return tab == 0 ? .exit : .tab(0)
+    }
+}
+
 /// A release can only request transcription; sending a chat message is a separate action.
 struct TaskVoiceHold {
     enum Phase: Equatable { case idle, holding, cancelling, released, cancelled }

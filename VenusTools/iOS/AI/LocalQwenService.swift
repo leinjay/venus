@@ -1,8 +1,80 @@
 import Foundation
 import Combine
 import CryptoKit
+import MLXHuggingFace
+import MLX
 import MLXLLM
 import MLXLMCommon
+import Tokenizers
+
+/// Records operation boundaries as well as catchable errors, so an interrupted
+/// operation remains visible after a native runtime terminates the process.
+enum LocalModelDiagnostics {
+    private static let lock = NSLock()
+    private static let key = "diagnostics.localModels.enabled"
+    private static let limit = 256_000
+    static let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("local-model-diagnostics.log")
+
+    private static func retainedData(now: Date) throws -> Data {
+        guard FileManager.default.fileExists(atPath: url.path) else { return Data() }
+        let data = try Data(contentsOf: url)
+        let cutoff = Calendar.current.date(byAdding: .month, value: -1, to: now) ?? now
+        let formatter = ISO8601DateFormatter()
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
+        let retained = lines.filter { line in
+            guard let separator = line.range(of: " | "),
+                  let date = formatter.date(from: String(line[..<separator.lowerBound])) else { return false }
+            return date > cutoff
+        }
+        return Data(retained.map { String($0) + "\n" }.joined().utf8)
+    }
+
+    /// Also used on launch and export, including when logging is disabled.
+    static func cleanAndRead(now: Date = Date()) throws -> Data {
+        lock.lock(); defer { lock.unlock() }
+        guard FileManager.default.fileExists(atPath: url.path) else { return Data() }
+        let retained = try retainedData(now: now)
+        if retained.isEmpty { try FileManager.default.removeItem(at: url) }
+        else { try retained.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        return retained
+    }
+
+    static func record(_ operation: String, _ event: String, error: Error? = nil,
+                       file: String = #fileID, function: String = #function, line: Int = #line) {
+        guard UserDefaults.standard.object(forKey: key) as? Bool ?? true else { return }
+        guard !(error is CancellationError) else { return }
+        lock.lock(); defer { lock.unlock() }
+        let date = ISO8601DateFormatter().string(from: Date())
+        let nsError = error.map { $0 as NSError }
+        // Do not store arbitrary error descriptions: they may contain user data or paths.
+        let detail = nsError.map { " | error-type=\(String(reflecting: type(of: error!))) | code=\($0.code)" } ?? ""
+        let entry = "\(date) | \(operation) | \(event) | \(file):\(line) \(function)\(detail)\n"
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var existing = try retainedData(now: Date())
+            existing.append(contentsOf: entry.utf8)
+            if existing.count > limit {
+                existing = Data(existing.suffix(limit))
+                if let newline = existing.firstIndex(of: 10) { existing.removeSubrange(...newline) }
+            }
+            try existing.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch { NSLog("Local model diagnostic log could not be written") }
+    }
+
+    static func run<T>(_ operation: String, file: String = #fileID, function: String = #function,
+                       line: Int = #line, body: () async throws -> T) async throws -> T {
+        record(operation, "开始", file: file, function: function, line: line)
+        do {
+            let result = try await body()
+            record(operation, "完成", file: file, function: function, line: line)
+            return result
+        } catch {
+            record(operation, "失败", error: error, file: file, function: function, line: line)
+            throw error
+        }
+    }
+}
 
 private final class ModelDownloadProgress: NSObject, URLSessionDownloadDelegate {
     let update: (Int64) -> Void
@@ -14,12 +86,17 @@ private final class ModelDownloadProgress: NSObject, URLSessionDownloadDelegate 
 actor LocalQwenEngine {
     private var container: ModelContainer?
     private var busy = false
-    func unload() { container = nil }
+    func unload() {
+        guard !busy else { return }
+        container = nil
+    }
     func respond(directory: URL, system: String, prompt: String, generation: ModelGeneration = ModelGeneration(), timeout: TimeInterval = 60, onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
         guard !busy else { throw TaskFailure("另一项 AI 操作正在处理，请稍后重试") }
         busy = true; defer { busy = false }
         let deadline = Date().addingTimeInterval(timeout)
-        if container == nil { container = try await LLMModelFactory.shared.loadContainer(configuration: MLXLMCommon.ModelConfiguration(directory: directory)) }
+        if container == nil {
+            container = try await LLMModelFactory.shared.loadContainer(from: directory, using: #huggingFaceTokenizerLoader())
+        }
         try Task.checkCancellation()
         guard let container else { throw TaskFailure("模型加载失败") }
         let result = try await container.perform { context in
@@ -34,7 +111,7 @@ actor LocalQwenEngine {
                 if Task.isCancelled || Date() >= deadline { return .stop }
                 if onProgress != nil, Date().timeIntervalSince(lastUpdate) >= 0.1 {
                     lastUpdate = Date()
-                    let partial = context.tokenizer.decode(tokens: tokens)
+                    let partial = context.tokenizer.decode(tokenIds: tokens)
                     Task { @MainActor in onProgress?(partial) }
                 }
                 return .more
@@ -202,10 +279,18 @@ final class LocalQwenService: ObservableObject {
             } catch { return false }
         }.value
     }
+    func releaseIdleModel() async {
+        await engine.unload()
+    }
+
     func respond(system: String, prompt: String, generation: ModelGeneration = ModelGeneration(), timeout: TimeInterval = 60, onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
         guard ready else { throw TaskFailure("请先准备本机 Qwen3 模型，或使用属性表单") }
         guard !generating, !preparing else { throw TaskFailure("模型正在处理另一项操作") }
         generating = true; defer { generating = false }
-        return try await engine.respond(directory: directory, system: system, prompt: prompt, generation: generation, timeout: timeout, onProgress: onProgress)
+        return try await LocalModelDiagnostics.run("Qwen3 文字生成") {
+            try await MLX.withError {
+                try await engine.respond(directory: directory, system: system, prompt: prompt, generation: generation, timeout: timeout, onProgress: onProgress)
+            }
+        }
     }
 }

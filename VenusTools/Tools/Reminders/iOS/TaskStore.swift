@@ -182,7 +182,7 @@ final class ReminderStore: NSObject, ObservableObject, WCSessionDelegate, UNUser
     func discardDraft(_ key: String) throws {
         if let draft = loadDraft(key) {
             for image in draft.images { try? FileManager.default.removeItem(at: imageURL(image)) }
-            if let audio = draft.audio { removeAudio(audio) }
+            for clip in draft.audioClips { removeAudio(clip) }
         }
         let url = directory.appendingPathComponent("draft-\(key).json")
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
@@ -197,6 +197,12 @@ final class ReminderStore: NSObject, ObservableObject, WCSessionDelegate, UNUser
     func removeAudio(_ audio: TaskAudio) { try? FileManager.default.removeItem(at: audioURL(audio)) }
     func conversation(_ id: UUID) throws -> TaskConversation? {
         try TaskConversationArchive(directory: directory).load(id)
+    }
+    func dailyConversation(_ day: String) throws -> TaskDailyConversation? {
+        try TaskDailyConversationArchive(directory: directory).load(day)
+    }
+    func saveDailyConversation(_ value: TaskDailyConversation) throws {
+        try TaskDailyConversationArchive(directory: directory).save(value)
     }
     private func saveConversation(_ draft: TaskDraft) throws {
         guard !draft.messages.isEmpty else { return }
@@ -213,9 +219,12 @@ final class ReminderStore: NSObject, ObservableObject, WCSessionDelegate, UNUser
         for file in files where file.lastPathComponent.hasPrefix("draft-") {
             guard let draft = try? JSONDecoder().decode(TaskDraft.self, from: Data(contentsOf: file)) else { continue }
             if Date().timeIntervalSince(draft.updatedAt) > 7 * 86_400 {
-                if let audio = draft.audio { removeAudio(audio) }
+                for clip in draft.audioClips { removeAudio(clip) }
                 for image in draft.images { removeImage(image) }; try? FileManager.default.removeItem(at: file)
-            } else { referenced.formUnion(draft.images.map(\.filename)); if let audio = draft.audio { referenced.insert(audio.filename) } }
+            } else {
+                referenced.formUnion(draft.images.map(\.filename))
+                referenced.formUnion(draft.audioClips.map(\.filename))
+            }
         }
         for file in files where (file.lastPathComponent.hasPrefix("image-") || file.lastPathComponent.hasPrefix("audio-")) && !referenced.contains(file.lastPathComponent) { try? FileManager.default.removeItem(at: file) }
     }

@@ -2,6 +2,66 @@ import XCTest
 @testable import VenusTaskCore
 
 final class TaskConversationTests: XCTestCase {
+    func testMemoryRetainsEarlyInstructionsBeyondSixMessagesAndExcludesIncompleteReplies() {
+        var messages = [TaskMessage(isUser: true, text: "这次对话请叫我小林，会议默认半小时", state: .complete)]
+        for index in 0..<12 {
+            messages.append(TaskMessage(isUser: index.isMultiple(of: 2), text: "第\(index)条补充", state: .complete))
+        }
+        messages.append(TaskMessage(isUser: false, text: "停止的回复不能当成已执行", state: .stopped))
+        messages.append(TaskMessage(isUser: false, text: "失败的回复不能当成记忆", state: .failed))
+        let context = TaskConversationMemory.context(messages)
+        XCTAssertTrue(context.contains("请叫我小林"))
+        XCTAssertTrue(context.contains("会议默认半小时"))
+        XCTAssertTrue(context.contains("第11条补充"))
+        XCTAssertFalse(context.contains("停止的回复"))
+        XCTAssertFalse(context.contains("失败的回复"))
+    }
+
+    func testLongMemoryKeepsEarlyPreferencesAndLatestTurnsWithinBudget() {
+        var messages = [TaskMessage(isUser: true, text: "不要安排早上七点以前的活动", state: .complete)]
+        messages += (0..<40).map { TaskMessage(isUser: $0.isMultiple(of: 2), text: "第\($0)轮：" + String(repeating: "补充资料", count: 100), state: .complete) }
+        messages.append(TaskMessage(isUser: true, text: "最后一轮想改成周五下午", state: .complete))
+        let context = TaskConversationMemory.context(messages, budget: 4000)
+        XCTAssertLessThanOrEqual(context.count, 4000)
+        XCTAssertTrue(context.contains("不要安排早上七点以前"))
+        XCTAssertTrue(context.contains("最后一轮想改成周五下午"))
+        XCTAssertTrue(context.contains("节选"))
+        XCTAssertEqual(TaskConversationMemory.context(messages, budget: 0), "")
+    }
+
+    func testDailyConversationRestoresInputPartialReplyAndKeepsDaysSeparate() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archive = TaskDailyConversationArchive(directory: directory)
+        let first = TaskDailyConversation(day: "2026-11-23", messages: [
+            TaskMessage(isUser: true, text: "先做重要的事", state: .complete),
+            TaskMessage(isUser: false, text: "已经收到的部分", state: .receiving)
+        ], input: "还没发送的补充")
+        try archive.save(first)
+        try archive.save(TaskDailyConversation(day: "2026-11-24", messages: [TaskMessage(isUser: true, text: "新一天的安排", state: .complete)]))
+        let restored = try XCTUnwrap(archive.load("2026-11-23"))
+        XCTAssertEqual(restored.input, first.input)
+        XCTAssertEqual(restored.messages.map(\.text), first.messages.map(\.text))
+        XCTAssertEqual(restored.messages.last?.state, .stopped)
+        XCTAssertEqual(try archive.load("2026-11-24")?.messages.first?.text, "新一天的安排")
+        XCTAssertFalse(TaskConversationMemory.context(restored.messages).contains("已经收到的部分"))
+        XCTAssertThrowsError(try archive.load("../2026-11-23"))
+    }
+
+    func testDailyConversationDoesNotOverwriteCorruptOrWrongDayHistory() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archive = TaskDailyConversationArchive(directory: directory)
+        let url = directory.appendingPathComponent("daily-conversation-2026-11-23.json")
+        for bytes in [Data("broken".utf8), try JSONEncoder().encode(TaskDailyConversation(day: "2026-11-24"))] {
+            try bytes.write(to: url)
+            XCTAssertThrowsError(try archive.save(TaskDailyConversation(day: "2026-11-23")))
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        }
+    }
+
     func testLegacyMessagesAndDraftsDecodeWithoutNewFields() throws {
         let id = UUID()
         let message = try JSONDecoder().decode(TaskMessage.self, from: Data("{\"id\":\"\(id)\",\"isUser\":true,\"text\":\"以前的输入\"}".utf8))
@@ -9,7 +69,7 @@ final class TaskConversationTests: XCTestCase {
         var draft = TaskDraft(); draft.messages = [message]
         let data = try JSONEncoder().encode(draft)
         let restored = try JSONDecoder().decode(TaskDraft.self, from: data)
-        XCTAssertEqual(restored.messages[0].text, "以前的输入"); XCTAssertNil(restored.audio)
+        XCTAssertEqual(restored.messages[0].text, "以前的输入"); XCTAssertTrue(restored.audioClips.isEmpty)
     }
     func testConversationSurvivesDraftRemovalAndRetainsIdentity() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -53,7 +113,22 @@ final class TaskConversationTests: XCTestCase {
         draft.messages = [TaskMessage(isUser: false, text: "以前的对话", state: .complete)]
         XCTAssertFalse(draft.hasPendingEdits)
         draft.input = "新的输入"; XCTAssertTrue(draft.hasPendingEdits)
-        draft.input = ""; draft.audio = TaskAudio(filename: "audio-test.m4a"); XCTAssertTrue(draft.hasPendingEdits)
-        draft.audio = nil; draft.task.title = "未保存修改"; XCTAssertTrue(draft.hasPendingEdits)
+        draft.input = ""; draft.audioClips = [TaskAudio(filename: "audio-test.m4a")]; XCTAssertTrue(draft.hasPendingEdits)
+        draft.audioClips = []; draft.task.title = "未保存修改"; XCTAssertTrue(draft.hasPendingEdits)
+    }
+    func testLegacyRetainedRecordingSurvivesAddingAndRemovingANewRecording() throws {
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        let savedClip = TaskAudio(filename: "audio-saved.m4a", transcript: "上次的录音")
+        var legacyDraft = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(TaskDraft())) as? [String: Any])
+        legacyDraft["audio"] = try JSONSerialization.jsonObject(with: encoder.encode(savedClip))
+        var draft = try decoder.decode(TaskDraft.self, from: JSONSerialization.data(withJSONObject: legacyDraft))
+        XCTAssertEqual(draft.audioClips, [savedClip])
+
+        let newClip = TaskAudio(filename: "audio-new.m4a")
+        draft.audioClips.append(newClip)
+        var restored = try decoder.decode(TaskDraft.self, from: encoder.encode(draft))
+        XCTAssertEqual(restored.audioClips, [savedClip, newClip])
+        restored.audioClips.removeAll { $0.id == savedClip.id }
+        XCTAssertEqual(try decoder.decode(TaskDraft.self, from: encoder.encode(restored)).audioClips, [newClip])
     }
 }

@@ -22,6 +22,7 @@ final class AppNavigation: ObservableObject {
 }
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
     @StateObject private var navigation = AppNavigation()
     @StateObject private var reminderStore = ReminderStore()
@@ -61,6 +62,12 @@ struct ContentView: View {
             }
         }
         .onChange(of: recordingStore.watchRecordingTargets) { _, targets in reminderStore.updateWatchRecordingTargets(targets) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                do { _ = try LocalModelDiagnostics.cleanAndRead() }
+                catch { NSLog("Local model diagnostic log cleanup failed") }
+            }
+        }
         .onChange(of: reminderStore.notificationTaskID) { _, id in if id != nil { navigation.selectedTab = 0 } }
         .tint(AppTheme.pine)
         .preferredColorScheme(.light)
@@ -74,7 +81,7 @@ private struct ModelDownloadBar: View {
         if !speech.progress.isEmpty || textModel.preparing {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(speech.progress.keys.sorted(), id: \.self) { id in
-                    downloadRow(id == ModelConfiguration.senseVoiceID ? "SenseVoice" : "Qwen3 ASR",
+                    downloadRow(id == ModelConfiguration.senseVoiceID ? "SenseVoice" : "Qwen3-ASR 1.7B",
                                 progress: speech.progress[id] ?? 0, speed: speech.speed[id] ?? 0,
                                 status: speech.downloadStatus[id] ?? "正在准备…")
                 }

@@ -7,6 +7,20 @@ private struct TaskVoiceButtonFrame: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
+private struct TaskEditorSwipeExclusion: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: TaskPageSwipeExclusions.self, value: [geometry.frame(in: .global)])
+            }
+        }
+    }
+}
+
+private extension View {
+    func taskEditorSwipeExcluded() -> some View { modifier(TaskEditorSwipeExclusion()) }
+}
+
 private struct TaskRecordingWaveform: View {
     var level: Double
     var color: Color
@@ -29,6 +43,7 @@ struct TaskEditorView: View {
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var inputFocused: Bool
     @State private var draft: TaskDraft
+    @State private var didLoadDraft = false
     @State private var restoredNotice: String?
     @State private var modelSettings = false
     @State private var openSettingsAfterDismiss = false
@@ -39,12 +54,17 @@ struct TaskEditorView: View {
     @State private var lastProgressSaved = Date.distantPast
     @State private var speechTask: Task<Void, Never>?
     @State private var speechID = UUID()
-    @State private var transcribing = false
+    @State private var transcribingAudioID: UUID?
+    @State private var showRetainedAudio = false
     @State private var speechError: String?
     @State private var error: String?
     @State private var analysis: Task<Void, Never>?
     @State private var requestID = UUID()
     @State private var processing = false
+    @State private var responsePhase = ModelResponsePhase.waiting
+    @State private var completedResponseID: UUID?
+    @State private var appliedFields: [TaskField] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var finished = false
     @State private var conflicts: [TaskField] = []
     @State private var conflictingTask: ReminderItem?
@@ -70,9 +90,12 @@ struct TaskEditorView: View {
     @State private var voicePrefix = ""
     @State private var lastVoiceInput = ""
     @State private var imageToEdit: TaskImage?
+    @State private var swipeExclusions: [CGRect] = []
     private let isEmbedded: Bool
     private let isActive: Bool
     private let modelSettingsRequest: Int
+    private let initialTask: ReminderItem?
+    private let restoredVersion: ReminderItem?
     var onSaved: (UUID) -> Void
     var onClose: () -> Void
 
@@ -81,13 +104,22 @@ struct TaskEditorView: View {
         self.isEmbedded = isEmbedded
         self.isActive = isActive
         self.modelSettingsRequest = modelSettingsRequest
+        self.initialTask = task
+        self.restoredVersion = restoredVersion
         var value = TaskDraft(); value.base = task; value.task = restoredVersion ?? task ?? ReminderItem()
         if let restoredVersion, let task { value.task.id = task.id; value.task.lifecycle = task.lifecycle; value.task.deletedAt = nil; value.task.notificationVersion = task.notificationVersion; value.tab = 1; _ = restoredVersion }
+        _draft = State(initialValue: value)
+    }
+
+    private func loadInitialDraft() {
+        guard !didLoadDraft else { return }
+        didLoadDraft = true
+        var value = draft
         var notice: String?
         if restoredVersion == nil, let saved = store.loadDraft(value.key), saved.base?.lifecycle == value.base?.lifecycle {
             value = saved; notice = "已恢复上次草稿"
         }
-        if let task {
+        if let task = initialTask {
             do {
                 if let conversation = try store.conversation(task.id) {
                     value.conversationID = conversation.id
@@ -101,11 +133,11 @@ struct TaskEditorView: View {
         }
         value.conversationID = value.conversationID ?? UUID()
         value.messages = TaskConversation.recovered(value.messages)
-        _draft = State(initialValue: value)
-        _restoredNotice = State(initialValue: notice)
-        _pendingImages = State(initialValue: Set(value.selectedImageIDs ?? []))
-        _conflicts = State(initialValue: value.unresolvedConflicts ?? [])
-        _conflictingTask = State(initialValue: value.conflictProposal)
+        draft = value
+        restoredNotice = notice
+        pendingImages = Set(value.selectedImageIDs ?? [])
+        conflicts = value.unresolvedConflicts ?? []
+        conflictingTask = value.conflictProposal
     }
 
     private var editorContent: some View {
@@ -134,7 +166,6 @@ struct TaskEditorView: View {
         if isActive {
             if !isEmbedded {
                 ToolbarItem(placement: .topBarLeading) { Button("返回", action: leaveKeepingDraft) }
-                ToolbarItem(placement: .topBarTrailing) { Button(action: showModelOptions) { Image(systemName: "cpu") }.accessibilityLabel("选择模型与管理配置") }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -153,7 +184,9 @@ struct TaskEditorView: View {
     private var observedEditor: some View {
         navigationEditor
         .toolbar { editorToolbar }
-        .onAppear { editorVisible = isActive }
+        .simultaneousGesture(DragGesture(minimumDistance: 30, coordinateSpace: .global).onEnded(handleCreationSwipe))
+        .onPreferenceChange(TaskPageSwipeExclusions.self) { swipeExclusions = $0 }
+        .onAppear { loadInitialDraft(); editorVisible = isActive }
         .onChange(of: modelSettingsRequest) { _, _ in if isActive { showModelOptions() } }
         .onChange(of: isActive) { _, active in
             editorVisible = active
@@ -217,6 +250,24 @@ struct TaskEditorView: View {
         }
     }
 
+    private func handleCreationSwipe(_ value: DragGesture.Value) {
+        guard !isEmbedded, draft.base == nil, isActive,
+              !swipeExclusions.contains(where: { $0.contains(value.startLocation) }),
+              !voiceHold.isActive, recordingAudioID == nil, transcribingAudioID == nil,
+              !modelSettings, !showDependencies, imageToEdit == nil, !camera, !photoLibrary,
+              saveConflicts.isEmpty else { return }
+
+        switch TaskCreationSwipe.action(tab: draft.tab, translation: value.translation) {
+        case .none:
+            break
+        case .exit:
+            leaveKeepingDraft()
+        case .tab(let selection):
+            inputFocused = false
+            withAnimation(.easeOut(duration: 0.2)) { draft.tab = selection }
+        }
+    }
+
     private var editorDialogs: some View {
         observedEditor
         .alert("请检查", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("知道了") { error = nil } } message: { Text(error ?? "") }
@@ -253,7 +304,7 @@ struct TaskEditorView: View {
                             Text("从一件想做的事开始").font(.title3).fontWeight(.semibold)
                             Text("不用一下子想清楚，慢慢告诉我想做的事，我陪你一件一件整理。也可以切到属性表单调整。")
                                 .font(.subheadline).foregroundStyle(AppTheme.secondary)
-                            Text(registry.selected(.dialogue)?.name ?? "请点击右上角模型图标选择模型")
+                            Text(registry.selected(.dialogue)?.name ?? "请在设置中配置模型")
                                 .font(.caption).foregroundStyle(AppTheme.pine)
                         }.padding(.top, 24).padding(.bottom, 12)
                     }
@@ -261,10 +312,14 @@ struct TaskEditorView: View {
                     conversationMaterials
                     Color.clear.frame(height: 1).id("conversation-bottom")
                 }.padding(.horizontal, 16).padding(.vertical, 12)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: draft.messages.count)
             }
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
             .onChange(of: draft.messages.last?.text) { _, _ in if followReply { proxy.scrollTo("conversation-bottom", anchor: .bottom) } }
+            .onPreferenceChange(ChatStreamHeightKey.self) { _ in
+                if followReply { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+            }
             .onChange(of: draft.messages.count) { _, _ in if followReply { withAnimation { proxy.scrollTo("conversation-bottom", anchor: .bottom) } } }
             .overlay(alignment: .bottomTrailing) {
                 if !followReply && !draft.messages.isEmpty {
@@ -282,19 +337,31 @@ struct TaskEditorView: View {
             if message.isUser { Spacer(minLength: 32) }
             else { Image(systemName: "sparkles").font(.caption).foregroundStyle(AppTheme.pine).padding(.top, 14) }
             VStack(alignment: .leading, spacing: 8) {
-                if !message.text.isEmpty {
-                    if message.isUser { Text(message.text).textSelection(.enabled) }
-                    else { AIReplyText(text: message.text, generating: message.state == .receiving, animate: message.state == .receiving || message.id == draft.messages.last?.id).fixedSize(horizontal: false, vertical: true) }
+                if !message.text.isEmpty || message.state == .receiving {
+                    ChatMessageContent(text: message.text, generating: message.state == .receiving,
+                                       animate: !message.isUser && message.state == .complete && message.id == draft.messages.last?.id,
+                                       activity: responsePhase, completed: message.id == completedResponseID,
+                                       completionTitle: appliedFields.isEmpty ? "已整理好" : "已同步到任务草稿")
                 }
-                if message.state == .receiving {
-                    HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(message.text.isEmpty ? "正在等待回复…" : "正在接收回复、核对任务属性…") }.font(.caption).foregroundStyle(AppTheme.secondary)
-                } else if message.state == .stopped {
+                if message.id == completedResponseID && !appliedFields.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(appliedFields.enumerated()), id: \.element) { index, field in
+                                AIResultChip(title: field.label, index: index)
+                            }
+                        }
+                    }
+                }
+                if message.state == .stopped {
                     Text("已停止 · 本轮未应用属性").font(.caption).foregroundStyle(AppTheme.secondary)
                 } else if message.state == .failed {
                     Text("回复未完成 · 本轮未应用属性").font(.caption).foregroundStyle(AppTheme.terracotta)
                 }
                 if let date = message.date { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(AppTheme.secondary) }
             }.padding(14).background(message.isUser ? AppTheme.sage : AppTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                .overlay { AIResponseHalo(active: !message.isUser && message.state == .receiving) }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: message.state)
+                .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 8)))
             if !message.isUser { Spacer(minLength: 8) }
         }
     }
@@ -305,7 +372,7 @@ struct TaskEditorView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(issue).font(.caption).foregroundStyle(AppTheme.terracotta)
                         HStack {
-                            Button("选择语音模型", action: showModelOptions)
+                            Button("语音转写设置", action: showModelOptions)
                             if voice.needsSettings { Button("打开应用权限") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } } }
                             Spacer()
                             Button { speechError = nil; voice.error = nil } label: { Image(systemName: "xmark") }.accessibilityLabel("收起语音提示")
@@ -342,29 +409,16 @@ struct TaskEditorView: View {
                                 Button("移除", role: .destructive) { cancelAnalysis(); pendingImages.remove(image.id); draft.images.removeAll { $0.id == image.id }; store.removeImage(image); draft.messages.append(TaskMessage(isUser: false, text: "图片已移除，已合并的任务属性仍保留，可在表单中修改。")) }
                             }
                         } }
-                    }
+                    }.taskEditorSwipeExcluded()
                 }
         }
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            AliyunModelControl(purpose: .dialogue).disabled(processing || voiceHold.isActive)
             if voice.finalizing { HStack(spacing: 8) { ProgressView().controlSize(.mini); Text("正在完成文字识别…") }.font(.caption).foregroundStyle(AppTheme.secondary) }
-            if let audio = draft.audio, !voiceHold.isActive {
-                HStack(spacing: 10) {
-                    Label(recorder.recording ? "录音 \(recorder.seconds) 秒" : transcribing ? "正在转写录音…" : "录音已保留", systemImage: "waveform").font(.caption)
-                    Spacer()
-                    if !recorder.recording {
-                        if transcribing { Button("停止", action: cancelSpeech) }
-                        else if audio.transcript != nil { Button("插入文字", action: insertTranscript) }
-                        else { Button("重试转写", action: transcribeAudio) }
-                        Button { removeAudio() } label: { Image(systemName: "trash") }.accessibilityLabel("删除录音")
-                    }
-                }.font(.caption)
-                if let transcript = audio.transcript {
-                    TextField("核对转写文字", text: Binding(get: { draft.audio?.transcript ?? transcript }, set: { draft.audio?.transcript = $0; persistDraft() }), axis: .vertical).lineLimit(2...4).font(.caption)
-                }
-            }
+            retainedAudioControls
             if voiceReviewOriginal != nil {
                 HStack {
                     Text("已转为文字，可修改后发送").foregroundStyle(AppTheme.secondary)
@@ -418,7 +472,55 @@ struct TaskEditorView: View {
             .overlay(alignment: .top) { Rectangle().fill(AppTheme.line).frame(height: 1) }
     }
 
+    @ViewBuilder private var retainedAudioControls: some View {
+        let clips = draft.audioClips.filter { $0.id != recordingAudioID }
+        if clips.count == 1, let clip = clips.first {
+            retainedAudioRow(clip, label: "录音已保留").disabled(voiceHold.isActive)
+        } else if !clips.isEmpty {
+            DisclosureGroup(isExpanded: $showRetainedAudio) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(clips.enumerated()), id: \.element.id) { index, clip in
+                            retainedAudioRow(clip, label: "录音 \(index + 1)")
+                        }
+                    }.padding(.top, 8)
+                }.frame(maxHeight: 140)
+            } label: {
+                Label(transcribing ? "正在转写 · 已保留 \(clips.count) 段" : "已保留 \(clips.count) 段录音", systemImage: "waveform")
+                    .font(.caption)
+            }.disabled(voiceHold.isActive)
+        }
+    }
+
+    private func retainedAudioRow(_ clip: TaskAudio, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Label(transcribingAudioID == clip.id ? "正在转写录音…" : label, systemImage: "waveform")
+                Spacer()
+                if transcribingAudioID == clip.id {
+                    Button("停止", action: cancelSpeech)
+                } else if clip.transcript != nil {
+                    Button("插入文字") { insertTranscript(for: clip.id) }.disabled(transcribing)
+                } else {
+                    Button("重试转写") { transcribeAudio(clip.id) }.disabled(transcribing)
+                }
+                Button { removeAudio(clip.id) } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("删除\(label == "录音已保留" ? "录音" : label)")
+            }
+            if let transcript = clip.transcript {
+                TextField("核对转写文字", text: Binding(get: {
+                    draft.audioClips.first { $0.id == clip.id }?.transcript ?? transcript
+                }, set: {
+                    guard let index = draft.audioClips.firstIndex(where: { $0.id == clip.id }) else { return }
+                    draft.audioClips[index].transcript = $0
+                    persistDraft()
+                }), axis: .vertical).lineLimit(2...4)
+            }
+        }.font(.caption)
+    }
+
     private var isRecording: Bool { voice.recording || recorder.recording }
+    private var transcribing: Bool { transcribingAudioID != nil }
 
     private var cancelRegion: CGRect { TaskVoiceHold.cancelRegion(above: voiceButtonFrame) }
 
@@ -506,10 +608,10 @@ struct TaskEditorView: View {
     private var form: some View {
         Form {
             Section("任务") {
-                TextField("标题（必填）", text: $draft.task.title, axis: .vertical)
-                TextField("概要", text: $draft.task.summary, axis: .vertical)
-                Picker("重要程度", selection: $draft.task.priority) { ForEach(TaskPriority.allCases) { Text($0.title).tag($0) } }
-                Toggle("已完成", isOn: $draft.task.isDone)
+                TextField("标题（必填）", text: $draft.task.title, axis: .vertical).taskEditorSwipeExcluded()
+                TextField("概要", text: $draft.task.summary, axis: .vertical).taskEditorSwipeExcluded()
+                Picker("重要程度", selection: $draft.task.priority) { ForEach(TaskPriority.allCases) { Text($0.title).tag($0) } }.taskEditorSwipeExcluded()
+                Toggle("已完成", isOn: $draft.task.isDone).taskEditorSwipeExcluded()
                 Text("此处的修改在点击保存后生效").font(.caption).foregroundStyle(.secondary)
             }
             Section("时间") {
@@ -521,13 +623,13 @@ struct TaskEditorView: View {
                         draft.task.schedule.recurrenceAnchor = nil
                         draft.task.schedule.timeZone = TimeZone.current.identifier
                     }
-                ), displayedComponents: [.date, .hourAndMinute])
+                ), displayedComponents: [.date, .hourAndMinute]).taskEditorSwipeExcluded()
                 Picker("执行周期", selection: $draft.task.schedule.recurrence) {
                     ForEach(TaskSchedule.Recurrence.allCases) { Text($0.title).tag($0) }
-                }
+                }.taskEditorSwipeExcluded()
                 if draft.task.schedule.recurrence == .hourly {
                     Stepper("每 \(draft.task.schedule.intervalHours) 小时执行一次", value: $draft.task.schedule.intervalHours, in: 1...8760)
-                    TextField("间隔小时数", value: $draft.task.schedule.intervalHours, format: .number).keyboardType(.numberPad)
+                    TextField("间隔小时数", value: $draft.task.schedule.intervalHours, format: .number).keyboardType(.numberPad).taskEditorSwipeExcluded()
                 }
                 if draft.task.schedule.recurrence != .once {
                     Text("完成本次后自动进入下一次。每天、每周和每月按设置时区的相同时刻执行；每月遇到短月在月末执行。").font(.caption).foregroundStyle(.secondary)
@@ -540,7 +642,7 @@ struct TaskEditorView: View {
             }
             .onChange(of: draft.task.schedule.intervalHours) { _, _ in draft.task.schedule.recurrenceAnchor = nil }
             Section("具体内容 · Markdown") {
-                Toggle("阅读预览", isOn: $previewMarkdown)
+                Toggle("阅读预览", isOn: $previewMarkdown).taskEditorSwipeExcluded()
                 if previewMarkdown { Text(.init(draft.task.body.isEmpty ? "暂无内容" : draft.task.body)).textSelection(.enabled) }
                 else { TextEditor(text: $draft.task.body).frame(minHeight: 180).background { GeometryReader { geometry in Color.clear.preference(key: TaskPageSwipeExclusions.self, value: [geometry.frame(in: .global)]) } } }
                 Text("\(draft.task.body.count) / 20,000 字").font(.caption).foregroundStyle(.secondary)
@@ -549,7 +651,7 @@ struct TaskEditorView: View {
                 ForEach(Array(draft.task.tags.enumerated()), id: \.offset) { index, tag in
                     HStack { Text("\(tag.key): \(tag.value)"); Spacer(); Button(role: .destructive) { draft.task.tags.remove(at: index) } label: { Image(systemName: "minus.circle") } }
                 }
-                HStack { TextField("名称", text: $tagKey); TextField("值", text: $tagValue); Button("添加") { draft.task.tags = TaskRules.normalizedTags(draft.task.tags + [TaskTag(key: tagKey, value: tagValue)]); tagKey = ""; tagValue = "" } }
+                HStack { TextField("名称", text: $tagKey).taskEditorSwipeExcluded(); TextField("值", text: $tagValue).taskEditorSwipeExcluded(); Button("添加") { draft.task.tags = TaskRules.normalizedTags(draft.task.tags + [TaskTag(key: tagKey, value: tagValue)]); tagKey = ""; tagValue = "" } }
             }
             Section("前置任务") {
                 ForEach(draft.task.prerequisiteIDs, id: \.self) { id in HStack { Text(store.item(id)?.title ?? "已删除任务，请移除"); Spacer(); Button("移除") { draft.task.prerequisiteIDs.removeAll { $0 == id } } } }
@@ -653,7 +755,7 @@ struct TaskEditorView: View {
         inputFocused = false; cancelVoiceHold(); cancelSpeech(); persistDraft()
         modelSettings = true
     }
-    private func cancelSpeech() { speechID = UUID(); speechTask?.cancel(); speechTask = nil; transcribing = false }
+    private func cancelSpeech() { speechID = UUID(); speechTask?.cancel(); speechTask = nil; transcribingAudioID = nil }
     private func applyVoiceText(_ text: String) {
         guard voiceHold.phase == .released, registry.selected(.transcription) == nil,
               !text.isEmpty, editorVisible, !finished, draft.input == lastVoiceInput else { return }
@@ -667,8 +769,8 @@ struct TaskEditorView: View {
         guard voiceHold.release() else { cancelVoiceHold(); return }
         accessibleVoiceHold = false
         if voice.starting || recorder.starting { cancelVoiceHold(); return }
-        if let id = recordingAudioID, draft.audio?.id == id {
-            recorder.stop(); recordingAudioID = nil; voiceMode = false; transcribeAudio()
+        if let id = recordingAudioID {
+            recorder.stop(); recordingAudioID = nil; transcribeAudio(id)
         } else {
             voiceMode = false; voice.finish(); applyVoiceText(voice.text)
         }
@@ -676,8 +778,8 @@ struct TaskEditorView: View {
     private func cancelVoiceHold() {
         voiceHold.cancel(); accessibleVoiceHold = false
         voice.cancel(); recorder.stop()
-        if let id = recordingAudioID, let audio = draft.audio, audio.id == id {
-            store.removeAudio(audio); draft.audio = nil
+        if let id = recordingAudioID, let audio = draft.audioClips.first(where: { $0.id == id }) {
+            store.removeAudio(audio); draft.audioClips.removeAll { $0.id == id }
             persistDraft()
         }
         recordingAudioID = nil
@@ -685,12 +787,6 @@ struct TaskEditorView: View {
     private func beginVoiceHold(accessibility: Bool = false) {
         guard !transcribing, !voice.finalizing, !voice.starting, !recorder.starting, !voiceHold.isActive else { return }
         inputFocused = false; speechError = nil; voice.error = nil
-        // A retained failed recording must be resolved explicitly, never deleted by a new gesture.
-        guard draft.audio == nil else { speechError = "请先转写或删除已保留的录音，再录制下一段。"; return }
-        if registry.selected(.transcription) != nil {
-            do { _ = try registry.resolve(.transcription) }
-            catch { speechError = error.localizedDescription; modelSettings = true; return }
-        }
         voice.cancel(); voice.text = ""
         voiceHoldShowsAction = processing
         let token = voiceHold.begin(); accessibleVoiceHold = accessibility
@@ -702,7 +798,7 @@ struct TaskEditorView: View {
                     guard editorVisible, voiceHold.isActive, voiceHold.accepts(token) else { return }
                     try await recorder.start(at: store.audioURL(audio))
                     guard editorVisible, voiceHold.isActive, voiceHold.accepts(token) else { store.removeAudio(audio); return }
-                    recordingAudioID = audio.id; draft.audio = audio; persistDraft()
+                    recordingAudioID = audio.id; draft.audioClips.append(audio); persistDraft()
                 } catch is CancellationError { store.removeAudio(audio) }
                 catch {
                     store.removeAudio(audio)
@@ -720,36 +816,55 @@ struct TaskEditorView: View {
             }
         }
     }
-    private func transcribeAudio() {
-        guard let audio = draft.audio, !recorder.recording, !transcribing else { return }
+    private func transcribeAudio(_ id: UUID) {
+        guard !voiceHold.isActive, !isRecording, !transcribing,
+              let audio = draft.audioClips.first(where: { $0.id == id }) else { return }
         cancelSpeech(); speechError = nil; let token = speechID
         let originalInput = draft.input
-        transcribing = true
+        transcribingAudioID = id
         speechTask = Task {
+            defer {
+                if token == speechID { transcribingAudioID = nil; speechTask = nil }
+            }
             do {
-                let text = try await ConfiguredModelService.shared.transcribe(audio: store.audioURL(audio))
+                let url = store.audioURL(audio)
+                guard FileManager.default.isReadableFile(atPath: url.path) else {
+                    throw TaskFailure("录音文件已丢失，可以删除这一条记录或继续录音。")
+                }
+                let text = try await ConfiguredModelService.shared.transcribe(audio: url).trimmingCharacters(in: .whitespacesAndNewlines)
                 try Task.checkCancellation()
-                guard token == speechID, draft.audio?.id == audio.id else { return }
-                transcribing = false; draft.audio?.transcript = text
-                if draft.input == originalInput { insertTranscript() } else { persistDraft() }
+                guard token == speechID, let index = draft.audioClips.firstIndex(where: { $0.id == id }) else { return }
+                guard !text.isEmpty else { throw TaskFailure("没有识别到文字。录音已保留，可以重试或再录一段。") }
+                draft.audioClips[index].transcript = text
+                if draft.input == originalInput { insertTranscript(for: id) }
+                else { showRetainedAudio = true; persistDraft() }
             } catch {
-                guard token == speechID else { return }; transcribing = false
-                speechError = error is CancellationError ? "转写已停止，录音已保留，可重试或删除。" : "\(error.localizedDescription)。录音已保留，可重试或删除。"
-                persistDraft()
+                guard token == speechID else { return }
+                speechError = error is CancellationError ? "转写已停止，录音已保留。" : error.localizedDescription
+                showRetainedAudio = true
             }
         }
     }
-    private func insertTranscript() {
-        guard let text = draft.audio?.transcript else { return }
+    private func insertTranscript(for id: UUID) {
+        guard let audio = draft.audioClips.first(where: { $0.id == id }),
+              let text = audio.transcript?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
         let combined = draft.input + (draft.input.isEmpty ? "" : "\n") + text
-        guard combined.count <= 2000 else { speechError = "转写文字与当前输入超过 2,000 字，请先编辑录音转写文字，再插入；没有截断或删除录音。"; persistDraft(); return }
-        voiceReviewOriginal = draft.input
-        draft.input = combined; removeAudio(); voiceMode = false; inputFocused = false
+        guard combined.count <= 2000 else { speechError = "转写文字与当前输入超过 2,000 字，请编辑后再插入。"; showRetainedAudio = true; persistDraft(); return }
+        let originalInput = draft.input
+        guard removeAudio(id, replacingInput: combined) else { return }
+        voiceReviewOriginal = originalInput
+        speechError = nil; voiceMode = false; inputFocused = false
     }
-    private func removeAudio() {
-        cancelSpeech(); recorder.stop()
-        if let audio = draft.audio { store.removeAudio(audio) }
-        draft.audio = nil; persistDraft()
+    @discardableResult
+    private func removeAudio(_ id: UUID, replacingInput: String? = nil) -> Bool {
+        guard !voiceHold.isActive, let audio = draft.audioClips.first(where: { $0.id == id }) else { return false }
+        if replacingInput == nil, transcribingAudioID == id { cancelSpeech() }
+        let previous = draft
+        draft.audioClips.removeAll { $0.id == id }
+        if let replacingInput { draft.input = replacingInput }
+        guard persistDraft() else { draft = previous; return false }
+        store.removeAudio(audio)
+        return true
     }
     private func addImage(_ data: Data) throws {
         guard !finished else { return }
@@ -767,6 +882,7 @@ struct TaskEditorView: View {
         guard input.count + imageText.count <= 2000 else { error = "本轮合计超过 2,000 字，请编辑识别文字、取消部分图片或分次输入"; return }
         guard !input.isEmpty || !selected.isEmpty else { return }
         cancelAnalysis(); inputFocused = false; processing = true; followReply = true
+        responsePhase = .waiting; completedResponseID = nil; appliedFields = []
         let token = requestID, base = draft.task, revisions = draft.fieldRevisions, dialogue = draft.messages
         sentInput = input
         draft.messages.append(TaskMessage(isUser: true, text: input + (selected.isEmpty ? "" : "\n[\(selected.count) 张图片的文字资料]"), state: .complete))
@@ -775,7 +891,10 @@ struct TaskEditorView: View {
         guard persistDraft() else { cancelAnalysis(); return }
         analysis = Task {
             do {
-                let proposal = try await TaskAI.propose(input: input, imageText: imageText, draft: base, candidates: store.reminders, dialogue: dialogue, onProgress: { text in
+                let proposal = try await TaskAI.propose(input: input, imageText: imageText, draft: base, candidates: store.reminders, dialogue: dialogue, onActivity: { phase in
+                    guard token == requestID, processing else { return }
+                    responsePhase = phase
+                }, onProgress: { text in
                     guard token == requestID, processing, let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) else { return }
                     draft.messages[index].text = text
                     if Date().timeIntervalSince(lastProgressSaved) >= 0.5 { lastProgressSaved = Date(); persistDraft() }
@@ -787,6 +906,8 @@ struct TaskEditorView: View {
                     else { field.copy(from: proposal.task, to: &changed) }
                 }
                 draft.task = changed
+                appliedFields = TaskField.allCases.filter { proposal.fields.contains($0) && !conflicts.contains($0) && $0.value(base) != $0.value(changed) }
+                completedResponseID = assistant.id
                 if let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) {
                     draft.messages[index].text = proposal.message + (conflicts.isEmpty ? "" : "\n有些属性同时被修改，我保留了你的值，请在下方核对建议。")
                     draft.messages[index].state = .complete

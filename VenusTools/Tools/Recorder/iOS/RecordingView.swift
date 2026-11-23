@@ -33,6 +33,9 @@ private enum RecordingProcessingFilter: String, CaseIterable, Identifiable, Hash
 struct RecordingView: View {
     @ObservedObject var store: RecordingStore
     @State private var searchQuery = ""
+    @State private var path: [UUID] = []
+    @State private var revealedRecordingID: UUID?
+    @State private var recordingToDelete: VoiceRecording?
     @State private var originFilter: RecordingOriginFilter = .all
     @State private var processingFilter: RecordingProcessingFilter = .all
 
@@ -59,7 +62,7 @@ struct RecordingView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     recorderCard
@@ -116,12 +119,13 @@ struct RecordingView: View {
                                     .padding(.vertical, 18)
                             } else {
                                 ForEach(filteredRecordings) { item in
-                                    NavigationLink {
-                                        RecordingDetailView(store: store, recordingID: item.id)
-                                    } label: {
+                                    RecordingSwipeRow(itemID: item.id, revealedID: $revealedRecordingID,
+                                                      canResume: !store.isRecording && !store.isStarting,
+                                                      onOpen: { path.append(item.id) },
+                                                      onResume: { Task { await store.startRecording(supplementing: item.id) } },
+                                                      onDelete: { recordingToDelete = item }) {
                                         recordingRow(item)
                                     }
-                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -140,15 +144,22 @@ struct RecordingView: View {
                 .padding(.bottom, 36)
             }
             .background(AppTheme.canvas.ignoresSafeArea())
+            .navigationDestination(for: UUID.self) { id in
+                RecordingDetailView(store: store, recordingID: id)
+            }
             .navigationTitle("录音")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink { RecordingModelsView() } label: { Image(systemName: "cpu") }
-                        .accessibilityLabel("录音模型")
-                }
             }
         }
+        .alert("删除这条录音？", isPresented: Binding(
+            get: { recordingToDelete != nil }, set: { if !$0 { recordingToDelete = nil } }
+        )) {
+            if let item = recordingToDelete {
+            Button("删除录音", role: .destructive) { store.delete(item); recordingToDelete = nil }
+            }
+            Button("取消", role: .cancel) { recordingToDelete = nil }
+        } message: { Text("音频、转写和分析都会从本机移除。") }
         .alert("录音提示", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("好", role: .cancel) { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
@@ -157,7 +168,7 @@ struct RecordingView: View {
     private var recorderCard: some View {
         VStack(spacing: 18) {
             HStack {
-                AccentLabel(title: store.isRecording ? "正在录音" : "准备就绪", color: store.isRecording ? AppTheme.terracotta : AppTheme.pine)
+                AccentLabel(title: store.isRecording ? "正在录音" : (store.interruptedRecordingID != nil ? "等待恢复" : "准备就绪"), color: store.isRecording ? AppTheme.terracotta : AppTheme.pine)
                 Spacer()
                 Image(systemName: store.isRecording ? "waveform" : "waveform.badge.mic")
                     .font(.system(size: 20, weight: .medium)).foregroundStyle(AppTheme.pine)
@@ -166,10 +177,14 @@ struct RecordingView: View {
             ZStack {
                 Circle().fill(AppTheme.sage.opacity(0.78)).frame(width: 104, height: 104)
                 Circle().stroke(AppTheme.pine.opacity(0.16), lineWidth: 1).frame(width: 118, height: 118)
-                Image(systemName: "waveform")
-                    .font(.system(size: 31, weight: .medium))
-                    .foregroundStyle(store.isRecording ? AppTheme.terracotta : AppTheme.pine)
-                    .scaleEffect(store.isRecording ? 1 + store.audioLevel * 0.15 : 1)
+                HStack(spacing: 4) {
+                    ForEach(0..<9) { index in
+                        Capsule()
+                            .fill(store.isRecording ? AppTheme.terracotta : AppTheme.pine)
+                            .frame(width: 4, height: 8 + CGFloat(store.isRecording ? store.audioLevel : 0.15)
+                                   * CGFloat(24 + (index % 3) * 9))
+                    }
+                }
                     .animation(.easeOut(duration: 0.15), value: store.audioLevel)
             }
             .frame(maxWidth: .infinity)
@@ -179,23 +194,27 @@ struct RecordingView: View {
                 .font(.system(size: 31, weight: .medium, design: .rounded))
                 .monospacedDigit().foregroundStyle(AppTheme.ink)
             Text(store.isRecording
-                 ? "\(store.captionMessage) · 单条片段约 20 MB 上限"
-                 : (store.supplementTargetTitle.map { "将补录到「\($0)」" } ?? "本机保存，录音内容不会自动发送"))
+                 ? "\(store.captionMessage) · 录音实时保存"
+                 : (store.interruptedRecordingID != nil ? "录音已保存，正在等待麦克风恢复" : (store.supplementTargetTitle.map { "将补录到「\($0)」" } ?? "本机保存，录音内容不会自动发送")))
                 .font(.caption).foregroundStyle(AppTheme.secondary).multilineTextAlignment(.center)
 
             Button {
-                if store.isRecording { store.stopRecording() }
-                else { Task { await store.startRecording() } }
+                if store.interruptedRecordingID != nil { store.cancelRecovery() }
+                else if store.isRecording { store.stopRecording() }
+                else {
+                    store.cancelSupplement()
+                    Task { await store.startRecording() }
+                }
             } label: {
-                Label(store.isRecording ? (store.isSupplementing ? "结束并补录" : "结束并保存")
-                      : (store.isStarting ? "正在准备…" : (store.workingID != nil ? "正在处理…" : (store.pendingSupplementForID == nil ? "开始录音" : "开始补录"))),
-                      systemImage: store.isRecording ? "stop.fill" : "record.circle")
+                Label(store.interruptedRecordingID != nil ? "停止等待" : store.isRecording ? "暂停并转写"
+                      : (store.isStarting ? "正在准备…" : "开始录音"),
+                      systemImage: store.isRecording ? "pause.fill" : "record.circle")
                     .font(.system(size: 16, weight: .semibold))
                     .frame(maxWidth: .infinity).padding(.vertical, 15)
                     .foregroundStyle(.white)
                     .background(store.isRecording ? AppTheme.terracotta : AppTheme.pine, in: Capsule())
             }
-            .disabled(store.isStarting || store.workingID != nil)
+            .disabled(store.isStarting)
             .buttonStyle(.plain)
 
             if store.pendingSupplementForID != nil {
@@ -204,15 +223,20 @@ struct RecordingView: View {
                     .disabled(store.isStarting)
             }
 
-            if store.isRecording || !store.liveTranscript.isEmpty {
+            if store.isRecording {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
-                        Circle().fill(store.isRecording ? AppTheme.terracotta : AppTheme.pine).frame(width: 6, height: 6)
-                        Text("实时字幕").font(.caption.weight(.semibold)).foregroundStyle(AppTheme.secondary)
+                        Circle().fill(AppTheme.terracotta).frame(width: 6, height: 6)
+                        Text("Qwen 分段转写").font(.caption.weight(.semibold)).foregroundStyle(AppTheme.secondary)
+                        if store.liveSpeakerCount > 0 {
+                            Spacer()
+                            Text("检测到 \(store.liveSpeakerCount) 位说话人")
+                                .font(.caption).foregroundStyle(AppTheme.secondary)
+                        }
                     }
-                    Text(store.liveTranscript.isEmpty ? "正在聆听…" : store.liveTranscript)
-                        .font(.system(size: 15)).foregroundStyle(store.liveTranscript.isEmpty ? AppTheme.secondary : AppTheme.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    Text("已转写 \(store.transcribedSeconds) 秒")
+                        .font(.system(size: 15)).monospacedDigit().foregroundStyle(AppTheme.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(14)
                 .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 17))
@@ -228,6 +252,11 @@ struct RecordingView: View {
                 .frame(width: 42, height: 42).background(AppTheme.sage, in: Circle())
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(AppTheme.ink).lineLimit(1)
+                if store.activeRecordingTargetID == item.id {
+                    Label("正在补录", systemImage: "waveform")
+                        .font(.caption.weight(.semibold)).foregroundStyle(AppTheme.terracotta)
+                        .symbolEffect(.variableColor.iterative)
+                }
                 Text("\(item.origin == .appleWatch ? "Apple Watch · " : "")\(item.createdAt.formatted(date: .abbreviated, time: .shortened)) · \(Self.timeText(Int(item.duration)))\(item.supplementalSegments.isEmpty ? "" : " · 补录 \(item.supplementalSegments.count) 段")")
                     .font(.caption).foregroundStyle(AppTheme.secondary).lineLimit(1)
                 Text(item.summary.isEmpty ? (item.transcript.isEmpty ? "等待转写" : String(item.transcript.prefix(80))) : String(item.summary.prefix(100)))
@@ -238,7 +267,6 @@ struct RecordingView: View {
                 }
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(AppTheme.secondary.opacity(0.7))
         }
         .padding(13).frame(maxWidth: .infinity, alignment: .leading)
         .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -248,6 +276,61 @@ struct RecordingView: View {
     static func timeText(_ seconds: Int) -> String {
         String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
+}
+
+private struct RecordingSwipeRow<Content: View>: View {
+    let itemID: UUID
+    @Binding var revealedID: UUID?
+    let canResume: Bool
+    let onOpen: () -> Void
+    let onResume: () -> Void
+    let onDelete: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var dragOffset: CGFloat = 0
+    private let actionWidth: CGFloat = 72
+    private var isRevealed: Bool { revealedID == itemID }
+
+    var body: some View {
+        let offset = min(0, max(-actionWidth * 2, (isRevealed ? -actionWidth * 2 : 0) + dragOffset))
+        content()
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { tap() }
+            .accessibilityAction(named: Text("继续录音")) { if canResume { close(); onResume() } }
+            .accessibilityAction(named: Text("删除")) { close(); onDelete() }
+            .offset(x: offset)
+            .background(alignment: .trailing) {
+                HStack(spacing: 0) {
+                    Button { close(); onResume() } label: {
+                        Text("继续录音").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            .frame(width: actionWidth).frame(maxHeight: .infinity).background(canResume ? AppTheme.pine : AppTheme.secondary)
+                    }
+                    .disabled(!canResume)
+                    Button { close(); onDelete() } label: {
+                        Text("删除").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            .frame(width: actionWidth).frame(maxHeight: .infinity).background(.red)
+                    }
+                }.buttonStyle(.plain).allowsHitTesting(isRevealed).accessibilityHidden(!isRevealed)
+            }
+            .overlay {
+                TaskCardTouchSurface(isRevealed: isRevealed, onTap: tap,
+                    onSwipeChanged: { dragOffset = $0 }, onSwipeFinished: { translation in
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            if let translation {
+                                if translation <= -24 { revealedID = itemID }
+                                if translation >= 24 && isRevealed { revealedID = nil }
+                            }
+                            dragOffset = 0
+                        }
+                    })
+                    .padding(.trailing, -offset).accessibilityHidden(true)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .onDisappear { if isRevealed { revealedID = nil } }
+    }
+
+    private func close() { withAnimation(.easeOut(duration: 0.2)) { revealedID = nil } }
+    private func tap() { if revealedID != nil { close() } else { onOpen() } }
 }
 
 struct RecordingAnalysisHistoryView: View {
@@ -317,7 +400,7 @@ private struct RecordingModelsView: View {
     var body: some View {
         List {
             Section {
-                Text("实时字幕使用 Apple Speech；录音转写可选择已下载的离线模型或外部转写服务。分析服务只接收转写文字。")
+                Text("录音时使用本机 Qwen 分段转写并缓存。分析服务只接收转写文字。")
                     .font(.caption).foregroundStyle(AppTheme.secondary)
                 NavigationLink { ModelConfigurationEditor() } label: {
                     Label("添加在线模型配置", systemImage: "plus.circle")
@@ -335,7 +418,6 @@ private struct RecordingModelsView: View {
         .background(AppTheme.canvas)
         .navigationTitle("录音模型")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { NavigationLink { ModelListView() } label: { Image(systemName: "cpu") }.accessibilityLabel("模型配置") } }
     }
 }
 
@@ -355,12 +437,11 @@ private struct RecordingTranscriptionModelPicker: View {
     var body: some View {
         List {
             Section {
-                appleSpeechRow
                 ForEach(selectableModels) { config in transcriptionModelRow(config) }
             } header: {
                 Text("语音转写模型")
             } footer: {
-                Text("灰色模型尚未下载，请点击右上角模型配置图标，进入模型列表下载。")
+                Text("使用内置 Qwen3-ASR 1.7B 离线转写。")
             }
             if let error {
                 Section {
@@ -372,20 +453,7 @@ private struct RecordingTranscriptionModelPicker: View {
         .background(AppTheme.canvas)
         .navigationTitle("选择转写模型")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { RecordingModelsView() } label: { Image(systemName: "cpu") }
-                    .accessibilityLabel("模型配置")
-            }
             ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
-        }
-    }
-
-    private var appleSpeechRow: some View {
-        Button {
-            choose(.appleSpeech, configurationID: nil)
-        } label: {
-            let isSelected = registry.selected(.recordingTranscription) == nil
-            Label("Apple Speech · 系统管理", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
         }
     }
 
@@ -418,12 +486,16 @@ private struct RecordingDetailView: View {
     @ObservedObject var store: RecordingStore
     let recordingID: UUID
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var modelRegistry = ModelRegistry.shared
-    @AppStorage("recording.transcription.fullAudioModel") private var selectedModelRawValue = RecordingTranscriptionModel.appleSpeech.rawValue
+    @AppStorage("recording.transcription.fullAudioModel") private var selectedModelRawValue = RecordingTranscriptionModel.configuredService.rawValue
     @State private var confirmDelete = false
+    @State private var confirmRetranscription = false
     @State private var showingTranscript = true
     @State private var showingTranscriptTimeline = true
     @State private var showingModelPicker = false
+    @State private var showingNotes = false
+    @State private var noteError: String?
     @State private var noteDraft = ""
     @State private var lastTranscriptionChoice: String?
     @State private var analysisMessages: [RecordingAnalysisMessage] = []
@@ -437,7 +509,7 @@ private struct RecordingDetailView: View {
     private var item: VoiceRecording? { store.recording(recordingID) }
     private var isWorking: Bool { store.workingID == recordingID }
     private var selectedModel: RecordingTranscriptionModel {
-        return modelRegistry.selected(.recordingTranscription) == nil ? .appleSpeech : .configuredService
+        return .configuredService
     }
     private var selectedModelBinding: Binding<RecordingTranscriptionModel> {
         Binding(
@@ -455,26 +527,6 @@ private struct RecordingDetailView: View {
             ScrollView {
                 if let item {
                     VStack(alignment: .leading, spacing: 18) {
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                AccentLabel(title: item.origin == .appleWatch ? "Apple Watch" : "iPhone")
-                                Text(item.title).font(.system(size: 26, weight: .semibold, design: .serif)).foregroundStyle(AppTheme.ink)
-                                Text("\(item.createdAt.formatted(date: .complete, time: .shortened)) · \(RecordingView.timeText(Int(item.duration)))")
-                                    .font(.caption).foregroundStyle(AppTheme.secondary)
-                                if !item.supplementalSegments.isEmpty {
-                                    Text("含 \(item.supplementalSegments.count) 段补录")
-                                        .font(.caption).foregroundStyle(AppTheme.pine)
-                                }
-                            }
-                            Spacer(minLength: 0)
-                            Button(role: .destructive) { confirmDelete = true } label: {
-                                Image(systemName: "trash").frame(width: 40, height: 40).foregroundStyle(AppTheme.terracotta)
-                                    .background(AppTheme.terracotta.opacity(0.11), in: Circle())
-                            }.accessibilityLabel("删除录音")
-                        }
-
-                        recordingNotes(item)
-
                         if showingTranscript {
                             transcriptPanel(item)
                         } else {
@@ -516,19 +568,7 @@ private struct RecordingDetailView: View {
                 store.preparePlayback(item)
             }
         }
-        .task(id: modelRegistry.selected(.recordingTranscription)?.fingerprint ?? "appleSpeech") {
-            // Initial presentation reuses the saved transcript; subsequent choices transcribe.
-            let choice = modelRegistry.selected(.recordingTranscription)?.fingerprint ?? "appleSpeech"
-            if lastTranscriptionChoice == nil { lastTranscriptionChoice = choice; return }
-            guard lastTranscriptionChoice != choice else { return }
-            lastTranscriptionChoice = choice
-            while store.workingID != nil && !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(200))
-            }
-            guard !Task.isCancelled, let latest = item else { return }
-            await store.transcribe(latest, model: selectedModel)
-            showingTranscriptTimeline = true
-        }
+        .onAppear { store.ensureTranscript(for: recordingID) }
         .onChange(of: item?.audioFileNames) { _, _ in if let item { store.preparePlayback(item) } }
         .onChange(of: item?.note) { previous, current in
             guard let current, noteDraft == (previous ?? "") else { return }
@@ -542,14 +582,31 @@ private struct RecordingDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { RecordingModelsView() } label: { Image(systemName: "cpu") }
-                    .accessibilityLabel("模型配置")
+                if let item {
+                    Button {
+                        noteDraft = item.note
+                        showingNotes = true
+                    } label: {
+                        Image(systemName: "note.text")
+                            .overlay(alignment: .topTrailing) {
+                                if !item.note.isEmpty {
+                                    Circle().fill(AppTheme.pine).frame(width: 7, height: 7)
+                                        .offset(x: 4, y: -4)
+                                }
+                            }
+                    }
+                    .accessibilityLabel(item.note.isEmpty ? "添加备注" : "编辑备注")
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { store.prepareSupplement(for: recordingID); dismiss() } label: {
+                    Button {
+                        dismiss()
+                        Task { await store.startRecording(supplementing: recordingID) }
+                    } label: {
                         Label("补录到这条录音", systemImage: "waveform.badge.plus")
                     }
+                    .disabled(store.isRecording || store.isStarting)
                     Button(role: .destructive) { confirmDelete = true } label: {
                         Label("删除录音", systemImage: "trash")
                     }
@@ -557,7 +614,11 @@ private struct RecordingDetailView: View {
                 .accessibilityLabel("录音操作")
             }
         }
-        .confirmationDialog("删除这条录音？", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .alert("重新转写这条录音？", isPresented: $confirmRetranscription) {
+            Button("重新转写") { store.retryTranscript(for: recordingID) }
+            Button("取消", role: .cancel) {}
+        } message: { Text("将使用本机 Qwen3-ASR 1.7B 重新识别，并替换现有转写结果。") }
+        .alert("删除这条录音？", isPresented: $confirmDelete) {
             Button("删除录音", role: .destructive) { if let item { store.delete(item) } }
             Button("取消", role: .cancel) {}
         } message: { Text("音频、转写和分析都会从本机移除。") }
@@ -572,23 +633,42 @@ private struct RecordingDetailView: View {
                 RecordingTranscriptionModelPicker(selection: selectedModelBinding)
             }
         }
+        .sheet(isPresented: $showingNotes) {
+            if let item {
+                NavigationStack {
+                    recordingNotes
+                        .padding(20)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .background(AppTheme.canvas.ignoresSafeArea())
+                        .navigationTitle("备注")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("取消") { showingNotes = false }
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("保存") {
+                                    do {
+                                        try store.updateNote(noteDraft, for: item.id)
+                                        showingNotes = false
+                                    } catch {
+                                        noteError = error.localizedDescription
+                                    }
+                                }
+                                .disabled(noteDraft == item.note)
+                            }
+                        }
+                        .alert("备注保存失败", isPresented: Binding(get: { noteError != nil }, set: { if !$0 { noteError = nil } })) {
+                            Button("好", role: .cancel) { noteError = nil }
+                        } message: { Text(noteError ?? "") }
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
     }
 
-    private func recordingNotes(_ item: VoiceRecording) -> some View {
+    private var recordingNotes: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("备注").font(.system(size: 18, weight: .semibold, design: .serif)).foregroundStyle(AppTheme.ink)
-                Spacer()
-                Button {
-                    do { try store.updateNote(noteDraft, for: item.id) }
-                    catch { store.errorMessage = "备注保存失败：\(error.localizedDescription)" }
-                } label: {
-                    Label("保存备注", systemImage: "checkmark")
-                        .font(.caption.weight(.semibold)).foregroundStyle(AppTheme.pine)
-                }
-                .disabled(noteDraft == item.note)
-                .opacity(noteDraft == item.note ? 0.55 : 1)
-            }
             TextField("添加背景、结论或待办备注…", text: $noteDraft, axis: .vertical)
                 .lineLimit(3...7)
                 .font(.system(size: 15))
@@ -604,26 +684,7 @@ private struct RecordingDetailView: View {
             Text("转写文字")
                 .font(.system(size: 20, weight: .semibold, design: .serif)).foregroundStyle(AppTheme.ink)
 
-            HStack(spacing: 10) {
-                Button {
-                    Task { await store.distinguishSpeakers(item) }
-                } label: {
-                    HStack(spacing: 7) {
-                        if isWorking { ProgressView().tint(.white) }
-                        Label(isWorking ? "处理中…" : "区分人说话", systemImage: "person.2.wave.2")
-                    }
-                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 11)
-                    .foregroundStyle(.white).background(AppTheme.pine, in: Capsule())
-                }
-                .disabled(isWorking)
-                Button { showingModelPicker = true } label: {
-                    Label(modelRegistry.selected(.recordingTranscription)?.name ?? "Apple Speech", systemImage: "slider.horizontal.3")
-                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 11)
-                        .foregroundStyle(AppTheme.pine).background(AppTheme.sage, in: Capsule())
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                }
-            }
-            .buttonStyle(.plain)
+            processingControls(item)
 
             if isWorking, !store.workingMessage.isEmpty {
                 HStack(spacing: 8) {
@@ -647,24 +708,17 @@ private struct RecordingDetailView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("概览").font(.system(size: 18, weight: .semibold, design: .serif)).foregroundStyle(AppTheme.ink)
                 currentModelOverview
-                Text("说话人分离和声线估计使用内置模型，在本机完成。")
+                Text("录制时间：\(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(AppTheme.secondary)
+                Text("录音时长：\(RecordingView.timeText(Int(item.duration))) · 文件大小：\(audioSizeText(for: item))")
                     .font(.caption).foregroundStyle(AppTheme.secondary)
                 if item.speakerProfiles.isEmpty {
                     if let count = item.speakerCount {
                         Text("已区分 \(count) 位说话人；重新分析可生成讲话占比和声线估计。")
                             .font(.caption).foregroundStyle(AppTheme.secondary)
                     } else {
-                        Text("尚未区分说话人。生成本机时间轴后，可查看人数、讲话占比和声线估计。")
+                        Text("区分人声后可查看说话人数、讲话占比和声线估计。")
                             .font(.caption).foregroundStyle(AppTheme.secondary)
-                    }
-                    if !item.transcript.isEmpty {
-                        Button {
-                            Task { await store.distinguishSpeakers(item) }
-                        } label: {
-                            Label("区分说话人并生成时间轴", systemImage: "person.2.wave.2")
-                                .font(.caption.weight(.semibold)).foregroundStyle(AppTheme.pine)
-                        }
-                        .disabled(isWorking)
                     }
                 } else {
                     Text("检测到 \(item.speakerProfiles.count) 位说话人")
@@ -689,13 +743,6 @@ private struct RecordingDetailView: View {
                     }
                     Text("声线按本机音高范围粗略估计，不代表说话人的真实性别。")
                         .font(.caption2).foregroundStyle(AppTheme.secondary)
-                    Button {
-                        Task { await store.distinguishSpeakers(item) }
-                    } label: {
-                        Label("重新区分说话人", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.semibold)).foregroundStyle(AppTheme.pine)
-                    }
-                    .disabled(isWorking)
                 }
             }
 
@@ -727,7 +774,7 @@ private struct RecordingDetailView: View {
                     }
                     .disabled(item.transcriptForAnalysis.isEmpty || item.hasUntranscribedSupplement || isWorking)
                 }.buttonStyle(.plain)
-                Text("按自然句显示；无逐字时间戳的模型使用片段内估算时间定位。")
+                Text("已标注说话人的连续内容合并为一段；无逐字时间戳时按片段内估算时间定位。")
                     .font(.caption2).foregroundStyle(AppTheme.secondary)
                 Text("转写全文").font(.system(size: 18, weight: .semibold, design: .serif)).foregroundStyle(AppTheme.ink)
                 if item.transcriptLines.isEmpty, item.speakerTranscript == nil, !item.transcript.isEmpty,
@@ -736,13 +783,28 @@ private struct RecordingDetailView: View {
                         .font(.caption).foregroundStyle(AppTheme.secondary)
                 }
                 if item.transcript.isEmpty && lines.isEmpty {
-                    Text("还没有转写文字。开始转写后，全文会显示在这里。")
-                        .font(.subheadline).foregroundStyle(AppTheme.secondary)
+                    if store.transcriptionFailures[item.id] == nil {
+                        Text(item.qwenTranscriptionCompleted && !item.qwenTranscriptionPending
+                             ? "转写完成，未识别到文字。"
+                             : "还没有转写文字。")
+                            .font(.subheadline).foregroundStyle(AppTheme.secondary)
+                    }
                 } else {
                     if !showingTranscriptTimeline || lines.isEmpty {
-                        Text(item.transcript.isEmpty ? (item.speakerTranscript ?? "") : item.transcript)
-                            .font(.system(size: 15)).foregroundStyle(AppTheme.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        if lines.contains(where: { $0.speakerLabel { String($0) } != nil }) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                ForEach(lines) { line in
+                                    transcriptLineText(line, item: item)
+                                        .font(.system(size: 15))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .textSelection(.enabled)
+                        } else {
+                            Text(item.transcript.isEmpty ? lines.map(\.text).joined(separator: "\n") : item.transcript)
+                                .font(.system(size: 15)).foregroundStyle(AppTheme.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        }
                     } else {
                         ForEach(lines) { line in
                             Button {
@@ -753,8 +815,8 @@ private struct RecordingDetailView: View {
                                         Text(playerTimeText(line.start))
                                             .font(.caption2.monospacedDigit().weight(.medium)).foregroundStyle(AppTheme.pine)
                                             .frame(width: 42, alignment: .leading)
-                                        Text("\(speakerLabel(line.speakerID, item: item))：\(line.text)")
-                                            .font(.system(size: 15)).foregroundStyle(AppTheme.ink)
+                                        transcriptLineText(line, item: item)
+                                            .font(.system(size: 15))
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                     GeometryReader { geometry in
@@ -790,30 +852,208 @@ private struct RecordingDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private enum ProcessingStatus {
+        case idle, queued, running, complete, failed
+
+        var label: String {
+            switch self {
+            case .idle: return "尚未处理"
+            case .queued: return "等待处理"
+            case .running: return "处理中"
+            case .complete: return "已完成"
+            case .failed: return "处理失败"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .idle: return "circle.dotted"
+            case .queued: return "clock"
+            case .running: return "clock.arrow.circlepath"
+            case .complete: return "checkmark.circle.fill"
+            case .failed: return "exclamationmark.circle.fill"
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .complete, .running: return AppTheme.pine
+            case .failed: return AppTheme.terracotta
+            case .idle, .queued: return AppTheme.secondary
+            }
+        }
+    }
+
+    private func processingControls(_ item: VoiceRecording) -> some View {
+        let queued = store.pendingAutomaticProcessingIDs.contains(item.id)
+        let hasText = !item.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let textReady = store.completedTranscriptionID == item.id
+            || (!item.qwenTranscriptionPending && !item.hasUntranscribedSupplement && (item.qwenTranscriptionCompleted || hasText))
+        let speakerReady = (item.speakerCount ?? 0) > 0 || store.hasSpeakerTimeline(for: item)
+        let transcriptionFailure = store.transcriptionFailures[item.id]
+        let textStatus = processingStatus(
+            active: store.transcribingID == item.id, queued: queued,
+            failed: transcriptionFailure != nil, ready: textReady
+        )
+        let speakerStatus = processingStatus(
+            active: store.activeSpeakerProcessingID == item.id, queued: queued && !speakerReady,
+            failed: store.failedSpeakerProcessingIDs.contains(item.id), ready: speakerReady
+        )
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        let capturing = store.isRecording || store.isStarting
+        let busy = store.workingID != nil || queued || capturing
+        let analyzing = store.analyzingID == item.id
+        let started = isWorking ? store.processingStartedAt : nil
+        let waitingMessage: String?
+        if capturing {
+            waitingMessage = "暂停录音后可重新处理。"
+        } else if queued {
+            waitingMessage = "正在等待剩余音频处理；录音期间的转写结果会优先复用。"
+        } else if analyzing {
+            waitingMessage = "转写处理已结束，正在生成录音分析。"
+        } else if busy && started == nil {
+            waitingMessage = "其他处理正在进行，请稍候。"
+        } else {
+            waitingMessage = nil
+        }
+
+        return VStack(spacing: 12) {
+            layout {
+                processingButton("重新转写", icon: "text.bubble", status: textStatus) {
+                    if hasText { confirmRetranscription = true }
+                    else { store.retryTranscript(for: item.id) }
+                }
+                processingButton("重新区分", icon: "person.2.wave.2", status: speakerStatus) {
+                    Task { await store.distinguishSpeakers(for: item.id) }
+                }
+            }
+            .disabled(busy)
+            .opacity(busy ? 0.72 : 1)
+
+            if let transcriptionFailure {
+                Text(transcriptionFailure)
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.terracotta)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            processingLog(store.processingEvents[item.id] ?? [], started: started, waitingMessage: waitingMessage)
+        }
+    }
+
+    private func processingStatus(active: Bool, queued: Bool, failed: Bool, ready: Bool) -> ProcessingStatus {
+        if active { return .running }
+        if queued { return .queued }
+        if failed { return .failed }
+        if ready { return .complete }
+        return .idle
+    }
+
+    private func processingButton(_ title: String, icon: String, status: ProcessingStatus,
+                                  action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(title, systemImage: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.pine)
+                HStack(spacing: 5) {
+                    if status == .running {
+                        ProgressView().controlSize(.mini).tint(status.color)
+                        Text(status.label)
+                    } else {
+                        Label(status.label, systemImage: status.symbol)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(status.color)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .padding(12)
+            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(AppTheme.line, lineWidth: 1) }
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(status.label)
+    }
+
+    private func processingLog(_ events: [RecordingProcessingEvent], started: Date?,
+                               waitingMessage: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("处理状态").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let started {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text("已用时 \(playerTimeText(max(0, context.date.timeIntervalSince(started))))")
+                            .font(.caption.monospacedDigit()).foregroundStyle(AppTheme.secondary)
+                    }
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let waitingMessage {
+                        Text(waitingMessage)
+                            .font(.caption).foregroundStyle(AppTheme.secondary)
+                    } else if events.isEmpty {
+                        Text("重新处理后，进度会显示在这里。")
+                            .font(.caption).foregroundStyle(AppTheme.secondary)
+                    }
+                    ForEach(events.reversed()) { event in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(event.time.formatted(date: .omitted, time: .standard))
+                                .font(.caption2.monospacedDigit()).foregroundStyle(AppTheme.secondary)
+                            if let elapsed = event.elapsed {
+                                Text("\(event.message) 用时 \(playerTimeText(elapsed))")
+                            } else {
+                                Text(event.message)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(event.isFailure ? AppTheme.terracotta : AppTheme.ink)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .id(events.first?.id)
+        }
+        .padding(12)
+        .frame(height: 156)
+        .background(AppTheme.line.opacity(0.42), in: RoundedRectangle(cornerRadius: 14))
+    }
+
     @ViewBuilder
     private var currentModelOverview: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(modelRegistry.selected(.recordingTranscription)?.name ?? "Apple Speech", systemImage: modelRegistry.selected(.recordingTranscription)?.execution == .thirdParty ? "cloud" : "iphone")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.pine)
-            Text(modelRegistry.selected(.recordingTranscription)?.execution == .onDevice ? "本机离线转写" : selectedModel.detail)
-                .font(.caption).foregroundStyle(AppTheme.secondary)
-            if selectedModel == .configuredService, let config = modelRegistry.selected(.recordingTranscription) {
-                Text("\(config.provider) · \(config.modelID) · \(config.execution.title)")
-                    .font(.caption).foregroundStyle(AppTheme.secondary)
-            }
-            Text(selectedModel == .configuredService && modelRegistry.selected(.recordingTranscription)?.execution != .onDevice
-                 ? "自定义服务负责音频识别；时间轴和说话人分析仍在本机完成。"
-                 : "实时字幕固定使用 Apple Speech；说话人分离和声线估计在本机完成。")
-                .font(.caption).foregroundStyle(AppTheme.secondary)
+        Label(modelRegistry.selected(.recordingTranscription)?.name ?? "Qwen3-ASR", systemImage: modelRegistry.selected(.recordingTranscription)?.execution == .thirdParty ? "cloud" : "iphone")
+            .font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.pine)
+    }
+
+    private func audioSizeText(for item: VoiceRecording) -> String {
+        let sizes = RecordingStorage.audioURLs(for: item).compactMap {
+            try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        guard sizes.count == item.audioFileNames.count else { return "不可用" }
+        return ByteCountFormatter.string(fromByteCount: sizes.reduce(Int64(0)) { $0 + Int64($1) }, countStyle: .file)
     }
 
     private func timelineLines(for item: VoiceRecording) -> [RecordingTranscriptLine] {
-        if !item.transcriptLines.isEmpty { return item.transcriptLines.flatMap { RecordingSentences.lines($0) } }
+        let lines = transcriptSourceLines(for: item)
+        if lines.contains(where: { $0.speakerLabel { String($0) } != nil }) {
+            return RecordingSpeakerParagraphs.lines(lines)
+        }
+        return lines.flatMap { RecordingSentences.lines($0) }
+    }
+
+    private func transcriptSourceLines(for item: VoiceRecording) -> [RecordingTranscriptLine] {
+        if !item.transcriptLines.isEmpty { return item.transcriptLines }
         guard let speakerTranscript = item.speakerTranscript else {
             guard !item.transcript.isEmpty else { return [] }
-            return RecordingSentences.lines(RecordingTranscriptLine(id: item.id, start: 0, end: item.duration, speakerID: nil, text: item.transcript))
+            return [RecordingTranscriptLine(id: item.id, start: 0, end: item.duration, speakerID: nil, text: item.transcript)]
         }
         var result: [RecordingTranscriptLine] = []
         for rawLine in speakerTranscript.components(separatedBy: .newlines) {
@@ -826,7 +1066,8 @@ private struct RecordingDetailView: View {
             guard let separator = content.firstIndex(where: { $0 == "：" || $0 == ":" }) else { continue }
             let label = content[..<separator].trimmingCharacters(in: .whitespaces)
             let text = content[content.index(after: separator)...].trimmingCharacters(in: .whitespaces)
-            let speakerID = label.range(of: "说话人 ") == nil ? nil : Int(label.filter(\.isNumber)).map { $0 - 1 }
+            let speakerID = item.speakerProfiles.first(where: { $0.label == label })?.id
+                ?? (label.hasPrefix("说话人 ") ? Int(label.dropFirst("说话人 ".count)).flatMap { $0 > 0 ? $0 - 1 : nil } : nil)
             let lineID = UUID(uuidString: String(format: "00000000-0000-0000-%04X-%012llX", result.count & 0xffff, UInt64(max(0, start * 1000))))!
             result.append(RecordingTranscriptLine(id: lineID, start: start, end: start + 2, speakerID: speakerID, text: text))
         }
@@ -836,9 +1077,12 @@ private struct RecordingDetailView: View {
         return result
     }
 
-    private func speakerLabel(_ id: Int?, item: VoiceRecording) -> String {
-        guard let id else { return "未区分" }
-        return item.speakerProfiles.first(where: { $0.id == id })?.label ?? "说话人 \(id + 1)"
+    private func transcriptLineText(_ line: RecordingTranscriptLine, item: VoiceRecording) -> Text {
+        let label = line.speakerLabel { id in
+            item.speakerProfiles.first(where: { $0.id == id })?.label ?? "说话人 \(id + 1)"
+        }
+        return Text(label.map { "\($0)：" } ?? "").foregroundColor(.gray)
+            + Text(line.text).foregroundColor(AppTheme.ink)
     }
 
     private func analysisPanel(_ item: VoiceRecording) -> some View {
@@ -850,12 +1094,6 @@ private struct RecordingDetailView: View {
                         .font(.caption).foregroundStyle(AppTheme.secondary)
                 }
                 Spacer()
-                NavigationLink { RecordingModelsView() } label: {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(AppTheme.pine)
-                        .frame(width: 34, height: 34).background(AppTheme.sage, in: Circle())
-                }
-                .accessibilityLabel("设置分析模型")
                 Button {
                     do {
                         try store.saveAnalysisArchive(for: item, messages: analysisMessages)
@@ -891,10 +1129,12 @@ private struct RecordingDetailView: View {
                 Text(message.role == .user ? "你" : "录音助手")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(message.role == .user ? AppTheme.pine : AppTheme.secondary)
-                Text(message.text.isEmpty ? "正在组织回答…" : message.text)
-                    .font(.system(size: 15))
-                    .foregroundStyle(message.text.isEmpty ? AppTheme.secondary : AppTheme.ink)
-                    .textSelection(.enabled)
+                if message.text.isEmpty {
+                    Text("正在组织回答…").font(.system(size: 15)).foregroundStyle(AppTheme.secondary)
+                } else {
+                    ChatMessageContent(text: message.text,
+                                       generating: isAnalyzing && message.role == .assistant && analysisMessages.last?.id == message.id)
+                }
             }
             .padding(13)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1077,7 +1317,7 @@ private struct RecordingAnalysisArchiveDetail: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(message.role == .user ? "你" : "录音助手")
                                     .font(.caption2.weight(.semibold)).foregroundStyle(AppTheme.secondary)
-                                Text(message.text).font(.system(size: 15)).foregroundStyle(AppTheme.ink).textSelection(.enabled)
+                                ChatMessageContent(text: message.text)
                             }
                             .padding(13)
                             .frame(maxWidth: .infinity, alignment: .leading)

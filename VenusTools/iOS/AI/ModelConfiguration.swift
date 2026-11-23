@@ -46,7 +46,7 @@ enum ModelPurpose: String, CaseIterable, Identifiable {
     var disclosure: String {
         switch self {
         case .dialogue: return "本轮文字、必要对话、最新任务草稿、明确相关的依赖候选，以及本机语音转写和图片识别文字。原始图片和录音不发送。"
-        case .summary: return "今日及此前逾期任务中前 30 项的标题、概要、时间、重要程度和未完成前置数量。完整清单留在手机。"
+        case .summary: return "本次问题、当前今日总结对话，以及今日及此前逾期任务中前 30 项的标题、概要、时间、重要程度和未完成前置数量。完整清单留在手机。"
         case .search: return "仅本次查询、当前日期和时区，用于解析查找条件；不发送任务列表。"
         case .transcription: return "本次麦克风录音（最多两分钟）将发送到此服务进行语音转文字，不发送任务或对话。转写文字会先放入输入栏供核对，发送给文字模型需另行操作。"
         case .recordingSummary: return "本次录音的转写文字将发送到所选服务生成摘要、主题和行动项。原始音频、任务及其他对话不会发送。"
@@ -72,11 +72,11 @@ struct ModelTestResult: Codable, Equatable {
 }
 struct ModelConfiguration: Codable, Equatable, Identifiable {
     static let senseVoiceID = "sherpa-onnx/sensevoice-small-int8"
-    static let qwenASRID = "sherpa-onnx/qwen3-asr-0.6b-int8"
+    static let qwenASRID = "sherpa-onnx/qwen3-asr-1.7b-int8"
     static let localSpeechIDs = [senseVoiceID, qwenASRID]
     static var localSpeechModels: [ModelConfiguration] {
         [(senseVoiceID, "SenseVoice Small", "00000000-0000-4000-8000-000000000101"),
-         (qwenASRID, "Qwen3-ASR 0.6B", "00000000-0000-4000-8000-000000000102")].map { modelID, name, id in
+         (qwenASRID, "Qwen3-ASR 1.7B", "00000000-0000-4000-8000-000000000102")].map { modelID, name, id in
             var config = ModelConfiguration()
             config.id = UUID(uuidString: id)!
             config.name = name
@@ -126,6 +126,7 @@ struct ModelConfiguration: Codable, Equatable, Identifiable {
         var speech = ModelConfiguration(); speech.name = "本机语音转写"; speech.provider = "WhisperKit"; speech.modelID = "whisper-small"; speech.textCapable = false; speech.enabled = false
         var bocha = ModelConfiguration(); bocha.name = "博查深度求索测试"; bocha.execution = .thirdParty; bocha.adapter = .openAI
         bocha.provider = "博查兼容网关"; bocha.baseURL = "https://api.bocha.cn/v1"; bocha.modelID = "deepseek-v4-flash"; bocha.requiresKey = true
+        bocha.generation.stream = true
         return [text, vision, speech, bocha]
     }
 }

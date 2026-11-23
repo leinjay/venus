@@ -26,37 +26,50 @@ private enum ModelKeychain {
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: reference] as CFDictionary)
     }
 }
-private struct ModelSettingsData: Codable {
-    var schema = 1
-    var configurations: [ModelConfiguration]
-    var bindings: [String: UUID]
-    var grants: [String: String] = [:]
-}
-
 @MainActor
 final class ModelRegistry: ObservableObject {
     static let shared = ModelRegistry()
     @Published private var data: ModelSettingsData
     @Published private(set) var callEpoch = 0
     @Published var storageError: String?
+    @Published private(set) var aliyunUsage: [String: ModelTokenUsage] = {
+        guard let bytes = UserDefaults.standard.data(forKey: "models.aliyun.usage.v1") else { return [:] }
+        return (try? JSONDecoder().decode([String: ModelTokenUsage].self, from: bytes)) ?? [:]
+    }()
     private let file: URL
     private var writable = true
     var configurations: [ModelConfiguration] {
-        data.configurations.filter { $0.modelID != "whisper-small" }.sorted { $0.createdAt < $1.createdAt }
-            + ModelConfiguration.localSpeechModels
+        AliyunModels.configurations
+            + data.configurations.filter { !AliyunModels.contains($0.id) && $0.execution != .onDevice && $0.textCapable && $0.modelID.lowercased().contains("deepseek") }.sorted { $0.createdAt < $1.createdAt }
+            + ModelConfiguration.localSpeechModels.filter { $0.modelID == ModelConfiguration.qwenASRID }
     }
 
     private init() {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Settings", isDirectory: true)
         file = folder.appendingPathComponent("models-v1.json")
         let defaults = ModelConfiguration.defaults()
-        data = ModelSettingsData(configurations: defaults, bindings: [ModelPurpose.dialogue.binding: defaults[0].id, ModelPurpose.summary.binding: defaults[0].id])
+        data = ModelSettingsData(configurations: defaults, bindings: [:])
+        data.installAliyunTaskModels()
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: file.path) {
                 let loaded = try JSONDecoder().decode(ModelSettingsData.self, from: Data(contentsOf: file))
                 guard loaded.schema == 1 else { throw ModelFailure("模型配置版本不兼容，原文件已保留") }
                 data = loaded
+                var needsWrite = data.installAliyunTaskModels()
+                for index in data.configurations.indices where
+                    data.configurations[index].adapter == .openAI &&
+                    data.configurations[index].modelID.localizedCaseInsensitiveContains("deepseek") &&
+                    !data.configurations[index].generation.stream {
+                    data.configurations[index].generation.stream = true
+                    data.configurations[index].test = nil
+                    needsWrite = true
+                }
+                if needsWrite { try write(data) }
+                if !data.configurations.contains(where: { $0.modelID.lowercased().contains("deepseek") && $0.execution != .onDevice }) {
+                    data.configurations.append(defaults.last!)
+                    try write(data)
+                }
             } else { try write(data) }
         } catch { writable = false; storageError = "模型配置读取失败，已停止写入：\(error.localizedDescription)" }
     }
@@ -65,8 +78,28 @@ final class ModelRegistry: ObservableObject {
         try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     func configuration(_ id: UUID?) -> ModelConfiguration? { configurations.first { $0.id == id } }
-    func selected(_ purpose: ModelPurpose) -> ModelConfiguration? { configuration(data.bindings[purpose.binding]) }
-    func credential(_ configuration: ModelConfiguration) throws -> ModelCredential? { try ModelKeychain.read(configuration.credentialRef) }
+    func usage(for config: ModelConfiguration) -> ModelTokenUsage? { aliyunUsage[config.baseURL + "/" + config.modelID] }
+    func recordUsage(_ usage: ModelTokenUsage?, for config: ModelConfiguration) {
+        guard AliyunModels.contains(config.id), let usage else { return }
+        let key = config.baseURL + "/" + config.modelID
+        let old = aliyunUsage[key] ?? ModelTokenUsage(input: 0, output: 0, total: 0)
+        guard old.input <= Int.max - usage.input, old.output <= Int.max - usage.output,
+              old.total <= Int.max - usage.total else { return }
+        aliyunUsage[key] = ModelTokenUsage(input: old.input + usage.input, output: old.output + usage.output, total: old.total + usage.total)
+        if let bytes = try? JSONEncoder().encode(aliyunUsage) { UserDefaults.standard.set(bytes, forKey: "models.aliyun.usage.v1") }
+    }
+    func selected(_ purpose: ModelPurpose) -> ModelConfiguration? {
+        if purpose == .transcription || purpose == .recordingTranscription {
+            return ModelConfiguration.localSpeechModels.first { $0.modelID == ModelConfiguration.qwenASRID }
+        }
+        if let selected = configuration(data.bindings[purpose.binding]) { return selected }
+        if AliyunModels.isTaskPurpose(purpose) { return configuration(AliyunModels.defaultID) }
+        return configurations.first { !AliyunModels.contains($0.id) && $0.modelID == "deepseek-v4-flash" }
+    }
+    func credential(_ configuration: ModelConfiguration) throws -> ModelCredential? {
+        if let key = try AliyunModels.key(for: configuration) { return ModelCredential(key: key) }
+        return try ModelKeychain.read(configuration.credentialRef)
+    }
     func references(_ id: UUID) -> [ModelPurpose] { ModelPurpose.allCases.filter { data.bindings[$0.binding] == id } }
     func status(_ config: ModelConfiguration) -> String {
         if !config.enabled { return config.execution == .onDevice && !config.textCapable ? "尚未接入运行能力" : "已禁用" }
@@ -81,10 +114,12 @@ final class ModelRegistry: ObservableObject {
             return config.validTest?.success == true ? "本机文字测试成功" : "已下载 · 待推理验证"
         }
         if config.requiresKey, (try? credential(config))?.key.isEmpty != false { return "请填写或导入密钥" }
+        if AliyunModels.contains(config.id) { return "已内置密钥 · 可直接使用" }
         guard let test = config.validTest else { return "未测试" }
         return test.success ? (config.adapter == .transcription ? "音频转写测试成功" : "文字测试成功") : "测试失败"
     }
     func save(_ value: ModelConfiguration, credential: ModelCredential?) throws {
+        guard !AliyunModels.contains(value.id) else { throw ModelFailure("阿里云内置模型无需编辑，请直接选择使用") }
         var config = value; config.name = config.name.trimmingCharacters(in: .whitespacesAndNewlines)
         config.modelID = config.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         config.baseURL = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -117,6 +152,9 @@ final class ModelRegistry: ObservableObject {
         } catch { if let addedReference { ModelKeychain.delete(addedReference) }; throw error }
     }
     func bind(_ id: UUID?, to purpose: ModelPurpose) throws {
+        if AliyunModels.isTaskPurpose(purpose) {
+            guard let id, AliyunModels.contains(id) else { throw ModelFailure("请从阿里云模型中选择") }
+        }
         if let id { guard let config = configuration(id), config.enabled, purpose.accepts(config) else { throw ModelFailure("请选择已启用且支持此功能的模型配置") } }
         guard data.bindings[purpose.binding] != id else { return }
         var next = data; next.bindings[purpose.binding] = id
@@ -124,6 +162,7 @@ final class ModelRegistry: ObservableObject {
         try write(next); data = next; callEpoch += 1
     }
     func delete(_ config: ModelConfiguration, replacingWith replacement: UUID? = nil) throws {
+        guard !AliyunModels.contains(config.id) else { throw ModelFailure("阿里云内置模型无需删除，可切换到其他模型") }
         if let replacement { guard replacement != config.id, let target = configuration(replacement), target.enabled, references(config.id).allSatisfy({ $0.accepts(target) }) else { throw ModelFailure("替代配置须支持所有被引用功能") } }
         var next = data
         for purpose in ModelPurpose.allCases where next.bindings[purpose.binding] == config.id {
@@ -134,7 +173,7 @@ final class ModelRegistry: ObservableObject {
         if let reference = config.credentialRef, !next.configurations.contains(where: { $0.credentialRef == reference }) { ModelKeychain.delete(reference) }
     }
     func authorized(_ purpose: ModelPurpose, config: ModelConfiguration) -> Bool {
-        config.execution == .onDevice || data.grants[purpose.rawValue] == config.fingerprint + purpose.disclosure
+        true
     }
     func setAuthorization(_ allowed: Bool, purpose: ModelPurpose) throws {
         guard let config = selected(purpose) else { throw ModelFailure("请先选择模型配置") }
@@ -144,7 +183,6 @@ final class ModelRegistry: ObservableObject {
     func resolve(_ purpose: ModelPurpose) throws -> ModelConfiguration {
         guard let config = selected(purpose) else { throw ModelFailure("\(purpose.title)尚未配置模型，请在设置中选择") }
         guard config.enabled, purpose.accepts(config) else { throw ModelFailure("所选配置已禁用或不支持此功能，请重新选择") }
-        guard authorized(purpose, config: config) else { throw ModelFailure("请先在模型卡片中确认此功能的外发授权") }
         return config
     }
     func recordTest(id: UUID, fingerprint: String, result: ModelTestResult) throws {
@@ -169,6 +207,7 @@ final class ModelRegistry: ObservableObject {
         var config = configurations.first { $0.name == setup.name && $0.baseURL == setup.baseURL && $0.modelID == setup.modelID } ?? ModelConfiguration()
         config.name = setup.name; config.execution = .thirdParty; config.adapter = .openAI; config.provider = "博查兼容网关"
         config.baseURL = setup.baseURL; config.modelID = setup.modelID; config.requiresKey = true; config.enabled = true
+        if config.modelID.localizedCaseInsensitiveContains("deepseek") { config.generation.stream = true }
         try save(config, credential: ModelCredential(key: setup.apiKey))
     }
 }

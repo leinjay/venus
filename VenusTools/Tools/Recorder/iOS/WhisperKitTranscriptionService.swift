@@ -1,5 +1,7 @@
 import Foundation
 import CryptoKit
+import MLX
+import os
 import SherpaOnnx
 import SherpaOnnxC
 
@@ -7,12 +9,18 @@ private struct SpeechModelFile {
     let path: String
     let sha256: String?
     let estimatedSize: Int64
+    var downloadURL: URL? = nil
 }
 
 private struct SpeechModelSpec {
     let repository: String
     let revision: String
     let files: [SpeechModelFile]
+    var legacyDownloadRevision: String? = nil
+
+    func url(for file: SpeechModelFile) -> URL {
+        file.downloadURL ?? URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(file.path)")!
+    }
 }
 
 @MainActor
@@ -26,7 +34,10 @@ final class OfflineSpeechModels: ObservableObject {
     private var active: Set<String> = []
 
     private init() {
-        let pending = UserDefaults.standard.stringArray(forKey: "models.speech.pending") ?? []
+        let legacyQwenID = "sherpa-onnx/qwen3-asr-0.6b-int8"
+        let savedPending = UserDefaults.standard.stringArray(forKey: "models.speech.pending") ?? []
+        let pending = savedPending.filter { $0 != legacyQwenID }
+        if pending != savedPending { UserDefaults.standard.set(pending, forKey: "models.speech.pending") }
         Task { for id in pending { await self.download(id) } }
     }
 
@@ -39,20 +50,27 @@ final class OfflineSpeechModels: ObservableObject {
                 SpeechModelFile(path: "tokens.txt", sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc", estimatedSize: 315_894)
             ]),
         ModelConfiguration.qwenASRID: SpeechModelSpec(
-            repository: "csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
-            revision: "68818b2313fe77bd06f6a7c5068ff3ef59d02b8a",
+            repository: "zengshuishui/Qwen3-ASR-onnx",
+            revision: "1.7b-int8-cb045ad80b8970c9d411d463e5b78991a566596c-c69fb1666ccb59a82c09840c511a6c894e6a2482",
             files: [
-                SpeechModelFile(path: "conv_frontend.onnx", sha256: "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e", estimatedSize: 44_100_000),
-                SpeechModelFile(path: "encoder.int8.onnx", sha256: "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9", estimatedSize: 182_000_000),
-                SpeechModelFile(path: "decoder.int8.onnx", sha256: "4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771", estimatedSize: 756_000_000),
-                SpeechModelFile(path: "tokenizer/merges.txt", sha256: "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5", estimatedSize: 1_671_853),
-                SpeechModelFile(path: "tokenizer/tokenizer_config.json", sha256: "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c", estimatedSize: 12_500),
-                SpeechModelFile(path: "tokenizer/vocab.json", sha256: "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910", estimatedSize: 2_780_000)
-            ])
+                SpeechModelFile(path: "conv_frontend.onnx", sha256: "fa894a4ba53da6a4238f2a6ca0b09362e505d39cecbd646051b033e2e8d7e2fb", estimatedSize: 48_080_441,
+                                downloadURL: URL(string: "https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/cb045ad80b8970c9d411d463e5b78991a566596c/model_1.7B/conv_frontend.onnx")!),
+                SpeechModelFile(path: "encoder.int8.onnx", sha256: "436fbd910a0c8914851e5ac1354e807be9f283d08a5da728adaa609731c41469", estimatedSize: 314_222_162,
+                                downloadURL: URL(string: "https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/c69fb1666ccb59a82c09840c511a6c894e6a2482/model_1.7B/encoder.int8.onnx")!),
+                SpeechModelFile(path: "decoder.int8.onnx", sha256: "c43c853fa6e97d08365cb8a5502b360b595cd43c00dc60e4d8ca7cc18cad460b", estimatedSize: 2_037_458_645,
+                                downloadURL: URL(string: "https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/cb045ad80b8970c9d411d463e5b78991a566596c/model_1.7B/decoder.int8.onnx")!),
+                SpeechModelFile(path: "tokenizer/merges.txt", sha256: "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5", estimatedSize: 1_671_853,
+                                downloadURL: URL(string: "https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/c69fb1666ccb59a82c09840c511a6c894e6a2482/tokenizer/merges.txt")!),
+                SpeechModelFile(path: "tokenizer/tokenizer_config.json", sha256: "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c", estimatedSize: 12_487,
+                                downloadURL: URL(string: "https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/c69fb1666ccb59a82c09840c511a6c894e6a2482/tokenizer/tokenizer_config.json")!),
+                SpeechModelFile(path: "tokenizer/vocab.json", sha256: "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910", estimatedSize: 2_776_833,
+                                downloadURL: URL(string: "https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/resolve/c69fb1666ccb59a82c09840c511a6c894e6a2482/tokenizer/vocab.json")!)
+            ],
+            legacyDownloadRevision: "1.7b-int8-cb045ad-c69fb166")
     ]
 
     private func directory(_ id: String) -> URL {
-        let name = id == ModelConfiguration.senseVoiceID ? "SenseVoiceSmall" : "Qwen3ASR06B"
+        let name = id == ModelConfiguration.senseVoiceID ? "SenseVoiceSmall" : "Qwen3ASR17B"
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Models/OfflineSpeech", isDirectory: true)
             .appendingPathComponent(name, isDirectory: true)
@@ -61,32 +79,51 @@ final class OfflineSpeechModels: ObservableObject {
     private func bundledDirectory(_ id: String) -> URL? {
         guard id == ModelConfiguration.qwenASRID,
               let resources = Bundle.main.resourceURL else { return nil }
-        return resources.appendingPathComponent("RecorderModels/Qwen3ASR06B", isDirectory: true)
+        return resources.appendingPathComponent("RecorderModels/Qwen3ASR17B", isDirectory: true)
     }
 
-    private func hasVerifiedFiles(_ directory: URL, spec: SpeechModelSpec) -> Bool {
-        guard (try? String(contentsOf: directory.appendingPathComponent("verified"), encoding: .utf8)) == spec.revision else {
-            return false
+    private func installationIssue(at directory: URL, spec: SpeechModelSpec, bundled: Bool) -> String? {
+        if let file = spec.files.first(where: {
+            ((try? directory.appendingPathComponent($0.path).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) <= 0
+        }) {
+            return "缺少模型文件 \(file.path)"
         }
-        return spec.files.allSatisfy {
-            ((try? directory.appendingPathComponent($0.path).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 0
+        guard let revision = try? String(contentsOf: directory.appendingPathComponent("verified"), encoding: .utf8) else {
+            return "模型文件未完成校验"
         }
+        guard revision == spec.revision || (!bundled && revision == spec.legacyDownloadRevision) else {
+            return "模型文件的校验版本不匹配"
+        }
+        return nil
     }
 
     func isBundled(_ id: String) -> Bool {
         guard let spec = specs[id], let directory = bundledDirectory(id) else { return false }
-        return hasVerifiedFiles(directory, spec: spec)
+        return installationIssue(at: directory, spec: spec, bundled: true) == nil
     }
 
     func isReady(_ id: String) -> Bool {
         guard let spec = specs[id] else { return false }
-        return isBundled(id) || hasVerifiedFiles(directory(id), spec: spec)
+        return isBundled(id) || installationIssue(at: directory(id), spec: spec, bundled: false) == nil
     }
 
     func modelDirectory(_ id: String) throws -> URL {
-        guard isReady(id) else { throw ModelFailure("请先在模型列表下载并校验模型。") }
-        if isBundled(id), let directory = bundledDirectory(id) { return directory }
-        return directory(id)
+        guard let spec = specs[id] else { throw ModelFailure("未配置该离线语音模型。") }
+        let bundled = bundledDirectory(id)
+        let bundledIssue = bundled.flatMap { installationIssue(at: $0, spec: spec, bundled: true) }
+        if let bundled, bundledIssue == nil { return bundled }
+
+        let downloaded = directory(id)
+        let downloadedIssue = installationIssue(at: downloaded, spec: spec, bundled: false)
+        if downloadedIssue == nil { return downloaded }
+
+        if FileManager.default.fileExists(atPath: downloaded.path), let downloadedIssue {
+            throw ModelFailure("已下载的离线模型不可用：\(downloadedIssue)。请在模型列表重新下载。")
+        }
+        if let bundledIssue {
+            throw ModelFailure("内置 Qwen3-ASR 不可用：\(bundledIssue)。请在模型列表下载，或安装包含完整模型的 App。")
+        }
+        throw ModelFailure("离线语音模型尚未下载，请先在模型列表下载。")
     }
 
     func size(_ id: String) -> Int64 {
@@ -121,12 +158,12 @@ final class OfflineSpeechModels: ObservableObject {
             let session = URLSession(configuration: configuration)
             defer { session.invalidateAndCancel() }
             let requests = spec.files.filter { !FileManager.default.fileExists(atPath: dir.appendingPathComponent($0.path).path) }.map { file in
-                URLRequest(url: URL(string: "https://huggingface.co/\(spec.repository)/resolve/\(spec.revision)/\(file.path)")!)
+                URLRequest(url: spec.url(for: file))
             }
             BackgroundModelTransfers.shared.enqueue(requests)
             for file in spec.files {
                 try Task.checkCancellation()
-                let url = URL(string: "https://huggingface.co/\(spec.repository)/resolve/\(spec.revision)/\(file.path)")!
+                let url = spec.url(for: file)
                 let dest = dir.appendingPathComponent(file.path)
                 if let expected = file.sha256, FileManager.default.fileExists(atPath: dest.path),
                    try await Self.sha256(dest) == expected {
@@ -382,10 +419,22 @@ final class SpeechDownloadProgress: @unchecked Sendable {
 }
 
 enum OfflineSpeechTranscription {
-    static func transcribe(_ url: URL, modelID: String) async throws -> TimestampedSpeechTranscript {
+    static func transcribe(_ url: URL, modelID: String, releaseMLXCache: Bool = false) async throws -> TimestampedSpeechTranscript {
+        let modelName = modelID == ModelConfiguration.senseVoiceID ? "SenseVoice" : "Qwen3-ASR"
+        return try await LocalModelDiagnostics.run("\(modelName) 转写") {
+            try await transcribeInternal(url, modelID: modelID, modelName: modelName, releaseMLXCache: releaseMLXCache)
+        }
+    }
+
+    private static func transcribeInternal(_ url: URL, modelID: String, modelName: String,
+                                           releaseMLXCache: Bool) async throws -> TimestampedSpeechTranscript {
         let directory = try await OfflineSpeechModels.shared.beginUse(modelID)
         do {
-            let worker = Task.detached(priority: .userInitiated) { try recognize(url, modelID: modelID, directory: directory) }
+            let worker = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                if releaseMLXCache { MLX.Memory.clearCache() }
+                return try autoreleasepool { try recognize(url, modelID: modelID, modelName: modelName, directory: directory) }
+            }
             let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             await OfflineSpeechModels.shared.endUse(modelID)
             return result
@@ -395,13 +444,18 @@ enum OfflineSpeechTranscription {
         }
     }
 
-    private static func recognize(_ url: URL, modelID: String, directory: URL) throws -> TimestampedSpeechTranscript {
+    private static func recognize(_ url: URL, modelID: String, modelName: String, directory: URL) throws -> TimestampedSpeechTranscript {
+        let isSenseVoice = modelID == ModelConfiguration.senseVoiceID
+        func memoryEvent(_ event: String) -> String {
+            "\(event)（可用内存 \(os_proc_available_memory() / 1_048_576) MiB）"
+        }
+        LocalModelDiagnostics.record("\(modelName) 模型加载", memoryEvent("开始"))
         var config = sherpaOnnxOfflineRecognizerConfig(
             featConfig: sherpaOnnxFeatureConfig(),
             modelConfig: sherpaOnnxOfflineModelConfig(tokens: "", numThreads: 2)
         )
         let recognizer: OpaquePointer?
-        if modelID == ModelConfiguration.senseVoiceID {
+        if isSenseVoice {
             recognizer = directory.appendingPathComponent("model.int8.onnx").path.withCString { model in
                 directory.appendingPathComponent("tokens.txt").path.withCString { tokens in
                     config.model_config.sense_voice.model = model
@@ -411,33 +465,50 @@ enum OfflineSpeechTranscription {
                 }
             }
         } else {
-            recognizer = directory.appendingPathComponent("conv_frontend.onnx").path.withCString { frontend in
-                directory.appendingPathComponent("encoder.int8.onnx").path.withCString { encoder in
-                    directory.appendingPathComponent("decoder.int8.onnx").path.withCString { decoder in
-                        directory.appendingPathComponent("tokenizer").path.withCString { tokenizer in
-                            config.model_config.qwen3_asr.conv_frontend = frontend
-                            config.model_config.qwen3_asr.encoder = encoder
-                            config.model_config.qwen3_asr.decoder = decoder
-                            config.model_config.qwen3_asr.tokenizer = tokenizer
-                            config.model_config.qwen3_asr.max_total_len = 512
-                            config.model_config.qwen3_asr.max_new_tokens = 512
-                            config.model_config.qwen3_asr.temperature = 0.000001
-                            config.model_config.qwen3_asr.top_p = 0.8
-                            return SherpaOnnxCreateOfflineRecognizer(&config)
+            let optionsURL = FileManager.default.temporaryDirectory.appendingPathComponent("qwen3-asr-\(UUID().uuidString).conf")
+            try Data("EnableCpuMemArena=0\nEnableMemPattern=0\nSessionConfig.session.disable_prepacking=1\n".utf8)
+                .write(to: optionsURL, options: .atomic)
+            defer { try? FileManager.default.removeItem(at: optionsURL) }
+            recognizer = "cpu:\(optionsURL.path)".withCString { provider in
+                config.model_config.provider = provider
+                return directory.appendingPathComponent("conv_frontend.onnx").path.withCString { frontend in
+                    directory.appendingPathComponent("encoder.int8.onnx").path.withCString { encoder in
+                        directory.appendingPathComponent("decoder.int8.onnx").path.withCString { decoder in
+                            directory.appendingPathComponent("tokenizer").path.withCString { tokenizer in
+                                config.model_config.qwen3_asr.conv_frontend = frontend
+                                config.model_config.qwen3_asr.encoder = encoder
+                                config.model_config.qwen3_asr.decoder = decoder
+                                config.model_config.qwen3_asr.tokenizer = tokenizer
+                                config.model_config.qwen3_asr.max_total_len = 512
+                                config.model_config.qwen3_asr.max_new_tokens = 512
+                                config.model_config.qwen3_asr.temperature = 0.000001
+                                config.model_config.qwen3_asr.top_p = 0.8
+                                return SherpaOnnxCreateOfflineRecognizer(&config)
+                            }
                         }
                     }
                 }
             }
         }
-        guard let recognizer else { throw ModelFailure("离线模型无法加载，请检查空间或重新下载。") }
-        defer { SherpaOnnxDestroyOfflineRecognizer(recognizer) }
+        guard let recognizer else {
+            let error = ModelFailure("\(modelName) 模型文件已就绪，但推理引擎初始化失败。")
+            LocalModelDiagnostics.record("\(modelName) 模型加载", "失败", error: error)
+            throw error
+        }
+        LocalModelDiagnostics.record("\(modelName) 模型加载", memoryEvent("完成"))
+        defer {
+            LocalModelDiagnostics.record("\(modelName) 模型释放", "开始")
+            SherpaOnnxDestroyOfflineRecognizer(recognizer)
+            LocalModelDiagnostics.record("\(modelName) 模型释放", "完成")
+        }
         var samples: [Float] = []
         var segments: [TimestampedSpeechSegment] = []
         var offset: TimeInterval = 0
         let sampleRate = 16_000
-        let chunkSize = sampleRate * 20
+        let chunkSize = sampleRate * (isSenseVoice ? 20 : 12)
         func decode(_ chunk: [Float]) throws {
             try Task.checkCancellation()
+            if offset == 0 { LocalModelDiagnostics.record("\(modelName) 首段推理", memoryEvent("开始")) }
             guard let stream = SherpaOnnxCreateOfflineStream(recognizer) else { throw ModelFailure("无法创建语音识别任务。") }
             defer { SherpaOnnxDestroyOfflineStream(stream) }
             SherpaOnnxAcceptWaveformOffline(stream, Int32(sampleRate), chunk, Int32(chunk.count))
@@ -447,8 +518,10 @@ enum OfflineSpeechTranscription {
             let text = result.pointee.text.map { String(cString: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let duration = Double(chunk.count) / Double(sampleRate)
             if !text.isEmpty { segments.append(TimestampedSpeechSegment(start: offset, duration: duration, text: text)) }
+            if offset == 0 { LocalModelDiagnostics.record("\(modelName) 首段推理", memoryEvent("完成")) }
             offset += duration
         }
+        LocalModelDiagnostics.record("\(modelName) 读取音频并分段推理", "开始")
         try RecorderAudioSamples.read(from: url, sampleRate: sampleRate) { buffer in
             samples.append(contentsOf: buffer)
             while samples.count >= chunkSize {
@@ -457,6 +530,7 @@ enum OfflineSpeechTranscription {
             }
         }
         if !samples.isEmpty { try decode(samples) }
+        LocalModelDiagnostics.record("\(modelName) 读取音频并分段推理", "完成")
         return TimestampedSpeechTranscript(text: segments.map(\.text).joined(), segments: segments)
     }
 }

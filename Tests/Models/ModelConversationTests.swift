@@ -24,9 +24,9 @@ final class ModelConversationTests: XCTestCase {
         XCTAssertEqual(ModelReplyPreview.message(in: #"{"keywords":"隐藏词"}"#, field: "explanation"), "")
     }
     private func config(_ adapter: ModelAdapter = .openAI) -> ModelConfiguration {
-        var value = ModelConfiguration.defaults().last!
-        value.adapter = adapter
-        return value
+        ModelConfiguration(name: "测试模型", execution: .thirdParty, adapter: adapter,
+                           provider: "测试服务", modelID: "test-model", baseURL: "https://api.example.com/v1",
+                           requiresKey: true, generation: ModelGeneration(stream: false), textCapable: adapter != .transcription)
     }
     private func packet(_ value: [String: Any]) throws -> String {
         "data: " + String(data: try JSONSerialization.data(withJSONObject: value), encoding: .utf8)! + "\r\n\r\n"
@@ -74,7 +74,7 @@ final class ModelConversationTests: XCTestCase {
         XCTAssertThrowsError(try Array(packet(["type": "error", "error": ["type": "overloaded"]]).utf8).forEach { _ = try failed.append($0) })
     }
     func testAudioBindingMatchesOnlyAudioAdapterAndHasSeparateConsent() {
-        var speech = config(.transcription); speech.textCapable = false
+        let speech = config(.transcription)
         XCTAssertTrue(ModelPurpose.transcription.accepts(speech))
         XCTAssertFalse(ModelPurpose.dialogue.accepts(speech))
         XCTAssertFalse(ModelPurpose.transcription.accepts(config()))
@@ -82,7 +82,7 @@ final class ModelConversationTests: XCTestCase {
         XCTAssertTrue(ModelPurpose.transcription.disclosure.contains("录音"))
     }
     func testTranscriptionMultipartUsesAudioRouteAndNeverChatParameters() throws {
-        var speech = config(.transcription); speech.textCapable = false
+        var speech = config(.transcription)
         let audio = Data([0, 1, 2, 3])
         let request = try ModelTranscriptionWire.request(speech, key: "test-secret", audio: audio)
         XCTAssertEqual(request.url?.path, "/v1/audio/transcriptions")
@@ -93,11 +93,12 @@ final class ModelConversationTests: XCTestCase {
         let text = String(data: body, encoding: .utf8)!
         XCTAssertTrue(text.contains("name=\"model\"")); XCTAssertTrue(text.contains("recording.m4a"))
         XCTAssertFalse(text.contains("messages")); XCTAssertFalse(text.contains("test-secret")); XCTAssertFalse(text.contains("max_tokens"))
+        XCTAssertFalse(text.contains("name=\"stream\""))
         XCTAssertThrowsError(try ModelWire.request(speech, key: "test-secret", system: "", prompt: ""))
         speech.generation.stream = true; XCTAssertThrowsError(try ModelValidation.validate(speech, among: []))
     }
     func testTranscriptionRejectsEmptyHTMLAndErrorBodies() throws {
-        var speech = config(.transcription); speech.textCapable = false
+        var speech = config(.transcription)
         XCTAssertEqual(try ModelTranscriptionWire.response(Data("{\"text\":\" 去取快递 \"}".utf8), config: speech, status: 200), "去取快递")
         for body in ["<html>OK</html>", "{\"text\":\" \"}", "{\"error\":{}}", "{\"choices\":[]}"] {
             XCTAssertThrowsError(try ModelTranscriptionWire.response(Data(body.utf8), config: speech, status: 200))
