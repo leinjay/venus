@@ -8,7 +8,6 @@ final class AliyunModelsTests: XCTestCase {
         XCTAssertEqual(first.map(\.id), second.map(\.id))
         XCTAssertEqual(first.map(\.fingerprint), second.map(\.fingerprint))
         XCTAssertEqual(Set(first.map(\.id)).count, 8)
-        XCTAssertEqual(first.first { $0.id == AliyunModels.defaultID }?.modelID, "qwen3.8-flash")
         XCTAssertEqual(AliyunModels.models.filter(\.directSupply).map(\.title), ["Kimi", "DeepSeek"])
         for config in first {
             try ModelValidation.validate(config, among: first)
@@ -38,18 +37,66 @@ final class AliyunModelsTests: XCTestCase {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         object.removeValue(forKey: "aliyunTaskModelsVersion")
         original = try JSONDecoder().decode(ModelSettingsData.self, from: JSONSerialization.data(withJSONObject: object))
-        XCTAssertTrue(original.installAliyunTaskModels())
+        let startDay = 10_000
+        XCTAssertTrue(original.installAliyunModelRotation(on: startDay))
         XCTAssertEqual(original.configurations, legacy)
-        XCTAssertEqual(original.bindings[ModelPurpose.dialogue.binding], AliyunModels.defaultID)
-        XCTAssertEqual(original.bindings[ModelPurpose.summary.binding], AliyunModels.defaultID)
+        XCTAssertNil(original.bindings[ModelPurpose.dialogue.binding])
+        XCTAssertNil(original.bindings[ModelPurpose.summary.binding])
+        XCTAssertEqual(original.aliyunRotation?.modelID(for: .dialogue, on: startDay), AliyunModels.models[0].id)
+        XCTAssertEqual(original.aliyunRotation?.modelID(for: .summary, on: startDay), AliyunModels.models[0].id)
         XCTAssertEqual(original.bindings[ModelPurpose.recordingSummary.binding], legacy.last!.id)
         XCTAssertEqual(original.grants, ["recordingSummary": "preserve"])
 
-        original.bindings[ModelPurpose.dialogue.binding] = AliyunModels.models[3].id
-        original.bindings[ModelPurpose.summary.binding] = AliyunModels.models[7].id
         var restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(original))
-        XCTAssertFalse(restored.installAliyunTaskModels())
+        XCTAssertFalse(restored.installAliyunModelRotation(on: startDay + 1))
         XCTAssertEqual(restored.bindings, original.bindings)
+        XCTAssertEqual(restored.aliyunRotation?.modelID(for: .dialogue, on: startDay + 1), AliyunModels.models[1].id)
+    }
+
+    func testRotationUsesListOrderAndLocalMidnightAcrossDaylightSaving() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let formatter = ISO8601DateFormatter()
+        func day(_ timestamp: String) throws -> Int {
+            AliyunModelRotation.localDay(at: try XCTUnwrap(formatter.date(from: timestamp)), timeZone: zone)
+        }
+        let start = try day("2026-03-08T05:00:00Z")
+        XCTAssertEqual(try day("2026-03-09T03:59:59Z"), start)
+        XCTAssertEqual(try day("2026-03-09T04:00:00Z"), start + 1)
+
+        let rotation = AliyunModelRotation(startDay: start)
+        let textPurposes = ModelPurpose.allCases.filter(AliyunModels.usesDailyRotation)
+        XCTAssertEqual(Set(textPurposes), [.dialogue, .search, .summary, .recordingSummary])
+        for purpose in textPurposes {
+            let ids = (0...AliyunModels.models.count).map { rotation.modelID(for: purpose, on: start + $0) }
+            XCTAssertEqual(ids, AliyunModels.models.map(\.id) + [AliyunModels.models[0].id])
+        }
+    }
+
+    func testPreviousManualSelectionAndOverridesExpireAtNextLocalDay() throws {
+        let day = 10_000
+        let models = AliyunModels.models
+        var settings = ModelSettingsData(configurations: [], bindings: [
+            ModelPurpose.dialogue.binding: models[3].id,
+            ModelPurpose.summary.binding: AliyunModels.legacyDefaultID
+        ], aliyunTaskModelsVersion: 1)
+        XCTAssertTrue(settings.installAliyunModelRotation(on: day))
+        XCTAssertEqual(settings.aliyunRotation?.manualID(for: .dialogue, on: day), models[3].id)
+        XCTAssertNil(settings.aliyunRotation?.manualID(for: .summary, on: day))
+
+        settings.aliyunRotation?.select(models[6].id, for: .summary, on: day)
+        let restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
+        var rotation = try XCTUnwrap(restored.aliyunRotation)
+        XCTAssertEqual(rotation.modelID(for: .search, on: day), models[3].id)
+        XCTAssertEqual(rotation.modelID(for: .recordingSummary, on: day), models[3].id)
+        XCTAssertEqual(rotation.modelID(for: .summary, on: day), models[6].id)
+        XCTAssertEqual(rotation.modelID(for: .dialogue, on: day + 1), models[1].id)
+        XCTAssertEqual(rotation.modelID(for: .summary, on: day + 1), models[1].id)
+
+        rotation.select(models[4].id, for: .recordingSummary, on: day + 1)
+        XCTAssertEqual(rotation.modelID(for: .dialogue, on: day + 1), models[4].id)
+        XCTAssertEqual(rotation.modelID(for: .summary, on: day + 1), models[1].id)
+        rotation.select(nil, for: .dialogue, on: day + 1)
+        XCTAssertEqual(rotation.modelID(for: .recordingSummary, on: day + 1), models[1].id)
     }
 
     func testBuiltinKeyRejectsChangedDestinationAndModelBeforeReadingCredential() {

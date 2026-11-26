@@ -6,7 +6,7 @@
 
 - [工具目录与组织约定](docs/tools/README.md)：各工具的需求入口，以及后续按工具组织代码的目录规则。
 - [任务提醒工具需求](docs/tools/reminders.md)：第一个完整工具的需求，统一编辑页支持文字/语音/图片 AI 对话与属性表单，对话和今日总结所用模型可配置；另含任务完成状态、查找过滤、依赖图、系统通知与 Apple Watch。
-- [任务模块开发与模型准备](docs/development/task-module.md)：首轮实现边界、固定 Qwen3 安装及手机导入步骤。
+- [任务模块开发记录](docs/development/task-module.md)：早期实现和安装记录。
 
 需求文档描述后续目标；下方“当前实现”与“当前限制”描述现有代码，两者不代表相同的实现进度。设置与文字模型引用已接入；具体边界见 [设置实现](docs/development/model-settings.md)。
 
@@ -17,7 +17,7 @@
 3. 点击 Run 运行 iPhone 应用。
 4. 若要预览 Apple Watch 端，在 Xcode 中选择配对的 Watch Simulator；先运行 iPhone 应用以同步演示提醒。
 
-项目使用 SwiftUI、WatchConnectivity 与固定版本的 MLX Swift 依赖，目标为 iOS 17 与 watchOS 10。Xcode 会解析运行库；Qwen3-ASR 和说话人模型由打包脚本准备并放入安装包。真机运行时需在 Xcode 中配置 Apple 开发者签名。
+项目使用 SwiftUI 和 WatchConnectivity，目标为 iOS 17 与 watchOS 10。构建前通过 `ALIYUN_API_KEY`、`ALIYUN_API_KEY_CSV` 或现有的百炼 CSV 配置凭据。iPhone 构建会打包百炼配置，识别模型运行在云端。真机运行需配置 Apple 开发者签名。
 
 若当前没有 Mac，也可在浏览器中直接打开 Preview/index.html 查看并交互浏览四个 iPhone 页面。
 
@@ -31,18 +31,16 @@
 
 ## 当前实现
 
-- 设置：语音转写使用内置 Qwen3-ASR；文字功能默认使用在线 DeepSeek 配置，API Key 保存在安全存储中。
-- 录音分析：iPhone 与 Watch 录音、转写、分析；两端都能把新片段补录到已有录音。Watch 录音结束后通过 WatchConnectivity 自动回传，传输成功后清理 Watch 源文件。
+- 设置：任务对话、录音分析和会议流程共用百炼文字模型选择，今日总结可独立切换；任务语音使用百炼短音频识别。
+- 录音：主页沿用录音、搜索、筛选和补录交互。详情提供转写、分析、会议流程三个页签。Watch 录音结束后经 WatchConnectivity 回传。
 - 任务：独立新建/编辑页（AI 对话与属性表单）、完整任务属性、本地草稿与版本、列表/网格、查找过滤、详情/依赖图、回收站、今日助手和系统通知；Watch 精简版查看待办、今日任务、最近完成及概要，支持手动同步和离线缓存。
 
-任务模块位于 `VenusTools/Tools/Reminders/`，按 iOS、Watch、Shared 组织；本机 Qwen3 服务位于 `VenusTools/iOS/AI/`。主题与卡片样式继续使用 `VenusTools/Shared/AppTheme.swift`。
+任务模块位于 `VenusTools/Tools/task/`，新版 iPhone 录音位于 `VenusTools/Tools/audiov2/`，继续复用 `VenusTools/Tools/audio/` 中的共享数据、录音活动和 Watch 实现。公共模型服务位于 `VenusTools/iOS/AI/`，通用音频处理位于 `VenusTools/iOS/Media/`，主题、基础组件和聊天展示分别位于 `VenusTools/Shared/` 下。详见 [代码结构与重构边界](docs/development/code-structure.md)。
 
-## 当前限制
+## 录音转写与会议分析
 
-录音使用内置 Qwen3-ASR 分段转写并缓存。图片使用本机 OCR。说话人区分使用 pyannote 分段与 ERes2NetV2 声纹模型；人数自动识别可能有误，20 秒转写片段内多人交替说话时，文字可能归错人。模型推理、长时间录音、通知与手表同步需要在真机验证。
+录音时原始文件持续写盘，约每 8～12 秒另存分段缓存。暂停后把待转写的音频上传至百炼临时存储，由 `qwen-audio-3.1-asr-flash-filetrans` 识别。补录时只上传新增音频和尾部短样本，用「人声样本融合方案」沿用原录音中的说话人标签。转写页显示进度、录音信息、时间轴和说话人统计。可点击时间轴播放原录音。
 
-## 当前模型与录音
+分析对话和会议流程使用带说话人及起止时间的转写。可以从会议材料中生成流程图和建议任务，按需添加到任务列表。会议中提到的期限保存在任务正文，任务的提醒时间可在任务中设置。
 
-任务可在全局和日历视角间切换，日历按所选日期展示执行记录，并沿用搜索与筛选。录音过程中音频持续写入文件，不再按时长或文件大小自动结束。
-
-打包工作流通过 `scripts/prepare_recorder_models.py` 校验并打包 Qwen3-ASR 和 Qwen3-ForcedAligner。直接使用 Xcode 构建前也需先运行该脚本。语音转写默认使用内置 Qwen3-ASR，文字功能默认使用在线 DeepSeek 配置；请在设置中填写可用服务的 API Key。录音时约 8～12 秒分段识别，分别缓存文字与说话人区间。检测到约 3 秒的连续安静时整理文字接缝。暂停后复用已缓存的文字，并在 iPhone 真机上用 Qwen3-ForcedAligner 对齐说话人时间轴。
+图片继续使用本机 OCR。长时间录音、后台恢复和 Watch 实机同步需在真机验证。

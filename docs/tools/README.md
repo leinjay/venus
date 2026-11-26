@@ -1,51 +1,58 @@
 # 工具目录与组织约定
 
-Venus Tools 的各工具独立维护需求与业务代码，通过同级目录横向扩展。当前优先梳理的第一个完整工具是“任务提醒”；其他工具文档仍用于记录已有原型，不代表已经排入正式开发。
+Venus Tools 当前接入任务与录音两个业务模块，目录标识统一为 `task` 和 `audio`。每个工具独立维护需求与业务代码，应用入口只负责组装页面、导航和跨工具协调。
 
 ## 工具索引
 
-| 工具 | 标识 | 需求文档 | 当前文档范围 |
+| 工具 | 标识 | 需求文档 | 范围 |
 | --- | --- | --- | --- |
-| 任务提醒 | `reminders` | [任务模块需求](../../VenusTools/Tools/Reminders/requirements.md) | 当前功能、实现边界与验收；[历史需求](reminders.md)保留首版设计 |
-| 录音分析 | `recorder` | [录音需求](../../VenusTools/Tools/Recorder/requirements.md) | iPhone 与 Watch 录音、转写、说话人、分析和同步策略 |
-| 专注 | `focus` | [专注](focus.md) | 原型需求 |
-| 单位换算 | `converter` | [单位换算](converter.md) | 原型需求 |
-| 清单 | `checklist` | [清单](checklist.md) | 原型需求 |
-| 智能助手 | `ai-assistant` | [智能助手](ai-assistant.md) | 本机文字、语音及供任务提醒使用的共用图片能力与选型，独立产品入口分别定义 |
+| 任务提醒 | `task` | [任务模块需求](../../VenusTools/Tools/task/requirements.md) | 任务编辑、对话、执行记录、通知和手表同步；[首版历史需求](reminders.md)保留早期设计 |
+| 录音分析 | `audio` | [录音需求](../../VenusTools/Tools/audio/requirements.md) | 手机与手表录音、转写、说话人、分析和同步 |
 
-应用级约束见 [应用需求](../../需求.md)，项目运行说明见 [仓库说明](../../README.md)。单工具文档记录该工具的具体规则；用户后来明确的工具要求优先于早期原型描述。用户已授权助手先确定默认行为，因此每个首版决策应给出明确规则、理由与可调整依据，不再留下阻塞开发的逐项确认清单。
+专注、换算、清单没有接入当前应用，相关原型代码已移除；[专注](focus.md)、[换算](converter.md)、[清单](checklist.md)和[智能助手](ai-assistant.md)文档保留为历史参考，不表示存在对应业务模块。
 
-## 文档与代码布局
+应用级约束见 [应用需求](../../需求.md)，运行说明见 [仓库说明](../../README.md)，完整分层与依赖约定见 [代码结构](../development/code-structure.md)。用户后来明确的要求优先于早期原型描述；历史决策保留，避免丢失当时的设计依据。
 
-沿用仓库已有的文档目录，代码在开始正式实现时按工具归拢：
+## 工具内部结构
+
+`VenusTools/Tools/task/` 和 `VenusTools/Tools/audio/` 共用以下结构：
 
 ```text
-docs/
-  tools/
-    README.md                   工具索引和组织约定
-    reminders.md                任务提醒首版历史需求
-    <tool-id>.md                后续工具的独立需求
-
-VenusTools/
-  Tools/                        后续实现时创建
-    Reminders/
-      iOS/                      任务提醒的 iPhone 页面和平台逻辑
-      Watch/                    任务提醒的 Watch 页面和平台逻辑
-      Shared/                   本工具两端共用的数据和规则
-    <ToolName>/                 其他工具按同级目录增加
-  Shared/                       应用级主题、基础组件与跨工具公共能力
-  iOS/App/                      iPhone 应用入口与工具导航
-  Watch/App/                    Watch 应用入口与工具导航
+<tool-id>/
+  requirements.md              正式需求入口
+  Shared/
+    Models/                    手机与手表共用的数据模型
+    Rules/                     可独立测试的业务规则
+    Storage/                   跨平台的文件存储与归档
+  iOS/
+    Views/                     页面
+      Components/              本工具内部复用的界面组件
+    Stores/                    页面状态与操作协调
+    Services/                  平台能力与业务服务
+  Watch/
+    Views/                     手表页面
+    Stores/                    手表状态、缓存与同步
 ```
 
-以上 `Tools/` 是后续代码归属约定，本次只落需求文档，不创建空业务模块、不搬迁现有 `Views`、`Stores` 或 `Shared` 文件，也不修改 Xcode 工程引用。
+录音专用的锁屏实时活动放在 `audio/iOS/Activity/`。仅为实际能力增加子目录，不为对称创建空壳。
 
-## 新增工具时的规则
+## 公共能力与入口
 
-1. 确定稳定的工具标识，在 `docs/tools/<tool-id>.md` 创建独立需求，并加入上方索引。
-2. 文档至少说明目标、属性、页面与流程、缺省和失败状态、iPhone/Watch 范围、通知或同步规则、验收场景、带编号的决策及选择理由；不适用或排除的部分明确标记。
-3. 开始开发后，将该工具代码放在 `VenusTools/Tools/<ToolName>/`；按需要创建平台子目录，不为不支持的平台放空壳。
-4. 页面与业务规则分开；仅供某个工具使用的数据和逻辑留在工具内部，实际被多个工具使用的能力再提取到公共层。
-5. 应用入口负责注册和导航，不集中承载各工具的业务逻辑。新增工具尽量通过新增同级模块完成。
-6. 同一功能保留一个正式需求入口；任务与录音模块以各自代码目录中的 requirements.md 为入口，历史文档与辅助设计从入口链接。
-7. 后续优化先修改文档再改行为，记录旧规则、新规则、日期、反馈/测试证据、受影响验收及迁移；保留修订历史，避免无法判断当时为何这样实现。
+- `VenusTools/Shared/Theme/`：主题和色彩。
+- `VenusTools/Shared/Components/`：跨工具、跨平台基础界面组件。
+- `VenusTools/Shared/Chat/Core/`：Markdown 文档、纯文本复制内容和流式文字缓冲。
+- `VenusTools/Shared/Chat/Views/`：手机端聊天展示组件，通过平台条件与 Watch 隔离。
+- `VenusTools/iOS/AI/`：模型配置、凭据、调用协议、本地推理和语音转写，供任务、录音和设置共用。
+- `VenusTools/iOS/Media/`：音频样本读取、转换和音量计算。
+- `VenusTools/iOS/Settings/Views/`：应用设置及模型管理界面。
+- `VenusTools/iOS/App/`、`VenusTools/Watch/App/`：应用入口与工具组装。
+
+## 开发约定
+
+1. 工具目录名使用小写稳定标识；新增工具沿用同样的分层，并提供 `requirements.md`。
+2. 页面与业务规则分开；工具专用逻辑留在工具内，多工具实际使用的能力提取到公共层。
+3. 公共层不引用具体工具的状态或页面；设置页面也不从任务或录音模块取得通用模型管理组件。
+4. 跨工具页面组装放在应用入口；Watch 的任务与录音切换由 `Watch/App/WatchContentView.swift` 负责。
+5. 新增或移动文件时，同步 Xcode 分组、目标成员、Swift Package 测试路径与文档链接。
+6. 目录重构保留已有数据文件名、UserDefaults/Keychain 键、模型标识、同步字段与 Codable 字段，避免已有数据失效。
+7. 功能优化先更新正式需求，记录旧规则、新规则、日期、反馈或测试证据及迁移方式；历史需求不替代正式入口。

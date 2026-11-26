@@ -19,7 +19,6 @@ class IPhonePackageTests(unittest.TestCase):
             app + "Watch/VenusToolsWatch.app/VenusToolsWatch": b"Watch executable",
             app + "Info.plist": plistlib.dumps({"CFBundleExecutable": "VenusTools", "CFBundleSupportedPlatforms": [platform]}),
             app + "VenusTools": b"iPhone executable",
-            app + "mlx-swift_Cmlx.bundle/default.metallib": b"Metal resource",
             app + "PlugIns/Useful.appex/Info.plist": plistlib.dumps({"CFBundleSupportedPlatforms": ["iPhoneOS"]}),
             "WatchKitSupport2/WK": b"Watch support",
             "__MACOSX/Payload/._VenusTools.app": b"Finder metadata",
@@ -42,8 +41,8 @@ class IPhonePackageTests(unittest.TestCase):
             result = packager.package(source, destination)
             self.assertEqual(result["removed_entries"], 6)
             with zipfile.ZipFile(source) as original, zipfile.ZipFile(destination) as output:
-                self.assertEqual(len(original.namelist()), 10)
-                self.assertEqual(len(output.namelist()), 4)
+                self.assertEqual(len(original.namelist()), 9)
+                self.assertEqual(len(output.namelist()), 3)
                 for entry in output.infolist():
                     self.assertEqual(output.read(entry), original.read(entry.filename))
                     self.assertEqual(entry.external_attr, original.getinfo(entry.filename).external_attr)

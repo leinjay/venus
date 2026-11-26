@@ -29,13 +29,13 @@
 
 | 内容 | 位置 |
 | --- | --- |
-| 设置列表、绑定、删除与初始化入口 | `VenusTools/iOS/Settings/SettingsView.swift` |
-| 共用添加/编辑表单与当前表单测试 | `VenusTools/iOS/Settings/ModelConfigurationEditor.swift` |
-| 配置、中文命名校验、用途和默认模板 | `VenusTools/iOS/AI/ModelConfiguration.swift` |
-| schema 持久化、Keychain、绑定及授权 | `VenusTools/iOS/AI/ModelRegistry.swift` |
-| 协议请求、响应与完整流式校验 | `VenusTools/iOS/AI/ModelWire.swift` |
-| 用途解析、快照、取消、网络与本机路由 | `VenusTools/iOS/AI/ConfiguredModelService.swift` |
-| 固定 Qwen3 资源与 MLX 执行 | `VenusTools/iOS/AI/LocalQwenService.swift` |
+| 设置列表、绑定、删除与初始化入口 | `VenusTools/iOS/Settings/Views/SettingsView.swift` |
+| 共用添加/编辑表单与当前表单测试 | `VenusTools/iOS/Settings/Views/ModelConfigurationEditor.swift` |
+| 配置、中文命名校验、用途和默认模板 | `VenusTools/iOS/AI/Models/ModelConfiguration.swift` |
+| schema 持久化、Keychain、绑定及授权 | `VenusTools/iOS/AI/Stores/ModelRegistry.swift` |
+| 协议请求、响应与完整流式校验 | `VenusTools/iOS/AI/Transport/ModelWire.swift` |
+| 用途解析、快照、取消、网络与本机路由 | `VenusTools/iOS/AI/Services/ConfiguredModelService.swift` |
+| 固定 Qwen3 资源与 MLX 执行 | `VenusTools/iOS/AI/Services/LocalQwenService.swift` |
 | Foundation 协议和校验回归 | `Tests/Models/ModelConfigurationTests.swift` |
 
 ## 验证与限制
@@ -56,7 +56,7 @@
 
 ## 2026-11-23 阿里云任务模型
 
-任务新建/编辑的文字对话、智能查找、今日概览及今日总结问答改用阿里云百炼。输入栏上方可直接选择模型和打开用量卡片；原有模型设置入口仍可操作。对话与总结独立绑定，查找跟随对话。新安装及首次升级默认 Qwen3.8-Flash；只迁移一次，此后保留分别选择的模型，不修改录音工具绑定或旧配置凭据。
+任务新建/编辑的文字对话、智能查找、今日概览及今日总结问答改用阿里云百炼。任务新建/编辑和智能查找从输入栏左侧的圆点菜单选择模型或查看用量，今日概览在输入栏上方提供这两个入口。对话与总结独立绑定，查找跟随对话。新安装及首次升级默认 Qwen3.8-Flash；只迁移一次，此后保留分别选择的模型，不修改录音工具绑定或旧配置凭据。
 
 候选按用户提供图片顺序展示，均使用 CSV 中 `openAiCompatible` 的业务空间地址及同一个内置 API Key：
 
@@ -96,3 +96,11 @@ GitHub Actions 构建需要仓库 Secret `ALIYUN_API_KEY`，可选 `ALIYUN_BASE_
 同一任务的对话随草稿及任务单独保存在手机；已保存任务重新打开后可承接前文。今日总结按本地日历日保存独立会话、输入草稿和已收到的部分内容，关闭、切换页面或重启后恢复，当天模型切换不清空历史。跨日使用新一天的会话，前一天文件保留，不混入其他任务上下文。保存采用原子写入和 iOS 文件保护；读取失败保留旧文件，不用空会话覆盖。
 
 模型每轮接收当前会话的完成消息，不再只发送最近 6 条。上下文最多 16,000 字符；超过后保留早期摘录及近期完整轮次，历史全文仍保存在本机。停止、失败及接收中的助手消息不作为完整回答送入记忆；前文仅承接称呼、偏好、约定和指代，不重新执行历史修改，最新任务草稿和本轮明确修正优先。
+
+### 2026-11-24 新建交互修正
+
+新建页左上角使用“舍弃”，确认后停止在途操作、删除草稿及附件、清空页面状态并返回列表，先关闭自动保存以免离页回调重新生成草稿。右滑退出仍走独立的草稿保留路径。任务页移除浮动助手入口，今日概览“查看详情”仍可打开总结。
+
+首条回复跳动修正：对话使用稳定的垂直布局，去除消息数、原始文本和回复高度三路并行滚动，只在内容实际增高且超出可视区域时于布局完成后无动画跟随。用户主动滚动时暂停跟随；流式文字预留首行高度，原生文本测量在独立的文本布局对象内完成，不在 `sizeThatFits` 中替换可见文本或使其布局失效，避免首次文本宽度探测引发反复布局。原有主题色流光、逐字显示和停止支持保留。
+
+本轮验证：101 项 Swift 测试通过；原生聊天组件的首条渐进回复布局检查通过，宽度和顶部位置稳定，未出现高度回缩；修改后的任务编辑页通过独立 iOS 类型检查。全量应用构建尚未通过：工作区同时进行的 `audiov2` 改动引用了尚未落地的录音页面及会议提取文件，本轮未更改该模块。

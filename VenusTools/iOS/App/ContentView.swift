@@ -1,11 +1,32 @@
 import SwiftUI
 import UIKit
 
-enum SettingsRoute: Hashable { case models }
+enum SettingsRoute: Hashable { case models, storage }
 
 @MainActor
 final class AppNavigation: ObservableObject {
     @Published var selectedTab = 0
+    @Published private(set) var requestedTaskID: UUID?
+    @Published private(set) var sharedAudioRequestPending = false
+
+    func openTask(_ id: UUID) {
+        requestedTaskID = id
+        selectedTab = 0
+    }
+
+    func consumeTaskRequest() -> UUID? {
+        defer { requestedTaskID = nil }
+        return requestedTaskID
+    }
+    func showSharedRecordings() {
+        sharedAudioRequestPending = true
+        selectedTab = 1
+    }
+
+    func consumeSharedAudioRequest() {
+        sharedAudioRequestPending = false
+    }
+
     @Published var settingsPath: [SettingsRoute] = []
     @Published private(set) var returnTab: Int?
     private var returnAction: (() -> Void)?
@@ -25,84 +46,41 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
     @StateObject private var navigation = AppNavigation()
-    @StateObject private var reminderStore = ReminderStore()
+    @StateObject private var reminderStore = TaskStore()
     @StateObject private var recordingStore = RecordingStore()
-    @AppStorage("recording.transcription.bindingMigrated") private var recordingBindingMigrated = false
-    @AppStorage("recording.transcription.fullAudioModel") private var previousRecordingModel = "appleSpeech"
 
     var body: some View {
         TabView(selection: $navigation.selectedTab) {
-            RemindersView(store: reminderStore)
-                .safeAreaInset(edge: .bottom, spacing: 0) { ModelDownloadBar() }
+            TaskListView(store: reminderStore)
                 .tabItem { Label("任务", systemImage: "bell") }
                 .tag(0)
-            RecordingView(store: recordingStore)
-                .safeAreaInset(edge: .bottom, spacing: 0) { ModelDownloadBar() }
+            RecordingView(store: recordingStore, tasks: reminderStore)
                 .tabItem { Label("录音", systemImage: "waveform") }
                 .tag(1)
             SettingsView()
-                .safeAreaInset(edge: .bottom, spacing: 0) { ModelDownloadBar() }
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(3)
         }
         .id(skin)
         .background(KeyboardOutsideTap().allowsHitTesting(false))
         .environmentObject(navigation)
-        .onAppear {
-            reminderStore.updateWatchRecordingTargets(recordingStore.watchRecordingTargets)
-            if !recordingBindingMigrated {
-                do {
-                    if previousRecordingModel != "configuredService" {
-                        try ModelRegistry.shared.bind(nil, to: .recordingTranscription)
-                    }
-                    recordingBindingMigrated = true
-                } catch {
-                    recordingStore.errorMessage = "录音模型设置迁移失败：\(error.localizedDescription)"
+        .onAppear { reminderStore.updateWatchRecordingTargets(recordingStore.watchRecordingTargets) }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            guard phase == .active else { return }
+            ModelRegistry.shared.refreshModelDay()
+            Task {
+                if await recordingStore.importSharedAudio() {
+                    navigation.showSharedRecordings()
                 }
             }
         }
-        .onChange(of: recordingStore.watchRecordingTargets) { _, targets in reminderStore.updateWatchRecordingTargets(targets) }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                do { _ = try LocalModelDiagnostics.cleanAndRead() }
-                catch { NSLog("Local model diagnostic log cleanup failed") }
-            }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            ModelRegistry.shared.refreshModelDay()
         }
+        .onChange(of: recordingStore.watchRecordingTargets) { _, targets in reminderStore.updateWatchRecordingTargets(targets) }
         .onChange(of: reminderStore.notificationTaskID) { _, id in if id != nil { navigation.selectedTab = 0 } }
         .tint(AppTheme.pine)
         .preferredColorScheme(.light)
-    }
-}
-
-private struct ModelDownloadBar: View {
-    @ObservedObject private var speech = OfflineSpeechModels.shared
-    @ObservedObject private var textModel = LocalQwenService.shared
-    var body: some View {
-        if !speech.progress.isEmpty || textModel.preparing {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(speech.progress.keys.sorted(), id: \.self) { id in
-                    downloadRow(id == ModelConfiguration.senseVoiceID ? "SenseVoice" : "Qwen3-ASR 1.7B",
-                                progress: speech.progress[id] ?? 0, speed: speech.speed[id] ?? 0,
-                                status: speech.downloadStatus[id] ?? "正在准备…")
-                }
-                if textModel.preparing {
-                    downloadRow("Qwen3", progress: textModel.progress, speed: textModel.downloadSpeed, status: textModel.status)
-                }
-            }
-            .padding(12).background(AppTheme.surface)
-        }
-    }
-    private func downloadRow(_ name: String, progress: Double, speed: Double, status: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("\(name) · \(Int(progress * 100))%")
-                Spacer()
-                Text("\(ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file))/s")
-                    .monospacedDigit()
-            }.font(.caption)
-            ProgressView(value: progress).progressViewStyle(.linear).tint(.blue)
-            Text(status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-        }
     }
 }
 

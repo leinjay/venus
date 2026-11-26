@@ -1,6 +1,6 @@
 # 任务提醒工具需求
 
-> **当前需求入口：** [任务模块 requirements.md](../../VenusTools/Tools/Reminders/requirements.md)。本文保留 2026-10 的首版设计和历史决策；与较新需求冲突时，以当前需求入口为准。
+> **当前需求入口：** [任务模块 requirements.md](../../VenusTools/Tools/task/requirements.md)。本文保留 2026-10 的首版设计和历史决策；与较新需求冲突时，以当前需求入口为准。
 
 - **工具标识：** `reminders`
 - **状态：** 首版实现基线，完整功能尚未实现
@@ -57,7 +57,7 @@
 
 - 本工具需求：`docs/tools/reminders.md`。
 - 工具目录与新增规范：`docs/tools/README.md`。
-- 后续本工具代码归属：`VenusTools/Tools/Reminders/`，按 iPhone、Watch 和两端共用内容组织。
+- 后续本工具代码归属：`VenusTools/Tools/task/`，按 iPhone、Watch 和两端共用内容组织。
 - 新工具以同级文档和同级工具代码目录横向添加，不把所有工具堆进同一个页面或业务文件。
 - 本次不创建业务代码、不迁移现有原型文件、不调整 Xcode 工程；迁移在正式开发时进行。
 

@@ -1,6 +1,6 @@
 # 录音功能更新记录
 
-当前需求、策略和实现限制以 [录音需求文档](../../VenusTools/Tools/Recorder/requirements.md) 为准；本文件保留开发阶段记录。
+当前 iPhone 录音以 [audiov2 录音需求](../../VenusTools/Tools/audiov2/requirements.md) 为准。本文件保留早期开发记录。
 
 ## 2026-11-17 录音详情概览
 

@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     name: Build unsigned iOS app
-    runs-on: macos-15
+    runs-on: xcode-27
 
     steps:
       - name: Check out source
@@ -26,9 +26,6 @@ jobs:
 
       - name: Test iPhone-only packaging
         run: python3 -m unittest discover -s Tests/Packaging -v
-
-      - name: Prepare bundled recording models
-        run: python3 scripts/prepare_recorder_models.py
 
       - name: Prepare bundled Aliyun models
         env:
@@ -54,27 +51,10 @@ jobs:
           test -d "$APP_PATH"
           test -s "$APP_PATH/AliyunCredentials.plist"
           test -d "$APP_PATH/Watch/VenusToolsWatch.app"
-          test -f "$APP_PATH/mlx-swift_Cmlx.bundle/default.metallib"
-          for MODEL in segmentation.int8.onnx speaker-embedding.zh.onnx; do
-            test -s "$APP_PATH/RecorderModels/$MODEL"
-          done
-          NEMOTRON_DIR="$APP_PATH/RecorderModels/Nemotron3Diarization"
-          test "$(cat "$NEMOTRON_DIR/verified")" = "25a90f97f254428d4b30374b76af9c74fdee8327"
-          test -s "$NEMOTRON_DIR/learnable_sil_emb.bin"
-          test -s "$NEMOTRON_DIR/LICENSE.OpenMDW-1.1"
-          for MODEL in coremldata.bin model.mil weights/weight.bin; do
-            test -s "$NEMOTRON_DIR/Nemotron3Diarizer_fast128.mlmodelc/$MODEL"
-          done
-          QWEN_DIR="$APP_PATH/RecorderModels/Qwen3ASR17B"
-          test "$(cat "$QWEN_DIR/verified")" = "1.7b-int8-cb045ad80b8970c9d411d463e5b78991a566596c-c69fb1666ccb59a82c09840c511a6c894e6a2482"
-          for MODEL in conv_frontend.onnx encoder.int8.onnx decoder.int8.onnx tokenizer/merges.txt tokenizer/tokenizer_config.json tokenizer/vocab.json; do
-            test -s "$QWEN_DIR/$MODEL"
-          done
-          ALIGNER_DIR="$APP_PATH/RecorderModels/Qwen3ForcedAligner06B"
-          test "$(cat "$ALIGNER_DIR/verified")" = "2f652af86ae0c73fe189b9429225c908ce4bf020"
-          for MODEL in config.json tokenizer_config.json tokenizer.json model.safetensors; do
-            test -s "$ALIGNER_DIR/$MODEL"
-          done
+          test -d "$APP_PATH/PlugIns/AudioShare.appex"
+          test ! -e "$APP_PATH/RecorderModels"
+          test ! -e "$APP_PATH/mlx-swift_Cmlx.bundle"
+          test -z "$(find "$APP_PATH" \( -name '*.onnx' -o -name '*.safetensors' -o -name '*.mlmodelc' \) -print -quit)"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/VenusTools.app
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload VenusTools-iPhone-Watch-unsigned.ipa

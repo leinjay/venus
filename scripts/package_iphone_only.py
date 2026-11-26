@@ -43,9 +43,8 @@ def package(source, destination):
         if is_watch(info) or "iPhoneOS" not in info.get("CFBundleSupportedPlatforms", []):
             raise ValueError("The top-level app is not an iPhone device build.")
         binary = app + info["CFBundleExecutable"]
-        metal = app + "mlx-swift_Cmlx.bundle/default.metallib"
-        if binary not in names or metal not in names:
-            raise ValueError("The iPhone executable or MLX Metal resource is missing.")
+        if binary not in names:
+            raise ValueError("The iPhone executable is missing.")
 
         excluded = [app + "Watch/", "WatchKitSupport/", "WatchKitSupport2/", "__MACOSX/"]
         # Also recognize watchOS bundles embedded in a nonstandard location.
