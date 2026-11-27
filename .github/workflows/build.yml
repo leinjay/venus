@@ -6,6 +6,7 @@ on:
       - main
       - master
       - codex/task-module
+      - feat/gpt
   pull_request:
   workflow_dispatch:
 
@@ -16,6 +17,8 @@ jobs:
   build:
     name: Build unsigned iOS app
     runs-on: xcode-27
+    env:
+      ALIYUN_ALLOW_MISSING: '1'
 
     steps:
       - name: Check out source
@@ -33,7 +36,22 @@ jobs:
           ALIYUN_BASE_URL: ${{ secrets.ALIYUN_BASE_URL }}
         run: python3 scripts/prepare_aliyun_models.py
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: proxy/gpt/go.sum
+
+      - name: Test GPT proxy
+        working-directory: proxy/gpt
+        run: go test ./...
+
+      - name: Build GPT proxy framework
+        run: sh scripts/prepare_gpt_proxy.sh ios/arm64
+
       - name: Build iOS app and Watch companion
+        env:
+          GPT_PROXY_SUBSCRIPTION_URL: ${{ secrets.GPT_PROXY_SUBSCRIPTION_URL }}
         run: >-
           xcodebuild
           -project VenusTools.xcodeproj
@@ -42,6 +60,7 @@ jobs:
           -configuration Release
           -destination 'generic/platform=iOS'
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
+          ALIYUN_ALLOW_MISSING="$ALIYUN_ALLOW_MISSING"
           CODE_SIGNING_ALLOWED=NO
           build
 

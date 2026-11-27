@@ -76,7 +76,7 @@ struct RecordingMeetingView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            AliyunModelControl(purpose: .dialogue).disabled(request != nil)
+            ConversationModelControl(purpose: .dialogue).disabled(request != nil)
             if let extraction {
                 RecordingCacheStamp(date: extraction.savedAt, previousTranscript: !matchesTranscript)
             }

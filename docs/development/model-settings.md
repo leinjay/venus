@@ -75,7 +75,7 @@
 
 每次 iPhone 构建运行 `scripts/prepare_aliyun_models.py`：优先读取 `ALIYUN_API_KEY` / `ALIYUN_BASE_URL`，否则使用 `ALIYUN_API_KEY_CSV` 指定文件或相邻 `../aliyunModel/aliyun-apikey.csv`、`~/aliyunModel/aliyun-apikey.csv`。当前实际来源为 `/Users/mulinzi/code/aliyunModel/aliyun-apikey.csv`。生成的 `AliyunCredentials.plist` 随 iPhone 安装包内置，手机无需另行导入；该私人文件被 Git 忽略，密钥不写入日志、配置 JSON 或 Watch 资源。没有源 CSV 时可复用已生成的本地文件；明确指定的文件缺失时会失败，避免误用旧凭据。
 
-GitHub Actions 构建需要仓库 Secret `ALIYUN_API_KEY`，可选 `ALIYUN_BASE_URL` 用于指定同地域的业务空间地址。未提供地址时使用官方北京地域兼容入口。构建会检查最终 iPhone 包中确实存在凭据资源。
+GitHub Actions 使用仓库 Secret `ALIYUN_API_KEY` 启用阿里云模型，可选 `ALIYUN_BASE_URL` 用于指定同地域的业务空间地址。未提供地址时使用官方北京地域兼容入口。没有配置密钥时，Actions 仍可打包，包中的阿里云模型处于未配置状态；正常的本机构建仍要求有效配置。
 
 余量卡片明确显示“需在阿里云控制台查看”，详情打开北京地域免费额度页面，不虚构百分比或总额度。[官方鉴权文档](https://help.aliyun.com/zh/model-studio/cli/installation)说明 `usage free` 需要控制台登录，普通 API Key 不能直接查询账户免费余量。卡片另显示此设备从模型响应 `usage` 实际累计的输入、输出和总 Token；该值按业务空间及模型区分、跨启动保存，不代表账户余额，中断或未返回 usage 的请求可能漏计。免费额度及有效期以[控制台](https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota)为准。
 

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/prepare_aliyun_models.py"
@@ -52,10 +53,26 @@ class AliyunSettingsTests(unittest.TestCase):
             output.write_bytes(plistlib.dumps({"apiKey": "old-key", "baseURL": "https://dashscope.aliyuncs.com/compatible-mode/v1"}))
             old = output.read_bytes()
             env = {k: v for k, v in os.environ.items() if not k.startswith("ALIYUN_")}
+            env["ALIYUN_ALLOW_MISSING"] = "1"
             result = subprocess.run([sys.executable, str(SCRIPT), "--csv", str(Path(folder) / "missing.csv"), "--output", str(output)],
                                     capture_output=True, text=True, env=env)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(output.read_bytes(), old)
+
+    def test_cloud_build_without_credentials_keeps_optional_resource_for_xcode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            output = folder / "settings.plist"
+            args = [str(SCRIPT), "--output", str(output)]
+            with mock.patch.object(module, "ROOT", folder / "checkout"), mock.patch.object(Path, "home", return_value=folder), \
+                    mock.patch.object(sys, "argv", args), mock.patch.dict(os.environ, {"ALIYUN_ALLOW_MISSING": "1"}, clear=True):
+                module.main()
+                initial = output.read_bytes()
+                module.main()
+                self.assertEqual(output.read_bytes(), initial)
+                self.assertEqual(plistlib.loads(initial), {"apiKey": "", "baseURL": module.DEFAULT_BASE_URL})
+                with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(ValueError):
+                    module.main()
 
 
 if __name__ == "__main__":

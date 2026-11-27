@@ -121,6 +121,31 @@ struct ModelSettingsData: Codable {
     var grants: [String: String] = [:]
     var aliyunTaskModelsVersion: Int?
     var aliyunRotation: AliyunModelRotation?
+    var gptProxy: GPTProxySettings?
+
+    func textModelID(for purpose: ModelPurpose, on day: Int) -> UUID? {
+        manualTextModelID(for: purpose, on: day) ?? aliyunRotation?.modelID(for: purpose, on: day)
+    }
+
+    func manualTextModelID(for purpose: ModelPurpose, on day: Int) -> UUID? {
+        if bindings[AliyunModels.rotationBinding(for: purpose)] == GPTModel.id { return GPTModel.id }
+        return aliyunRotation?.manualID(for: purpose, on: day)
+    }
+
+    @discardableResult mutating func selectTextModel(_ id: UUID?, for purpose: ModelPurpose, on day: Int) -> Bool {
+        guard var rotation = aliyunRotation, manualTextModelID(for: purpose, on: day) != id else { return false }
+        let binding = AliyunModels.rotationBinding(for: purpose)
+        // GPT is an explicit choice across days. Overrides within Aliyun still expire at midnight.
+        if id == GPTModel.id {
+            bindings[binding] = id
+            rotation.select(nil, for: purpose, on: day)
+        } else {
+            if bindings[binding] == GPTModel.id { bindings.removeValue(forKey: binding) }
+            rotation.select(id, for: purpose, on: day)
+        }
+        aliyunRotation = rotation
+        return true
+    }
 
     @discardableResult mutating func installAliyunModelRotation(on day: Int) -> Bool {
         guard aliyunRotation == nil else { return false }
@@ -143,6 +168,12 @@ struct ModelTokenUsage: Codable, Equatable {
     var input: Int
     var output: Int
     var total: Int
+
+    func adding(_ next: Self) -> Self? {
+        guard input <= Int.max - next.input, output <= Int.max - next.output,
+              total <= Int.max - next.total else { return nil }
+        return Self(input: input + next.input, output: output + next.output, total: total + next.total)
+    }
 
     static func decode(_ object: [String: Any]) -> ModelTokenUsage? {
         guard let usage = object["usage"] as? [String: Any],

@@ -198,7 +198,7 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             header()
             HStack(alignment: .bottom, spacing: 4) {
-                AliyunModelControl(purpose: purpose, compact: true, modelEnabled: !generating) {
+                ConversationModelControl(purpose: purpose, compact: true, modelEnabled: !generating) {
                     actions()
                     ChatFileImportButton(choosing: $choosingFile).disabled(generating)
                 }

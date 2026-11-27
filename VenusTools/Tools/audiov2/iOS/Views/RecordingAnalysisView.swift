@@ -98,7 +98,7 @@ struct RecordingAnalysisView: View {
 
     private var composer: some View {
         VStack(spacing: 10) {
-            AliyunModelControl(purpose: .dialogue).disabled(generating)
+            ConversationModelControl(purpose: .dialogue).disabled(generating)
             HStack(alignment: .bottom, spacing: 8) {
                 ChatFileImportMenu(input: $input).disabled(generating || !transcriptionAvailable)
                 TextField("询问这段录音…", text: $input, axis: .vertical)

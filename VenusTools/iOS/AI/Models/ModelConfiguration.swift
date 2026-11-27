@@ -63,6 +63,7 @@ struct ModelGeneration: Codable, Equatable {
     var stop: [String] = []
     var stream = false
     var jsonOutput = false
+    var reasoningEffort: GPTReasoningEffort?
 }
 struct ModelTestResult: Codable, Equatable {
     var fingerprint: String
@@ -148,6 +149,14 @@ enum ModelValidation {
         guard key.count <= 4096, !key.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw ModelFailure("密钥含无效控制字符或长度超过限制") }
     }
     static func validate(_ config: ModelConfiguration, among all: [ModelConfiguration]) throws {
+        if config.id == GPTModel.id {
+            var builtIn = GPTRequestOptions(config).applying(to: GPTModel.configuration)
+            builtIn.credentialRef = config.credentialRef
+            guard config.fingerprint == builtIn.fingerprint else { throw ModelFailure("GPT 内置地址或协议无效") }
+            guard config.modelID.range(of: "^[A-Za-z0-9._:-]+$", options: .regularExpression) != nil else {
+                throw ModelFailure("请填写有效的 OpenAI 模型 ID")
+            }
+        }
         let name = config.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...50).contains(name.count), name.range(of: "[\\p{Han}]", options: .regularExpression) != nil else { throw ModelFailure("配置名称需为 1～50 字，包含中文") }
         guard !all.contains(where: { $0.id != config.id && nameKey($0.name) == nameKey(name) }) else { throw ModelFailure("已有同名配置，请使用唯一中文名称") }
@@ -180,6 +189,7 @@ enum ModelValidation {
         }
         guard !config.provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ModelFailure("请填写提供方") }
         let g = config.generation
+        if g.reasoningEffort != nil && config.id != GPTModel.id { throw ModelFailure("此配置不支持 GPT 推理程度") }
         if config.adapter == .transcription {
             guard !config.textCapable, g == ModelGeneration() else { throw ModelFailure("音频转写不使用文字采样、流式或 JSON 输出参数") }
         }
