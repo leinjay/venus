@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "VenusTools/iOS/Resources/AliyunCredentials.plist"
+DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+UNCONFIGURED = {"apiKey": "", "baseURL": DEFAULT_BASE_URL}
 
 
 def settings_from_csv(path):
@@ -36,29 +38,35 @@ def main():
     parser.add_argument("--csv", type=Path)
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
+    allow_missing = os.environ.get("ALIYUN_ALLOW_MISSING") == "1"
+    unconfigured = False
     configured = os.environ.get("ALIYUN_API_KEY_CSV")
     candidates = ([args.csv] if args.csv else [Path(configured)] if configured else
                   [ROOT.parent / "aliyunModel/aliyun-apikey.csv", Path.home() / "aliyunModel/aliyun-apikey.csv"])
     source = next((p for p in candidates if p.is_file()), None)
     if os.environ.get("ALIYUN_API_KEY"):
         settings = {"apiKey": os.environ["ALIYUN_API_KEY"].strip(),
-                    "baseURL": os.environ.get("ALIYUN_BASE_URL") or "https://dashscope.aliyuncs.com/compatible-mode/v1"}
+                    "baseURL": os.environ.get("ALIYUN_BASE_URL") or DEFAULT_BASE_URL}
     elif source:
         settings = settings_from_csv(source)
     elif args.csv or configured:
         raise ValueError("指定的阿里云密钥 CSV 不存在")
     elif args.output.is_file():
         settings = plistlib.loads(args.output.read_bytes())
+        unconfigured = allow_missing and settings == UNCONFIGURED
+    elif allow_missing:
+        settings = UNCONFIGURED
+        unconfigured = True
     else:
         raise ValueError("未找到阿里云密钥 CSV，请设置 ALIYUN_API_KEY_CSV 或 ALIYUN_API_KEY")
-    content = plistlib.dumps(validate(settings), fmt=plistlib.FMT_BINARY)
+    content = plistlib.dumps(UNCONFIGURED if unconfigured else validate(settings), fmt=plistlib.FMT_BINARY)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if not args.output.is_file() or args.output.read_bytes() != content:
         temporary = args.output.with_suffix(".tmp")
         temporary.write_bytes(content)
         temporary.chmod(0o600)
         temporary.replace(args.output)
-    print("已准备阿里云内置模型配置（未输出密钥）")
+    print("本次构建未配置阿里云模型" if unconfigured else "已准备阿里云内置模型配置（未输出密钥）")
 
 
 if __name__ == "__main__":

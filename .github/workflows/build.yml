@@ -17,6 +17,8 @@ jobs:
   build:
     name: Build unsigned iOS app
     runs-on: xcode-27
+    env:
+      ALIYUN_ALLOW_MISSING: '1'
 
     steps:
       - name: Check out source
@@ -27,6 +29,12 @@ jobs:
 
       - name: Test iPhone-only packaging
         run: python3 -m unittest discover -s Tests/Packaging -v
+
+      - name: Prepare bundled Aliyun models
+        env:
+          ALIYUN_API_KEY: ${{ secrets.ALIYUN_API_KEY }}
+          ALIYUN_BASE_URL: ${{ secrets.ALIYUN_BASE_URL }}
+        run: python3 scripts/prepare_aliyun_models.py
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -39,13 +47,7 @@ jobs:
         run: go test ./...
 
       - name: Build GPT proxy framework
-        run: sh scripts/prepare_gpt_proxy.sh
-
-      - name: Prepare bundled Aliyun models
-        env:
-          ALIYUN_API_KEY: ${{ secrets.ALIYUN_API_KEY }}
-          ALIYUN_BASE_URL: ${{ secrets.ALIYUN_BASE_URL }}
-        run: python3 scripts/prepare_aliyun_models.py
+        run: sh scripts/prepare_gpt_proxy.sh ios/arm64
 
       - name: Build iOS app and Watch companion
         env:
@@ -58,6 +60,7 @@ jobs:
           -configuration Release
           -destination 'generic/platform=iOS'
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
+          ALIYUN_ALLOW_MISSING="$ALIYUN_ALLOW_MISSING"
           CODE_SIGNING_ALLOWED=NO
           build
 
