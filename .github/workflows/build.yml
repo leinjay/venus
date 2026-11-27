@@ -6,6 +6,7 @@ on:
       - main
       - master
       - codex/task-module
+      - feat/gpt
   pull_request:
   workflow_dispatch:
 
@@ -27,6 +28,19 @@ jobs:
       - name: Test iPhone-only packaging
         run: python3 -m unittest discover -s Tests/Packaging -v
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: proxy/gpt/go.sum
+
+      - name: Test GPT proxy
+        working-directory: proxy/gpt
+        run: go test ./...
+
+      - name: Build GPT proxy framework
+        run: sh scripts/prepare_gpt_proxy.sh
+
       - name: Prepare bundled Aliyun models
         env:
           ALIYUN_API_KEY: ${{ secrets.ALIYUN_API_KEY }}
@@ -34,6 +48,8 @@ jobs:
         run: python3 scripts/prepare_aliyun_models.py
 
       - name: Build iOS app and Watch companion
+        env:
+          GPT_PROXY_SUBSCRIPTION_URL: ${{ secrets.GPT_PROXY_SUBSCRIPTION_URL }}
         run: >-
           xcodebuild
           -project VenusTools.xcodeproj

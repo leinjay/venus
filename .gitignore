@@ -20,3 +20,4 @@ __pycache__/
 # Private settings are embedded in local app builds, never printed or committed.
 VenusTools/iOS/Resources/AliyunCredentials.plist
 VenusTools/iOS/Resources/AliyunCredentials.tmp
+VenusTools/iOS/Resources/GPTProxySubscription.txt

@@ -102,7 +102,7 @@ struct TaskTodayView: View {
                     }
                 }
                 VStack(spacing: 10) {
-                    AliyunModelControl(purpose: .summary).disabled(generating)
+                    ConversationModelControl(purpose: .summary).disabled(generating)
                     HStack(alignment: .bottom, spacing: 8) {
                         TextField("问问今天的安排…", text: $input, axis: .vertical)
                             .lineLimit(1...3).focused($focused).chatInputSurface()

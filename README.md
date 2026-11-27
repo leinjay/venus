@@ -12,18 +12,20 @@
 
 ## 打开项目
 
-1. 在安装了 Xcode 的 Mac 上打开 VenusTools.xcodeproj。
+1. 在装有 Xcode 和 Go 1.26.11 或更新版本的 Mac 上，从仓库根目录运行 `sh scripts/prepare_gpt_proxy.sh`，再打开 VenusTools.xcodeproj。代理依赖更新后重新运行此命令。
 2. 选择 VenusTools scheme 和 iPhone Simulator。
 3. 点击 Run 运行 iPhone 应用。
 4. 若要预览 Apple Watch 端，在 Xcode 中选择配对的 Watch Simulator；先运行 iPhone 应用以同步演示提醒。
 
 项目使用 SwiftUI 和 WatchConnectivity，目标为 iOS 17 与 watchOS 10。构建前通过 `ALIYUN_API_KEY`、`ALIYUN_API_KEY_CSV` 或现有的百炼 CSV 配置凭据。iPhone 构建会打包百炼配置，识别模型运行在云端。真机运行需配置 Apple 开发者签名。
 
+GPT 的内置 Clash 订阅在本机构建时从私有文件 `VenusTools/iOS/Resources/GPTProxySubscription.txt` 打包，GitHub Actions 也可从仓库 Secret `GPT_PROXY_SUBSCRIPTION_URL` 读取。安装后在「设置 → GPT」可切换到自定义 HTTPS 订阅，从日本、美国、新加坡中选择候选地区，然后测试代理和 OpenAI API Key。对话中可打开「GPT 参数」，调整模型、推理程度、流式回复、输出上限和超时。设置页中的 VPN 流量和到期时间来自订阅服务；GPT API 限额来自最近一次响应，账户余额可从账单页查看。
+
 若当前没有 Mac，也可在浏览器中直接打开 Preview/index.html 查看并交互浏览四个 iPhone 页面。
 
 ## GitHub Actions 云端构建
 
-仓库包含 `.github/workflows/build.yml`。推送到 `main`、`master` 或 `codex/task-module`、创建 Pull Request，或在 Actions 中手动运行 `Build iOS package`，都会使用 GitHub 提供的 macOS runner 构建 iPhone 应用和 Apple Watch 配套应用。工作流只构建设备包，不构建 iOS 模拟器包。构建完成后，在该次 Actions 运行的 Artifacts 区域选择：
+仓库包含 `.github/workflows/build.yml`。推送到 `main`、`master`、`codex/task-module` 或 `feat/gpt`、创建 Pull Request，或在 Actions 中手动运行 `Build iOS package`，都会使用 macOS runner 构建 iPhone 应用和 Apple Watch 配套应用。工作流只构建设备包，不构建 iOS 模拟器包。构建完成后，在该次 Actions 运行的 Artifacts 区域选择：
 
 - `VenusTools-iPhone-only-unsigned-ipa`：手机安装入口，内含 `VenusTools-iPhone-only-unsigned.ipa`，供 AltServer / AltStore 重新签名；已移除 Watch 子包。
 - `VenusTools-iPhone-Watch-unsigned-ipa`：完整手机与手表配套包，内含 `VenusTools-iPhone-Watch-unsigned.ipa`，供社区 iLoader Watch 分支尝试签名安装；不作为 AltServer 安装入口。
@@ -31,7 +33,7 @@
 
 ## 当前实现
 
-- 设置：任务对话、录音分析和会议流程共用百炼文字模型选择，今日总结可独立切换；任务语音使用百炼短音频识别。
+- 设置：任务对话、录音分析和会议流程共用对话模型选择，今日总结可独立切换；GPT 对话和连接测试通过内置代理发送，任务语音使用百炼短音频识别。
 - 录音：主页沿用录音、搜索、筛选和补录交互。详情提供转写、分析、会议流程三个页签。Watch 录音结束后经 WatchConnectivity 回传。
 - 任务：独立新建/编辑页（AI 对话与属性表单）、完整任务属性、本地草稿与版本、列表/网格、查找过滤、详情/依赖图、回收站、今日助手和系统通知；Watch 精简版查看待办、今日任务、最近完成及概要，支持手动同步和离线缓存。
 

@@ -32,7 +32,9 @@ enum ModelWire {
         try ModelValidation.validate(config, among: [])
         guard config.execution != .onDevice else { throw ModelFailure("本机模型不使用网络请求") }
         try ModelValidation.validateKey(key ?? "")
-        if config.requiresKey, key?.isEmpty != false { throw ModelFailure("此配置缺少密钥，请在设置中填写") }
+        if config.requiresKey, key?.isEmpty != false {
+            throw ModelFailure(config.id == GPTModel.id ? "请在设置 → GPT 中填写 OpenAI API Key" : "此配置缺少密钥，请在设置中填写")
+        }
         let root = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let g = config.generation
         var body: [String: Any]
@@ -40,11 +42,17 @@ enum ModelWire {
         switch config.adapter {
         case .openAI:
             address = root + "/chat/completions"
-            body = ["model": config.modelID, "messages": [["role": "system", "content": system], ["role": "user", "content": prompt]], "stream": g.stream]
+            let role = config.id == GPTModel.id ? "developer" : "system"
+            body = ["model": config.modelID, "messages": [["role": role, "content": system], ["role": "user", "content": prompt]], "stream": g.stream]
             if AliyunModels.contains(config.id) {
                 if g.stream { body["stream_options"] = ["include_usage": true] }
                 // Qwen's hybrid models otherwise spend task latency on hidden reasoning.
                 if config.modelID.hasPrefix("qwen") { body["enable_thinking"] = false }
+            }
+            if config.id == GPTModel.id {
+                body["store"] = false
+                if g.stream { body["stream_options"] = ["include_usage": true] }
+                if let effort = g.reasoningEffort { body["reasoning_effort"] = effort.rawValue }
             }
             if let n = g.maxTokens { body[g.tokenField] = n }
             if let t = g.temperature { body["temperature"] = t }
@@ -90,6 +98,9 @@ enum ModelWire {
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let error = object?["error"] as? [String: Any]
             let code = (error?["code"] as? String ?? error?["type"] as? String ?? object?["code"] as? String ?? "").lowercased()
+            if config.id == GPTModel.id, status == 403, code == "unsupported_country_region_territory" {
+                throw ModelFailure("OpenAI 不支持当前出口地区（403），请检查代理节点")
+            }
             if AliyunModels.contains(config.id) {
                 if code.contains("freetieronly") {
                     throw ModelFailure("此模型免费额度已用尽或到期，请在阿里云控制台查看额度或切换模型")

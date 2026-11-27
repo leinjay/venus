@@ -45,7 +45,8 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink("使用列表") { ModelBindingsView() }
-                } footer: { Text("默认模型每日轮换。任务对话与录音分析共用当天的手动选择，今日总结可单独设置。") }
+                    NavigationLink(value: SettingsRoute.gpt) { Label("GPT", systemImage: "key") }
+                } footer: { Text("百炼模型默认每日轮换。选择 GPT 后会持续使用，直到切换模型。今日总结可单独选择。") }
                 Section {
                     NavigationLink(value: SettingsRoute.storage) {
                         Label("存储空间分析", systemImage: "internaldrive")
@@ -61,6 +62,7 @@ struct SettingsView: View {
                 .navigationDestination(for: SettingsRoute.self) { route in
                     switch route {
                     case .models: ModelListView()
+                    case .gpt: GPTSettingsView()
                     case .storage: AppStorageAnalysisView()
                     }
                 }
@@ -102,6 +104,14 @@ struct ModelListView: View {
                                 Text(registry.status(config)).font(.caption).foregroundStyle(AppTheme.pine)
                             }.padding(.vertical, 4)
                         }.padding(.vertical, 4)
+                    } else if config.id == GPTModel.id {
+                        NavigationLink(value: SettingsRoute.gpt) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("GPT").font(.headline)
+                                Text(config.modelID).font(.caption).foregroundStyle(.secondary)
+                                Text(registry.status(config)).font(.caption).foregroundStyle(AppTheme.pine)
+                            }.padding(.vertical, 4)
+                        }
                     } else {
                     NavigationLink { ModelConfigurationEditor(configuration: config) } label: {
                         VStack(alignment: .leading, spacing: 5) {
@@ -198,8 +208,8 @@ struct ModelBindingPanel: View {
             } else if purpose == .search || purpose == .recordingSummary {
                 Text("跟随任务对话：\(registry.selected(purpose)?.name ?? "未配置")").font(.subheadline)
             } else {
-                AliyunModelControl(purpose: purpose)
-                if let selected = registry.selected(purpose) { AliyunUsageCard(configuration: selected) }
+                ConversationModelControl(purpose: purpose)
+                if let selected = registry.selected(purpose), AliyunModels.contains(selected.id) { AliyunUsageCard(configuration: selected) }
             }
             Button("管理模型配置") { if let onManage { onManage() } else { navigation.openModels() } }
                 .font(.caption).buttonStyle(.borderless)
@@ -208,16 +218,21 @@ struct ModelBindingPanel: View {
     }
 }
 
-struct AliyunModelControl<Actions: View>: View {
+struct ConversationModelControl<Actions: View>: View {
     let purpose: ModelPurpose
     var compact = false
     var modelEnabled = true
     @ViewBuilder var actions: () -> Actions
     @ObservedObject private var registry = ModelRegistry.shared
     @State private var showingUsage = false
+    @State private var showingGPTParameters = false
     @State private var error: String?
     private var selected: ModelConfiguration? { registry.selected(purpose) }
-    private var modelTitle: String { AliyunModels.models.first { $0.id == selected?.id }?.title ?? "选择阿里云模型" }
+    private var selectedAliyun: ModelConfiguration? { selected.flatMap { AliyunModels.contains($0.id) ? $0 : nil } }
+    private var modelTitle: String {
+        if selected?.id == GPTModel.id { return "GPT" }
+        return AliyunModels.models.first { $0.id == selected?.id }?.title ?? "选择对话模型"
+    }
 
     var body: some View {
         Group {
@@ -227,7 +242,11 @@ struct AliyunModelControl<Actions: View>: View {
                     Section {
                         Menu { choices } label: { Label(modelTitle, systemImage: "sparkles") }
                             .disabled(!modelEnabled)
-                        Button("查看模型用量", systemImage: "chart.bar.xaxis") { showingUsage = true }
+                        if selected?.id == GPTModel.id {
+                            Button("GPT 参数", systemImage: "slider.horizontal.3") { showingGPTParameters = true }
+                                .disabled(!modelEnabled)
+                        }
+                        if selectedAliyun != nil { Button("查看模型用量", systemImage: "chart.bar.xaxis") { showingUsage = true } }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -249,24 +268,35 @@ struct AliyunModelControl<Actions: View>: View {
                         }.font(.caption.weight(.medium)).foregroundStyle(AppTheme.pine)
                     }.accessibilityLabel(purpose.title + "模型：" + (selected?.name ?? "未选择"))
                     Spacer(minLength: 0)
-                    Button { showingUsage = true } label: {
-                        Image(systemName: "chart.bar.xaxis").foregroundStyle(AppTheme.pine).padding(8)
-                            .background(AppTheme.sage, in: Capsule())
-                    }.buttonStyle(.plain).accessibilityLabel("查看模型用量")
-                        .popover(isPresented: $showingUsage, content: usage)
+                    if selected?.id == GPTModel.id {
+                        Button("GPT 参数", systemImage: "slider.horizontal.3") { showingGPTParameters = true }
+                            .font(.caption).buttonStyle(.plain)
+                            .disabled(!modelEnabled)
+                    } else if selectedAliyun != nil {
+                        Button { showingUsage = true } label: {
+                            Image(systemName: "chart.bar.xaxis").foregroundStyle(AppTheme.pine).padding(8)
+                                .background(AppTheme.sage, in: Capsule())
+                        }.buttonStyle(.plain).accessibilityLabel("查看模型用量")
+                            .popover(isPresented: $showingUsage, content: usage)
+                    }
                 }
             }
         }
+        .sheet(isPresented: $showingGPTParameters) { GPTParametersSheet() }
         .alert("切换模型失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
     }
 
     @ViewBuilder private var choices: some View {
-        let manualID = registry.manualAliyunModel(purpose)
+        let manualID = registry.manualTextModel(purpose)
         Button { select(nil) } label: {
             if manualID == nil { Label("每日轮换", systemImage: "checkmark") }
             else { Text("每日轮换") }
+        }
+        Button { select(GPTModel.id) } label: {
+            if manualID == GPTModel.id { Label("GPT", systemImage: "checkmark") }
+            else { Text("GPT") }
         }
         ForEach(AliyunModels.models) { model in
             let title = model.title + (model.directSupply ? " · 阿里直供" : "")
@@ -278,7 +308,7 @@ struct AliyunModelControl<Actions: View>: View {
     }
 
     @ViewBuilder private func usage() -> some View {
-        if let selected {
+        if let selected = selectedAliyun {
             AliyunUsageCard(configuration: selected).padding(20).frame(idealWidth: 340)
                 .presentationCompactAdaptation(.popover)
         }
@@ -290,7 +320,7 @@ struct AliyunModelControl<Actions: View>: View {
     }
 }
 
-extension AliyunModelControl where Actions == EmptyView {
+extension ConversationModelControl where Actions == EmptyView {
     init(purpose: ModelPurpose) {
         self.init(purpose: purpose) { EmptyView() }
     }

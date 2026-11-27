@@ -21,7 +21,8 @@ final class ConfiguredModelService {
         let registry = ModelRegistry.shared, config = try registry.resolve(purpose, on: modelDay), epoch = registry.callEpoch
         let credential = try registry.credential(config)
         let id = UUID()
-        let work = Task { try await self.perform(config: config, credential: credential, system: system, prompt: prompt, limit: AliyunModels.contains(config.id) ? 120 : 60, onActivity: { [weak self] phase in
+        let limit: TimeInterval = AliyunModels.contains(config.id) || config.id == GPTModel.id ? 120 : 60
+        let work = Task { try await self.perform(config: config, credential: credential, system: system, prompt: prompt, limit: limit, onActivity: { [weak self] phase in
             guard self?.requests[id] != nil, registry.callEpoch == epoch else { return }
             onActivity?(phase)
         }, onProgress: { [weak self] text in
@@ -45,7 +46,8 @@ final class ConfiguredModelService {
             guard let sample = Bundle.main.url(forResource: "transcription-probe", withExtension: "wav") else { throw ModelFailure("固定音频测试样本缺失") }
             return try await perform(config: config, credential: credential, system: "", prompt: "", limit: 60, audio: Data(contentsOf: sample), wav: true)
         }
-        return try await perform(config: config, credential: credential, system: "你是连接测试助手。", prompt: "请只回复：连接成功", limit: 60, onProgress: onProgress)
+        let limit: TimeInterval = config.id == GPTModel.id ? 120 : 60
+        return try await perform(config: config, credential: credential, system: "你是连接测试助手。", prompt: "请只回复：连接成功", limit: limit, onProgress: onProgress)
     }
     private func perform(config: ModelConfiguration, credential: ModelCredential?, system: String, prompt: String, limit: TimeInterval, onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil, onProgress: (@MainActor @Sendable (String) -> Void)? = nil, audio: Data? = nil, wav: Bool = false) async throws -> String {
         onActivity?(.waiting)
@@ -63,48 +65,62 @@ final class ConfiguredModelService {
         try ModelRegistry.validateHeaders(credential?.headers ?? [:])
         if !(credential?.headers.isEmpty ?? true), request.url?.scheme != "https" { throw ModelFailure("携带敏感请求头的服务必须使用 HTTPS") }
         for (name, value) in credential?.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
-        let settings = URLSessionConfiguration.ephemeral
-        settings.timeoutIntervalForRequest = request.timeoutInterval; settings.timeoutIntervalForResource = request.timeoutInterval
-        settings.urlCache = nil; settings.httpCookieStorage = nil; settings.httpShouldSetCookies = false
         let deadline = Date().addingTimeInterval(request.timeoutInterval)
-        do {
-            return try await ModelWire.readResponse(for: request, configuration: settings, delegate: NoModelRedirect()) { bytes, response in
-                guard let response = response as? HTTPURLResponse else { throw ModelFailure("服务没有返回 HTTP 响应") }
-                if (300...399).contains(response.statusCode) { return try ModelWire.response(Data(), config: config, status: response.statusCode) }
-                var result = Data()
-                var decoder = ModelStreamDecoder(adapter: config.adapter)
-                var responseUsage: ModelTokenUsage?
-                defer { ModelRegistry.shared.recordUsage(decoder.usage ?? responseUsage, for: config) }
-                let streaming = audio == nil && (response.mimeType?.lowercased() == "text/event-stream" || config.generation.stream && response.mimeType?.lowercased() != "application/json") && (200...299).contains(response.statusCode)
-                var lastUpdate = Date.distantPast, lastText = ""
-                var lastPhase = ModelResponsePhase.waiting
-                for try await byte in bytes {
-                    try Task.checkCancellation()
-                    guard Date() < deadline else { throw ModelFailure("模型调用超时，输入已保留") }
-                    guard result.count < 2_000_000 else { throw ModelFailure("响应过大，请降低输出上限") }
-                    result.append(byte)
-                    if streaming, try decoder.append(byte) {
-                        if decoder.phase != lastPhase { lastPhase = decoder.phase; onActivity?(decoder.phase) }
-                        if decoder.text != lastText, Date().timeIntervalSince(lastUpdate) >= 0.08 {
-                            lastUpdate = Date(); lastText = decoder.text; onProgress?(decoder.text)
-                        }
+
+        @MainActor
+        func collect<Bytes: AsyncSequence>(_ bytes: Bytes, status: Int, mimeType: String?) async throws -> String where Bytes.Element == UInt8 {
+            if (300...399).contains(status) { return try ModelWire.response(Data(), config: config, status: status) }
+            var result = Data()
+            var decoder = ModelStreamDecoder(adapter: config.adapter)
+            var responseUsage: ModelTokenUsage?
+            defer { ModelRegistry.shared.recordUsage(decoder.usage ?? responseUsage, for: config) }
+            let mime = mimeType?.lowercased()
+            let streaming = audio == nil && (mime == "text/event-stream" || config.generation.stream && mime != "application/json") && (200...299).contains(status)
+            var lastUpdate = Date.distantPast, lastText = ""
+            var lastPhase = ModelResponsePhase.waiting
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                guard Date() < deadline else { throw ModelFailure("模型调用超时，输入已保留") }
+                guard result.count < 2_000_000 else { throw ModelFailure("响应过大，请降低输出上限") }
+                result.append(byte)
+                if streaming, try decoder.append(byte) {
+                    if decoder.phase != lastPhase { lastPhase = decoder.phase; onActivity?(decoder.phase) }
+                    if decoder.text != lastText, Date().timeIntervalSince(lastUpdate) >= 0.08 {
+                        lastUpdate = Date(); lastText = decoder.text; onProgress?(decoder.text)
                     }
                 }
-                if !streaming, let object = (try? JSONSerialization.jsonObject(with: result)) as? [String: Any] {
-                    responseUsage = ModelTokenUsage.decode(object)
+            }
+            if !streaming, let object = (try? JSONSerialization.jsonObject(with: result)) as? [String: Any] {
+                responseUsage = ModelTokenUsage.decode(object)
+            }
+            try Task.checkCancellation()
+            if audio != nil { return try ModelTranscriptionWire.response(result, config: config, status: status) }
+            if streaming {
+                let output = try decoder.finish(); onProgress?(output); onActivity?(.validating); return output
+            }
+            var responseConfig = config
+            responseConfig.generation.stream = false
+            let output = try ModelWire.response(result, config: responseConfig, status: status)
+            onActivity?(.responding)
+            onProgress?(output)
+            onActivity?(.validating)
+            return output
+        }
+
+        do {
+            if config.id == GPTModel.id {
+                let route = try ModelRegistry.shared.gptProxyRoute()
+                return try await GPTProxyTransport.readResponse(for: request, route: route) { bytes, status, mimeType, rateLimits in
+                    ModelRegistry.shared.recordGPTRateLimits(rateLimits, for: config)
+                    return try await collect(bytes, status: status, mimeType: mimeType)
                 }
-                try Task.checkCancellation()
-                if audio != nil { return try ModelTranscriptionWire.response(result, config: config, status: response.statusCode) }
-                if streaming {
-                    let output = try decoder.finish(); onProgress?(output); onActivity?(.validating); return output
-                }
-                var responseConfig = config
-                responseConfig.generation.stream = false
-                let output = try ModelWire.response(result, config: responseConfig, status: response.statusCode)
-                onActivity?(.responding)
-                onProgress?(output)
-                onActivity?(.validating)
-                return output
+            }
+            let settings = URLSessionConfiguration.ephemeral
+            settings.timeoutIntervalForRequest = request.timeoutInterval; settings.timeoutIntervalForResource = request.timeoutInterval
+            settings.urlCache = nil; settings.httpCookieStorage = nil; settings.httpShouldSetCookies = false
+            return try await ModelWire.readResponse(for: request, configuration: settings, delegate: NoModelRedirect()) { bytes, response in
+                guard let response = response as? HTTPURLResponse else { throw ModelFailure("服务没有返回 HTTP 响应") }
+                return try await collect(bytes, status: response.statusCode, mimeType: response.mimeType)
             }
         } catch let failure as ModelFailure { throw failure }
         catch is CancellationError { throw CancellationError() }

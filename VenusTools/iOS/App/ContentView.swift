@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-enum SettingsRoute: Hashable { case models, storage }
+enum SettingsRoute: Hashable { case models, gpt, storage }
 
 @MainActor
 final class AppNavigation: ObservableObject {

@@ -195,7 +195,7 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             header()
             HStack(alignment: .bottom, spacing: 4) {
-                AliyunModelControl(purpose: purpose, compact: true, modelEnabled: !generating, actions: actions)
+                ConversationModelControl(purpose: purpose, compact: true, modelEnabled: !generating, actions: actions)
                     .disabled(optionsDisabled)
                 input()
                     .frame(maxWidth: .infinity, alignment: .leading)
