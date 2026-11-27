@@ -28,9 +28,11 @@ enum ModelWire {
     }
     #endif
 
-    static func request(_ config: ModelConfiguration, key: String?, system: String, prompt: String, deadline: TimeInterval = 60) throws -> URLRequest {
+    static func request(_ config: ModelConfiguration, key: String?, system: String, prompt: String,
+                        imageJPEGs: [Data] = [], deadline: TimeInterval = 60) throws -> URLRequest {
         try ModelValidation.validate(config, among: [])
         guard config.execution != .onDevice else { throw ModelFailure("本机模型不使用网络请求") }
+        guard imageJPEGs.isEmpty || config.adapter == .openAI else { throw ModelFailure("此接口不支持图片消息") }
         try ModelValidation.validateKey(key ?? "")
         if config.requiresKey, key?.isEmpty != false { throw ModelFailure("此配置缺少密钥，请在设置中填写") }
         let root = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -40,7 +42,14 @@ enum ModelWire {
         switch config.adapter {
         case .openAI:
             address = root + "/chat/completions"
-            body = ["model": config.modelID, "messages": [["role": "system", "content": system], ["role": "user", "content": prompt]], "stream": g.stream]
+            var userMessage: [String: Any] = ["role": "user", "content": prompt]
+            if !imageJPEGs.isEmpty {
+                let images: [[String: Any]] = imageJPEGs.map { jpeg in
+                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString()]]
+                }
+                userMessage["content"] = [["type": "text", "text": prompt]] + images
+            }
+            body = ["model": config.modelID, "messages": [["role": "system", "content": system], userMessage], "stream": g.stream]
             if AliyunModels.contains(config.id) {
                 if g.stream { body["stream_options"] = ["include_usage": true] }
                 // Qwen's hybrid models otherwise spend task latency on hidden reasoning.

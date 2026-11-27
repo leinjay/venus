@@ -181,7 +181,9 @@ struct ChatIntroduction<Details: View>: View {
 
 struct ChatComposer<Header: View, Actions: View, Input: View>: View {
     let purpose: ModelPurpose
-    let inputCount: Int
+    @Binding var draftText: String
+    var didImport: () -> Void = {}
+    private var inputCount: Int { draftText.count }
     let generating: Bool
     let canSend: Bool
     var optionsDisabled = false
@@ -190,13 +192,17 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
     @ViewBuilder var header: () -> Header
     @ViewBuilder var actions: () -> Actions
     @ViewBuilder var input: () -> Input
+    @State private var choosingFile = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             header()
             HStack(alignment: .bottom, spacing: 4) {
-                AliyunModelControl(purpose: purpose, compact: true, modelEnabled: !generating, actions: actions)
-                    .disabled(optionsDisabled)
+                AliyunModelControl(purpose: purpose, compact: true, modelEnabled: !generating) {
+                    actions()
+                    ChatFileImportButton(choosing: $choosingFile).disabled(generating)
+                }
+                .disabled(optionsDisabled)
                 input()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if showsSend {
@@ -222,6 +228,7 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 3)
         .background(AppTheme.canvas)
+        .chatFileImporter(isPresented: $choosingFile, input: $draftText, limit: 2000, didImport: didImport)
     }
 }
 

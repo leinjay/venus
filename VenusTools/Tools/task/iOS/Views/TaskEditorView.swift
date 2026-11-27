@@ -1,11 +1,7 @@
 import SwiftUI
 import PhotosUI
+import UIKit
 import UniformTypeIdentifiers
-
-private struct TaskVoiceButtonFrame: PreferenceKey {
-    static var defaultValue: CGRect { .zero }
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
 
 private struct TaskEditorSwipeExclusion: ViewModifier {
     func body(content: Content) -> some View {
@@ -19,6 +15,49 @@ private struct TaskEditorSwipeExclusion: ViewModifier {
 
 private extension View {
     func taskEditorSwipeExcluded() -> some View { modifier(TaskEditorSwipeExclusion()) }
+
+    func measureTaskVoiceButton(_ frame: Binding<CGRect>) -> some View {
+        onGeometryChange(for: CGRect.self) { geometry in
+            geometry.frame(in: .named("task-editor"))
+        } action: { rect in
+            frame.wrappedValue = rect
+        }
+    }
+}
+
+private struct TaskComposerTouchSurface: UIViewRepresentable {
+    let onTap: () -> Void
+    let onHold: (UIGestureRecognizer.State, CGPoint) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(surface: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        let coordinator = context.coordinator
+        let hold = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.held(_:)))
+        hold.minimumPressDuration = 0.35
+        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped))
+        tap.require(toFail: hold)
+        view.addGestureRecognizer(hold)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.surface = self
+    }
+
+    final class Coordinator: NSObject {
+        var surface: TaskComposerTouchSurface
+
+        init(surface: TaskComposerTouchSurface) { self.surface = surface }
+
+        @objc func tapped() { surface.onTap() }
+
+        @objc func held(_ recognizer: UILongPressGestureRecognizer) {
+            surface.onHold(recognizer.state, recognizer.location(in: recognizer.view))
+        }
+    }
 }
 
 private struct TaskRecordingWaveform: View {
@@ -42,6 +81,7 @@ struct TaskEditorView: View {
     @EnvironmentObject private var navigation: AppNavigation
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var inputFocused: Bool
+    @FocusState private var focusedTranscriptID: UUID?
     @State private var draft: TaskDraft
     @State private var didLoadDraft = false
     @State private var restoredNotice: String?
@@ -50,7 +90,7 @@ struct TaskEditorView: View {
     @State private var followReply = true
     @State private var editorVisible = false
     @State private var assistantID: UUID?
-    @State private var sentInput: String?
+    @State private var sentMessage: TaskMessage?
     @State private var lastProgressSaved = Date.distantPast
     @State private var speechTask: Task<Void, Never>?
     @State private var speechID = UUID()
@@ -73,7 +113,6 @@ struct TaskEditorView: View {
     @State private var saveConflicts: [TaskField] = []
     @State private var choices: Set<TaskField> = []
     @State private var photos: [PhotosPickerItem] = []
-    @State private var pendingImages: Set<UUID> = []
     @State private var camera = false
     @State private var showDependencies = false
     @State private var previewMarkdown = false
@@ -91,7 +130,7 @@ struct TaskEditorView: View {
     @State private var photoLibrary = false
     @State private var voicePrefix = ""
     @State private var lastVoiceInput = ""
-    @State private var imageToEdit: TaskImage?
+    @State private var imageToPreview: TaskImage?
     @State private var showTaskDrafts = false
     @State private var swipeExclusions: [CGRect] = []
     private let isEmbedded: Bool
@@ -139,10 +178,13 @@ struct TaskEditorView: View {
             value.task.schedule.mode = .instant
         }
         value.conversationID = value.conversationID ?? UUID()
+        if let selected = value.selectedImageIDs {
+            value.images.removeAll { !selected.contains($0.id) }
+            value.selectedImageIDs = nil
+        }
         value.messages = TaskConversation.recovered(value.messages)
         draft = value
         restoredNotice = notice
-        pendingImages = Set(value.selectedImageIDs ?? [])
         conflicts = value.unresolvedConflicts ?? []
         conflictingTask = value.conflictProposal
     }
@@ -271,7 +313,7 @@ struct TaskEditorView: View {
         guard !isEmbedded, draft.base == nil, isActive,
               !swipeExclusions.contains(where: { $0.contains(value.startLocation) }),
               !voiceHold.isActive, recordingAudioID == nil, transcribingAudioID == nil,
-              !modelSettings, !showDependencies, !showTaskDrafts, imageToEdit == nil, !camera, !photoLibrary,
+              !modelSettings, !showDependencies, !showTaskDrafts, imageToPreview == nil, !camera, !photoLibrary,
               saveConflicts.isEmpty else { return }
 
         switch TaskCreationSwipe.action(tab: draft.tab, translation: value.translation) {
@@ -316,7 +358,7 @@ struct TaskEditorView: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { showTaskDrafts = false } } }
             }
         }
-        .sheet(item: $imageToEdit) { image in imageEditor(image) }
+        .sheet(item: $imageToPreview) { image in imagePreview(image) }
         .sheet(isPresented: $camera) {
             TaskCamera(onImage: { image in
                 do {
@@ -400,6 +442,7 @@ struct TaskEditorView: View {
                         animate: !message.isUser && message.state == .complete && message.id == draft.messages.last?.id,
                         activity: responsePhase, completed: message.id == completedResponseID,
                         completionTitle: appliedFields.isEmpty ? "已整理好" : "已同步到任务草稿") {
+            if let images = message.images, !images.isEmpty { imageThumbnails(images) }
             if message.id == completedResponseID && !appliedFields.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -447,31 +490,19 @@ struct TaskEditorView: View {
                 }
             }.surfaceCard()
         }
-        if !draft.images.isEmpty {
-            Text("图片仅作草稿材料，保存后清理；当前只提取文字，不理解照片场景。").font(.caption).foregroundStyle(AppTheme.secondary)
-            ScrollView(.horizontal) {
-                HStack(alignment: .top) { ForEach(draft.images) { image in
-                    VStack {
-                        Button { imageToEdit = image } label: {
-                            if let value = UIImage(contentsOfFile: store.imageURL(image).path) { Image(uiImage: value).resizable().scaledToFill().frame(width: 100, height: 90).clipped().clipShape(RoundedRectangle(cornerRadius: 10)) }
-                        }
-                        Toggle("本轮使用", isOn: Binding(get: { pendingImages.contains(image.id) }, set: { selected in
-                            cancelAnalysis()
-                            if selected && pendingImages.count < 3 { pendingImages.insert(image.id) } else { pendingImages.remove(image.id) }
-                        })).font(.caption).frame(width: 110)
-                        Button("移除", role: .destructive) { cancelAnalysis(); pendingImages.remove(image.id); draft.images.removeAll { $0.id == image.id }; store.removeImage(image); draft.messages.append(TaskMessage(isUser: false, text: "图片已移除，已合并的任务属性仍保留，可在表单中修改。")) }
-                    }
-                } }
-            }.taskEditorSwipeExcluded()
-        }
+    }
+
+    private var canHoldComposerToRecord: Bool {
+        draft.input.isEmpty && !inputFocused && focusedTranscriptID == nil
     }
 
     private var composer: some View {
-        let hasContent = !draft.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImages.isEmpty
+        let hasContent = !draft.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.images.isEmpty
         let canSend = !voiceHold.isActive && (processing || (hasContent && !isRecording && !transcribing))
-        return ChatComposer(purpose: .dialogue, inputCount: draft.input.count, generating: processing, canSend: canSend,
+        return ChatComposer(purpose: .dialogue, draftText: $draft.input,
+                            didImport: { voiceMode = false; voiceReviewOriginal = nil }, generating: processing, canSend: canSend,
                             optionsDisabled: voiceHold.isActive,
-                            showsSend: !voiceMode || (voiceHold.isActive ? voiceHoldShowsAction : processing),
+                            showsSend: !voiceMode || (voiceHold.isActive ? voiceHoldShowsAction : processing || !draft.images.isEmpty),
                             onSend: { if processing { cancelAnalysis(); persistDraft() } else { submit() } }) {
             if voice.finalizing { HStack(spacing: 8) { ProgressView().controlSize(.mini); Text("正在完成文字识别…") }.font(.caption).foregroundStyle(AppTheme.secondary) }
             retainedAudioControls
@@ -490,7 +521,6 @@ struct TaskEditorView: View {
                 Text("松手转文字 · 上滑到 × 取消").font(.caption2).foregroundStyle(AppTheme.secondary)
             }
         } actions: {
-            Button(voiceMode ? "切换键盘输入" : "切换按住说话", systemImage: voiceMode ? "keyboard" : "waveform", action: toggleVoiceMode)
             Button("从相册添加图片", systemImage: "photo") { inputFocused = false; photoLibrary = true }
             Button("拍摄", systemImage: "camera") {
                 inputFocused = false
@@ -506,19 +536,38 @@ struct TaskEditorView: View {
                 catch { self.error = error.localizedDescription }
             }
         } input: {
-            if voiceMode {
-                HStack(spacing: 4) {
-                    holdToTalk
-                    Button(action: toggleVoiceMode) {
-                        Image(systemName: "keyboard").foregroundStyle(AppTheme.pine).frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("切换键盘输入")
-                    .disabled(voiceHold.isActive)
+            VStack(alignment: .leading, spacing: 2) {
+                if !draft.images.isEmpty {
+                    ScrollView(.horizontal) { imageThumbnails(draft.images) }
+                        .scrollIndicators(.hidden)
+                        .padding(.top, 7)
+                    Text("发送后由百炼模型理解图片")
+                        .font(.caption2).foregroundStyle(AppTheme.secondary)
                 }
-            } else {
-                ChatComposerField(placeholder: "说说你想做的事…", text: $draft.input, focused: $inputFocused)
-                    .disabled(voiceHold.isActive)
+                if voiceMode {
+                    HStack(spacing: 4) {
+                        holdToTalk
+                        Button(action: toggleVoiceMode) {
+                            Image(systemName: "keyboard").foregroundStyle(AppTheme.pine).frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("切换键盘输入")
+                        .disabled(voiceHold.isActive)
+                    }
+                } else {
+                    ChatComposerField(placeholder: "说说你想做的事…", text: $draft.input, focused: $inputFocused)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .measureTaskVoiceButton($voiceButtonFrame)
+                        .disabled(voiceHold.isActive)
+                        .overlay {
+                            if canHoldComposerToRecord {
+                                // Keep this touch surface in place through release, even while recording.
+                                TaskComposerTouchSurface(onTap: { inputFocused = true }, onHold: handleComposerHold)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityAction(named: Text("切换按住说话"), toggleVoiceMode)
+                }
             }
         }
     }
@@ -572,7 +621,9 @@ struct TaskEditorView: View {
                     guard let index = draft.audioClips.firstIndex(where: { $0.id == clip.id }) else { return }
                     draft.audioClips[index].transcript = $0
                     persistDraft()
-                }), axis: .vertical).lineLimit(2...4)
+                }), axis: .vertical)
+                .lineLimit(2...4)
+                .focused($focusedTranscriptID, equals: clip.id)
             }
         }.font(.caption)
     }
@@ -588,10 +639,7 @@ struct TaskEditorView: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(AppTheme.sage, in: RoundedRectangle(cornerRadius: 16))
             .contentShape(Rectangle())
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: TaskVoiceButtonFrame.self, value: geometry.frame(in: .named("task-editor")))
-            })
-            .onPreferenceChange(TaskVoiceButtonFrame.self) { voiceButtonFrame = $0 }
+            .measureTaskVoiceButton($voiceButtonFrame)
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("task-editor"))
                 .updating($voicePressed) { _, pressed, _ in pressed = true }
                 .onChanged { value in
@@ -611,6 +659,22 @@ struct TaskEditorView: View {
                 else { beginVoiceHold(accessibility: true) }
             }
             .accessibilityAction(named: Text("取消录音")) { cancelVoiceHold() }
+    }
+
+    private func handleComposerHold(_ state: UIGestureRecognizer.State, location: CGPoint) {
+        switch state {
+        case .began:
+            guard canHoldComposerToRecord else { return }
+            beginVoiceHold()
+        case .changed:
+            updateVoiceTarget(CGPoint(x: voiceButtonFrame.minX + location.x, y: voiceButtonFrame.minY + location.y))
+        case .ended:
+            finishVoiceHold()
+        case .cancelled:
+            if voiceHold.isActive { cancelVoiceHold() }
+        default:
+            break
+        }
     }
 
     private var recordingOverlay: some View {
@@ -813,25 +877,35 @@ struct TaskEditorView: View {
         }.navigationTitle("选择前置任务").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showDependencies = false } } } }
     }
 
-    private func imageEditor(_ image: TaskImage) -> some View {
-        NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 16) {
-            if let value = UIImage(contentsOfFile: store.imageURL(image).path) { Image(uiImage: value).resizable().scaledToFit().frame(maxHeight: 280) }
-            Text("受限模式：仅提取图片中文字，不理解场景。图片中的相对日期需自行提供参考日期。").font(.caption).foregroundStyle(.secondary)
-            Button("仅提取图中文字") {
-                cancelAnalysis(); let token = requestID
-                Task {
-                    do {
-                        let text = try await TaskImageReader.recognize(store.imageURL(image))
-                        guard token == requestID, let index = draft.images.firstIndex(where: { $0.id == image.id }) else { return }
-                        draft.images[index].text = text
-                    } catch { self.error = error.localizedDescription }
+    private func imageThumbnails(_ images: [TaskImage]) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(images.enumerated()), id: \.element.id) { index, image in
+                Button { imageToPreview = image } label: {
+                    TaskChatImageThumbnail(url: store.imageURL(image))
                 }
-            }.buttonStyle(.borderedProminent)
-            Text("核对并编辑识别文字")
-            TextEditor(text: Binding(get: { draft.images.first { $0.id == image.id }?.text ?? "" }, set: { text in
-                cancelAnalysis(); if let index = draft.images.firstIndex(where: { $0.id == image.id }) { draft.images[index].text = text }
-            })).frame(minHeight: 220)
-        }.padding() }.navigationTitle("图片文字").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { imageToEdit = nil } } } }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看图片 \(index + 1)")
+            }
+        }
+    }
+
+    private func imagePreview(_ image: TaskImage) -> some View {
+        NavigationStack {
+            Group {
+                if let value = UIImage(contentsOfFile: store.imageURL(image).path) {
+                    Image(uiImage: value).resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel("已选图片")
+                } else {
+                    ContentUnavailableView("图片无法打开", systemImage: "photo")
+                }
+            }
+            .navigationTitle("图片预览")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { imageToPreview = nil } }
+            }
+        }
     }
 
     private var externalConflictSheet: some View {
@@ -870,14 +944,18 @@ struct TaskEditorView: View {
         if let base = draft.base, store.item(base.id) == nil { return true }
         var value = draft
         value.unresolvedConflicts = conflicts; value.conflictProposal = conflictingTask
-        value.selectedImageIDs = draft.images.filter { pendingImages.contains($0.id) }.map(\.id)
         do { try store.saveDraft(value); return true } catch { self.error = "草稿保存失败：\(error.localizedDescription)"; return false }
     }
     private func cancelAnalysis() {
         requestID = UUID(); analysis?.cancel(); analysis = nil
         if processing, let id = assistantID, let index = draft.messages.firstIndex(where: { $0.id == id }) { draft.messages[index].state = .stopped }
-        if processing, draft.input.isEmpty, let sentInput { draft.input = sentInput }
-        processing = false; assistantID = nil; sentInput = nil
+        restoreSentMessage()
+        processing = false; assistantID = nil; sentMessage = nil
+    }
+    private func restoreSentMessage() {
+        guard let sentMessage, draft.input.isEmpty, draft.images.isEmpty else { return }
+        draft.input = sentMessage.text
+        draft.images = sentMessage.images ?? []
     }
     private func leaveKeepingDraft() {
         inputFocused = false; editorVisible = false
@@ -893,10 +971,9 @@ struct TaskEditorView: View {
         catch { self.error = "舍弃失败，请重试：\(error.localizedDescription)"; return }
         // Suppress auto-save before resetting state or leaving the page.
         finished = true; editorVisible = false
-        for image in draft.images { store.removeImage(image) }
         for clip in draft.audioClips { store.removeAudio(clip) }
         draft = TaskDraft()
-        pendingImages = []; conflicts = []; conflictingTask = nil
+        conflicts = []; conflictingTask = nil
         appliedFields = []; completedResponseID = nil; restoredNotice = nil
         photos = []; tagKey = ""; tagValue = ""
         onClose()
@@ -942,6 +1019,7 @@ struct TaskEditorView: View {
     private func beginVoiceHold(accessibility: Bool = false) {
         guard !transcribing, !voice.finalizing, !voice.starting, !recorder.starting, !voiceHold.isActive else { return }
         inputFocused = false; speechError = nil; voice.error = nil
+        voiceReviewOriginal = nil
         voice.cancel(); voice.text = ""
         voiceHoldShowsAction = processing
         let token = voiceHold.begin(); accessibleVoiceHold = accessibility
@@ -1023,28 +1101,40 @@ struct TaskEditorView: View {
     }
     private func addImage(_ data: Data) throws {
         guard !finished else { return }
-        guard draft.images.count < 10, pendingImages.count < 3 else { throw TaskFailure("每轮最多 3 张图片，一份草稿最多保留 10 张") }
+        guard draft.images.count < 3 else { throw TaskFailure("每条消息最多添加 3 张图片") }
         let jpeg = try TaskImageReader.validatedJPEG(data)
-        cancelAnalysis(); let image = try store.storeImage(jpeg); draft.images.append(image); pendingImages.insert(image.id); persistDraft()
+        let image = try store.storeImage(jpeg)
+        draft.images.append(image)
+        if !persistDraft() {
+            draft.images.removeLast()
+            store.removeImage(image)
+        }
     }
     private func submit() {
         guard !voiceHold.isActive else { return }
         voiceHold.cancel(); voice.cancel(); voiceReviewOriginal = nil
         let input = draft.input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selected = draft.images.filter { pendingImages.contains($0.id) }
-        guard selected.allSatisfy({ !$0.text.isEmpty }) else { error = "请先点开本轮图片，明确选择文字提取并核对结果，或取消本轮使用该图"; return }
-        let imageText = selected.map(\.text).joined(separator: "\n---\n")
-        guard input.count + imageText.count <= 2000 else { error = "本轮合计超过 2,000 字，请编辑识别文字、取消部分图片或分次输入"; return }
-        guard !input.isEmpty || !selected.isEmpty else { return }
+        let images = draft.images
+        guard input.count <= 2000 else { error = "本轮文字最多 2,000 字"; return }
+        guard !input.isEmpty || !images.isEmpty else { return }
+        let imageJPEGs: [Data]
+        do { imageJPEGs = try images.map { try Data(contentsOf: store.imageURL($0), options: .mappedIfSafe) } }
+        catch { self.error = "无法读取待发送的图片，请重新选择。"; return }
         cancelAnalysis(); inputFocused = false; processing = true; followReply = true
         responsePhase = .waiting; completedResponseID = nil; appliedFields = []
+        let originalDraft = draft
         let token = requestID, base = draft.task, revisions = draft.fieldRevisions, dialogue = draft.messages
         let batch = draft.supportsTaskList ? draft.tasks : nil
-        sentInput = input
-        draft.messages.append(TaskMessage(isUser: true, text: input + (selected.isEmpty ? "" : "\n[\(selected.count) 张图片的文字资料]"), state: .complete))
+        let user = TaskMessage(isUser: true, text: input, state: .complete, images: images.isEmpty ? nil : images)
+        sentMessage = user
+        draft.messages.append(user)
         let assistant = TaskMessage(isUser: false, text: "", state: .receiving)
-        assistantID = assistant.id; draft.messages.append(assistant); draft.input = ""
-        guard persistDraft() else { cancelAnalysis(); return }
+        assistantID = assistant.id; draft.messages.append(assistant); draft.input = ""; draft.images = []
+        guard persistDraft() else {
+            draft = originalDraft
+            processing = false; assistantID = nil; sentMessage = nil
+            return
+        }
         analysis = Task {
             do {
                 let activity: @MainActor @Sendable (ModelResponsePhase) -> Void = { phase in
@@ -1058,14 +1148,14 @@ struct TaskEditorView: View {
                 }
                 let message: String
                 if let batch {
-                    let proposal = try await TaskAI.proposeBatch(input: input, imageText: imageText, drafts: batch, selectedID: base.id,
+                    let proposal = try await TaskAI.proposeBatch(input: input, imageJPEGs: imageJPEGs, drafts: batch, selectedID: base.id,
                                                                  candidates: store.reminders, dialogue: dialogue, onActivity: activity, onProgress: progress)
                     try Task.checkCancellation()
                     guard token == requestID else { return }
                     let keptEdits = draft.mergeTasks(proposal.tasks, from: batch)
                     message = proposal.message + (keptEdits ? "\n已保留你在等待回复时对草稿的编辑。" : "")
                 } else {
-                    let proposal = try await TaskAI.propose(input: input, imageText: imageText, draft: base, candidates: store.reminders,
+                    let proposal = try await TaskAI.propose(input: input, imageJPEGs: imageJPEGs, draft: base, candidates: store.reminders,
                                                             dialogue: dialogue, onActivity: activity, onProgress: progress)
                     try Task.checkCancellation()
                     guard token == requestID else { return }
@@ -1083,7 +1173,7 @@ struct TaskEditorView: View {
                     draft.messages[index].text = message
                     draft.messages[index].state = .complete
                 }
-                pendingImages.subtract(selected.map(\.id)); processing = false; assistantID = nil; sentInput = nil; persistDraft()
+                processing = false; assistantID = nil; sentMessage = nil; persistDraft()
             } catch {
                 guard token == requestID else { return }; processing = false
                 if let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) {
@@ -1091,8 +1181,8 @@ struct TaskEditorView: View {
                     let prefix = draft.messages[index].text.isEmpty ? "" : draft.messages[index].text + "\n\n"
                     draft.messages[index].text = prefix + (error is CancellationError ? "本轮已停止。" : error.localizedDescription)
                 }
-                if draft.input.isEmpty { draft.input = input }
-                assistantID = nil; sentInput = nil; persistDraft()
+                restoreSentMessage()
+                assistantID = nil; sentMessage = nil; persistDraft()
             }
         }
     }
@@ -1122,5 +1212,22 @@ struct TaskEditorView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+
+private struct TaskChatImageThumbnail: View {
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFill() }
+            else { Image(systemName: "photo").foregroundStyle(AppTheme.secondary) }
+        }
+        .frame(width: 54, height: 54)
+        .background(AppTheme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .task(id: url) { image = TaskImageReader.thumbnail(url) }
     }
 }

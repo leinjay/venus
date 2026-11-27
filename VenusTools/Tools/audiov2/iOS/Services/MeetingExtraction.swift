@@ -1,15 +1,15 @@
 import CryptoKit
 import Foundation
 
-struct MeetingExtraction: Codable {
-    struct Step: Codable, Identifiable {
+struct MeetingExtraction: Codable, Equatable {
+    struct Step: Codable, Equatable, Identifiable, Sendable {
         let id: String
         let title: String
         let detail: String?
         let atSeconds: Double?
     }
 
-    struct Edge: Codable, Equatable {
+    struct Edge: Codable, Equatable, Sendable {
         let from: String
         let to: String
         let label: String?
@@ -118,5 +118,68 @@ struct MeetingExtraction: Codable {
         let path = Self.url(for: id)
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(self).write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+}
+
+struct MeetingMapTree: Sendable {
+    struct Branch: Identifiable, Sendable {
+        let step: MeetingExtraction.Step
+        let children: [Branch]
+        var id: String { step.id }
+    }
+
+    enum NodeID: Hashable, Sendable {
+        case root
+        case topic(String)
+    }
+
+    struct Link: Sendable {
+        let from: NodeID
+        let to: NodeID
+        let branchIndex: Int?
+        var secondary: Bool { branchIndex == nil }
+    }
+
+    let branches: [Branch]
+    let leafCount: Int
+    let links: [Link]
+    let steps: [String: MeetingExtraction.Step]
+    let relationships: [MeetingExtraction.Edge]
+
+    init(steps: [MeetingExtraction.Step], edges: [MeetingExtraction.Edge]) {
+        var order: [String: Int] = [:]
+        let topics = steps.filter { step in
+            guard order[step.id] == nil else { return false }
+            order[step.id] = order.count
+            return true
+        }
+        self.steps = Dictionary(uniqueKeysWithValues: topics.map { ($0.id, $0) })
+        let relationships = edges.filter { edge in
+            guard let from = order[edge.from], let to = order[edge.to] else { return false }
+            return from < to
+        }
+        self.relationships = relationships
+
+        var parents: [String: String] = [:]
+        for edge in relationships where parents[edge.to] == nil { parents[edge.to] = edge.from }
+        leafCount = topics.count - Set(parents.values).count
+        let byParent = Dictionary(grouping: topics, by: { parents[$0.id] })
+        var links: [Link] = []
+
+        func makeBranch(_ topic: MeetingExtraction.Step, index: Int, parent: NodeID) -> Branch {
+            let node = NodeID.topic(topic.id)
+            links.append(Link(from: parent, to: node, branchIndex: index))
+            return Branch(step: topic, children: (byParent[topic.id] ?? []).map {
+                makeBranch($0, index: index, parent: node)
+            })
+        }
+
+        branches = (byParent[nil] ?? []).enumerated().map { index, topic in
+            makeBranch(topic, index: index, parent: .root)
+        }
+        let secondaryLinks = relationships.filter { parents[$0.to] != $0.from }.map {
+            Link(from: .topic($0.from), to: .topic($0.to), branchIndex: nil)
+        }
+        self.links = secondaryLinks + links
     }
 }

@@ -32,10 +32,10 @@ enum AudioSessionAccess {
         self.owner = owner
     }
 
-    static func deactivate(for owner: AnyObject) {
+    static func deactivate(for owner: AnyObject, options: AVAudioSession.SetActiveOptions = [.notifyOthersOnDeactivation]) {
         guard self.owner === owner else { return }
         self.owner = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        try? AVAudioSession.sharedInstance().setActive(false, options: options)
     }
 
     static func microphoneFormat(for input: AVAudioInputNode) throws -> AVAudioFormat {

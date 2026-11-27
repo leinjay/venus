@@ -6,6 +6,7 @@ enum SettingsRoute: Hashable { case models, storage }
 @MainActor
 final class AppNavigation: ObservableObject {
     @Published var selectedTab = 0
+    @Published var recordingPath: [UUID] = []
     @Published private(set) var requestedTaskID: UUID?
     @Published private(set) var sharedAudioRequestPending = false
 
@@ -19,7 +20,14 @@ final class AppNavigation: ObservableObject {
         return requestedTaskID
     }
     func showSharedRecordings() {
+        recordingPath = []
         sharedAudioRequestPending = true
+        selectedTab = 1
+    }
+
+    func openRecording(_ id: UUID) {
+        sharedAudioRequestPending = false
+        recordingPath = [id]
         selectedTab = 1
     }
 
@@ -48,16 +56,21 @@ struct ContentView: View {
     @StateObject private var navigation = AppNavigation()
     @StateObject private var reminderStore = TaskStore()
     @StateObject private var recordingStore = RecordingStore()
+    @State private var miniPlayerPosition = UnitPoint(x: 1, y: 0.70)
+    @State private var wasInBackground = false
 
     var body: some View {
         TabView(selection: $navigation.selectedTab) {
             TaskListView(store: reminderStore)
+                .overlay { miniPlayer }
                 .tabItem { Label("任务", systemImage: "bell") }
                 .tag(0)
             RecordingView(store: recordingStore, tasks: reminderStore)
+                .overlay { miniPlayer }
                 .tabItem { Label("录音", systemImage: "waveform") }
                 .tag(1)
             SettingsView()
+                .overlay { miniPlayer }
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(3)
         }
@@ -66,7 +79,14 @@ struct ContentView: View {
         .environmentObject(navigation)
         .onAppear { reminderStore.updateWatchRecordingTargets(recordingStore.watchRecordingTargets) }
         .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .background { wasInBackground = true }
             guard phase == .active else { return }
+            // The system Now Playing panel foregrounds the app without a recording URL.
+            if wasInBackground, reminderStore.notificationTaskID == nil,
+               !navigation.sharedAudioRequestPending, let id = recordingStore.nowPlayingRecordingID {
+                navigation.openRecording(id)
+            }
+            wasInBackground = false
             ModelRegistry.shared.refreshModelDay()
             Task {
                 if await recordingStore.importSharedAudio() {
@@ -81,6 +101,17 @@ struct ContentView: View {
         .onChange(of: reminderStore.notificationTaskID) { _, id in if id != nil { navigation.selectedTab = 0 } }
         .tint(AppTheme.pine)
         .preferredColorScheme(.light)
+    }
+
+    @ViewBuilder private var miniPlayer: some View {
+        if let id = recordingStore.floatingPlaybackRecordingID, let item = recordingStore.recording(id),
+           navigation.selectedTab != 1 || navigation.recordingPath.last != id {
+            RecordingMiniPlayer(title: item.title, isPlaying: recordingStore.playbackIsPlaying,
+                                position: $miniPlayerPosition,
+                                open: { navigation.openRecording(id) },
+                                toggle: { recordingStore.togglePlayback(item) })
+                .id(id)
+        }
     }
 }
 

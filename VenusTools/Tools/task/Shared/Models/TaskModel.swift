@@ -269,6 +269,7 @@ struct TaskMessage: Codable, Identifiable, Equatable {
     var text: String
     var date: Date? = Date()
     var state: TaskMessageState?
+    var images: [TaskImage]?
 }
 
 struct TaskConversation: Codable, Identifiable {
@@ -296,7 +297,6 @@ struct TaskDailyConversation: Codable {
 struct TaskImage: Codable, Identifiable, Equatable {
     var id = UUID()
     var filename: String
-    var text: String = ""
 }
 
 struct TaskDraft: Codable {

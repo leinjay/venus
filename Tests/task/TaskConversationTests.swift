@@ -2,6 +2,25 @@ import XCTest
 @testable import VenusTaskCore
 
 final class TaskConversationTests: XCTestCase {
+    func testArchivedMessageKeepsItsImagesAndLoadsOlderMessages() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archive = TaskConversationArchive(directory: directory)
+        let oldMessage = try JSONDecoder().decode(TaskMessage.self, from: Data(
+            #"{"id":"00000000-0000-4000-8000-000000000001","isUser":true,"text":"旧消息","state":"complete"}"#.utf8
+        ))
+        let image = TaskImage(filename: "image-test.jpg")
+        let conversation = TaskConversation(taskID: UUID(), messages: [
+            oldMessage, TaskMessage(isUser: true, text: "", state: .complete, images: [image])
+        ])
+        try archive.save(conversation)
+        let restored = try XCTUnwrap(archive.load(conversation.taskID))
+        XCTAssertNil(restored.messages.first?.images)
+        XCTAssertEqual(restored.messages.last?.images, [image])
+        XCTAssertTrue(TaskConversationMemory.context(restored.messages).contains("附 1 张图片"))
+    }
+
     func testTaskDraftListPreservesSelectionOrderAndEditsAcrossReload() throws {
         var draft = TaskDraft()
         let first = ReminderItem(title: "交周报", dueAt: .now)

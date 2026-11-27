@@ -45,7 +45,7 @@ enum ModelPurpose: String, CaseIterable, Identifiable {
     }
     var disclosure: String {
         switch self {
-        case .dialogue: return "本轮文字、必要对话、最新任务草稿、明确相关的依赖候选、新建对话按需查询到的已保存任务，以及本机语音转写和图片识别文字。原始图片和录音不发送。"
+        case .dialogue: return "本轮文字及附图、必要对话、最新任务草稿、明确相关的依赖候选、新建对话按需查询到的已保存任务，以及语音转写文字。附图随消息提交给百炼模型。"
         case .summary: return "本次问题、当前今日总结对话，以及今日及此前逾期任务中前 30 项的标题、概要、时间、重要程度和未完成前置数量。完整清单留在手机。"
         case .search: return "本次问题、近期查找对话、上次筛选条件、当前日期和时区。任务与录音的匹配在本机完成。"
         case .transcription: return "本次麦克风录音（最多两分钟）将发送到此服务进行语音转文字，不发送任务或对话。转写文字会先放入输入栏供核对，发送给文字模型需另行操作。"

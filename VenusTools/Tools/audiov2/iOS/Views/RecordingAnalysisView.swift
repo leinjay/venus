@@ -100,6 +100,7 @@ struct RecordingAnalysisView: View {
         VStack(spacing: 10) {
             AliyunModelControl(purpose: .dialogue).disabled(generating)
             HStack(alignment: .bottom, spacing: 8) {
+                ChatFileImportMenu(input: $input).disabled(generating || !transcriptionAvailable)
                 TextField("询问这段录音…", text: $input, axis: .vertical)
                     .lineLimit(1...3).focused($focused).chatInputSurface()
                     .disabled(!transcriptionAvailable)

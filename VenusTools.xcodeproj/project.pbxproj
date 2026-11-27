@@ -14,6 +14,7 @@
 		BF2000000000000000000001 /* AliyunModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000001 /* AliyunModels.swift */; };
 		BF2000000000000000000002 /* Resources/AliyunCredentials.plist in Resources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000002 /* AliyunCredentials.plist */; };
 		BFE100000000000000000001 /* ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFE100000000000000000002 /* ChatMarkdown.swift */; };
+		F81B00110000000000000001 /* ChatFileText.swift in Sources */ = {isa = PBXBuildFile; fileRef = F81B00110000000000000002 /* ChatFileText.swift */; };
 		B10000000000000000000001 /* VenusToolsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* VenusToolsApp.swift */; };
 		B10000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContentView.swift */; };
 		B10000000000000000000006 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* AppTheme.swift */; };
@@ -92,6 +93,12 @@
 		0B032B077C2E484BA507DEE5 /* ScreenRecordingAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B032B077C2E484BA507DEE6 /* ScreenRecordingAudio.swift */; };
 		88D50019423F15288CBDD299 /* RecordingSwipeRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 768775A7D8ED90E1A70D8C37 /* RecordingSwipeRow.swift */; };
 		F746EBAC5736DAF7DC7EF8ED /* RecordingDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5C80807DAB185749661CAD9 /* RecordingDetailView.swift */; };
+		B83E11610000000000000001 /* RecordingAudioShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83E11610000000000000004 /* RecordingAudioShare.swift */; };
+		B83E11610000000000000002 /* RecordingDocuments.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83E11610000000000000005 /* RecordingDocuments.swift */; };
+		B83E11610000000000000003 /* RecordingDocumentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83E11610000000000000006 /* RecordingDocumentsView.swift */; };
+		B83E11610000000000000007 /* RecordingDocumentPDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83E11610000000000000010 /* RecordingDocumentPDF.swift */; };
+		B83E11610000000000000008 /* RecordingDocumentWord.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83E11610000000000000011 /* RecordingDocumentWord.swift */; };
+		B83E11610000000000000009 /* RecordingMeetingMapImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83E11610000000000000012 /* RecordingMeetingMapImage.swift */; };
 		69D252E9B82D245C61C57664 /* SurfaceCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A289747DE9429AED78B784 /* SurfaceCard.swift */; };
 		0B4401CB9350B0CD6B42CF83 /* SurfaceCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A289747DE9429AED78B784 /* SurfaceCard.swift */; };
 		0056148CF2075EBAB81FDFA9 /* BrandHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA480FFACFDBD3A5DCA00741 /* BrandHeader.swift */; };
@@ -102,6 +109,7 @@
 		24008D64150DF5AEE7839490 /* AIResponseActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7BADDFC549E2073DD99A370 /* AIResponseActivity.swift */; };
 		A9564CE994E3C2C3F07FFB3B /* ChatMessageContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0821F137273D584412ACDB /* ChatMessageContent.swift */; };
 		BE5449F2974B4F2DACF240D2 /* SmartSearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB640414E7FF4634AB59702E /* SmartSearchSheet.swift */; };
+		F81B00110000000000000003 /* ChatFileImportButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = F81B00110000000000000004 /* ChatFileImportButton.swift */; };
 		84820BF2C412F1DA48DD51D2 /* ChatMarkdownText.swift in Sources */ = {isa = PBXBuildFile; fileRef = F760F13E22CD9307D73D7351 /* ChatMarkdownText.swift */; };
 		F23902A00F6D69DA9451BEBD /* TaskConversationArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E2BA9AA56718268583B550 /* TaskConversationArchive.swift */; };
 		F81D55D3C09A2A4C54E98078 /* TaskConversationArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E2BA9AA56718268583B550 /* TaskConversationArchive.swift */; };
@@ -109,8 +117,10 @@
 		8DE754FF9EABED32F565C4F9 /* TaskConversationMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7959626F6A1FE13AD06ED0F9 /* TaskConversationMemory.swift */; };
 		040AAD0BD10D9BB4A8288D56 /* AliyunRecordingTranscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AA0D7BF20613D88ABDA8004 /* AliyunRecordingTranscription.swift */; };
 		9B5E593198121EEC6B3BDCA3 /* RecordingUploadAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF6CCC47AFC6AC203650083 /* RecordingUploadAudio.swift */; };
+		77A251309EB64707A63CB540 /* RecordingNowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90E568FD3E27448C8D38CCDD /* RecordingNowPlaying.swift */; };
 		176BDB24C8EB845331C5B3AA /* MeetingExtraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3379FAE6245095430782964 /* MeetingExtraction.swift */; };
 		3ECEF64594DBAAD217FE11B3 /* RecordingTranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87A113AC034531330A27F807 /* RecordingTranscriptView.swift */; };
+		4A771FBF22144362AA10C7AA /* RecordingMiniPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E4B2271A8E244B392674770 /* RecordingMiniPlayer.swift */; };
 		BCBE2A5AEA0B4555918B3B9F /* RecordingAnalysisView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10C71E28A35CFA92D5AACF61 /* RecordingAnalysisView.swift */; };
 		89F55E9D9FC7105F6A979218 /* RecordingMeetingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3352F033D60D397BDECC0F2 /* RecordingMeetingView.swift */; };
 		AE3200000000000000000002 /* SpeakerSampleFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3200000000000000000001 /* SpeakerSampleFusion.swift */; };
@@ -179,6 +189,7 @@
 		AF2000000000000000000001 /* AliyunModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/AI/Models/AliyunModels.swift; sourceTree = SOURCE_ROOT; };
 		AF2000000000000000000002 /* AliyunCredentials.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = VenusTools/iOS/Resources/AliyunCredentials.plist; sourceTree = SOURCE_ROOT; };
 		BFE100000000000000000002 /* ChatMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Core/ChatMarkdown.swift; sourceTree = SOURCE_ROOT; };
+		F81B00110000000000000002 /* ChatFileText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Core/ChatFileText.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000001 /* VenusToolsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/App/VenusToolsApp.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/App/ContentView.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000006 /* VenusToolsWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Watch/App/VenusToolsWatchApp.swift; sourceTree = SOURCE_ROOT; };
@@ -245,6 +256,12 @@
 		0B032B077C2E484BA507DEE6 /* ScreenRecordingAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/ScreenRecordingAudio.swift; sourceTree = SOURCE_ROOT; };
 		768775A7D8ED90E1A70D8C37 /* RecordingSwipeRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audio/iOS/Views/Components/RecordingSwipeRow.swift; sourceTree = SOURCE_ROOT; };
 		A5C80807DAB185749661CAD9 /* RecordingDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Views/RecordingDetailView.swift; sourceTree = SOURCE_ROOT; };
+		B83E11610000000000000004 /* RecordingAudioShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/RecordingAudioShare.swift; sourceTree = SOURCE_ROOT; };
+		B83E11610000000000000005 /* RecordingDocuments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/RecordingDocuments.swift; sourceTree = SOURCE_ROOT; };
+		B83E11610000000000000006 /* RecordingDocumentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Views/RecordingDocumentsView.swift; sourceTree = SOURCE_ROOT; };
+		B83E11610000000000000010 /* RecordingDocumentPDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/RecordingDocumentPDF.swift; sourceTree = SOURCE_ROOT; };
+		B83E11610000000000000011 /* RecordingDocumentWord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/RecordingDocumentWord.swift; sourceTree = SOURCE_ROOT; };
+		B83E11610000000000000012 /* RecordingMeetingMapImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/RecordingMeetingMapImage.swift; sourceTree = SOURCE_ROOT; };
 		30A289747DE9429AED78B784 /* SurfaceCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Components/SurfaceCard.swift; sourceTree = SOURCE_ROOT; };
 		AA480FFACFDBD3A5DCA00741 /* BrandHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Components/BrandHeader.swift; sourceTree = SOURCE_ROOT; };
 		C7BE4448D94255AD3D11BAA1 /* AccentLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Components/AccentLabel.swift; sourceTree = SOURCE_ROOT; };
@@ -252,6 +269,7 @@
 		E7BADDFC549E2073DD99A370 /* AIResponseActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/AIResponseActivity.swift; sourceTree = SOURCE_ROOT; };
 		CA0821F137273D584412ACDB /* ChatMessageContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatMessageContent.swift; sourceTree = SOURCE_ROOT; };
 		CB640414E7FF4634AB59702E /* SmartSearchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/SmartSearchSheet.swift; sourceTree = SOURCE_ROOT; };
+		F81B00110000000000000004 /* ChatFileImportButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatFileImportButton.swift; sourceTree = SOURCE_ROOT; };
 		F760F13E22CD9307D73D7351 /* ChatMarkdownText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatMarkdownText.swift; sourceTree = SOURCE_ROOT; };
 		664C6677BEADF7973498790B /* requirements.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = VenusTools/Tools/task/requirements.md; sourceTree = SOURCE_ROOT; };
 		87BDB379D8B170C7F005A4BE /* requirements.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = VenusTools/Tools/audio/requirements.md; sourceTree = SOURCE_ROOT; };
@@ -262,8 +280,10 @@
 		7959626F6A1FE13AD06ED0F9 /* TaskConversationMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/Shared/Rules/TaskConversationMemory.swift; sourceTree = SOURCE_ROOT; };
 		5AA0D7BF20613D88ABDA8004 /* AliyunRecordingTranscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/AliyunRecordingTranscription.swift; sourceTree = SOURCE_ROOT; };
 		8BF6CCC47AFC6AC203650083 /* RecordingUploadAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/RecordingUploadAudio.swift; sourceTree = SOURCE_ROOT; };
+		90E568FD3E27448C8D38CCDD /* RecordingNowPlaying.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/RecordingNowPlaying.swift; sourceTree = SOURCE_ROOT; };
 		F3379FAE6245095430782964 /* MeetingExtraction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Services/MeetingExtraction.swift; sourceTree = SOURCE_ROOT; };
 		87A113AC034531330A27F807 /* RecordingTranscriptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Views/RecordingTranscriptView.swift; sourceTree = SOURCE_ROOT; };
+		9E4B2271A8E244B392674770 /* RecordingMiniPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Views/RecordingMiniPlayer.swift; sourceTree = SOURCE_ROOT; };
 		10C71E28A35CFA92D5AACF61 /* RecordingAnalysisView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Views/RecordingAnalysisView.swift; sourceTree = SOURCE_ROOT; };
 		A3352F033D60D397BDECC0F2 /* RecordingMeetingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Views/RecordingMeetingView.swift; sourceTree = SOURCE_ROOT; };
 		AE3200000000000000000001 /* SpeakerSampleFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audio/Shared/Rules/SpeakerSampleFusion.swift; sourceTree = SOURCE_ROOT; };
@@ -359,6 +379,7 @@
 			isa = PBXGroup;
 			children = (
 				BFE100000000000000000002 /* ChatMarkdown.swift */,
+				F81B00110000000000000002 /* ChatFileText.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -371,6 +392,7 @@
 				F760F13E22CD9307D73D7351 /* ChatMarkdownText.swift */,
 				CA0821F137273D584412ACDB /* ChatMessageContent.swift */,
 				CB640414E7FF4634AB59702E /* SmartSearchSheet.swift */,
+				F81B00110000000000000004 /* ChatFileImportButton.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -800,13 +822,21 @@
 			children = (
 				AF1000000000000000000003 /* RecordingView.swift */,
 				A5C80807DAB185749661CAD9 /* RecordingDetailView.swift */,
+				B83E11610000000000000006 /* RecordingDocumentsView.swift */,
+				B83E11610000000000000005 /* RecordingDocuments.swift */,
+				B83E11610000000000000010 /* RecordingDocumentPDF.swift */,
+				B83E11610000000000000011 /* RecordingDocumentWord.swift */,
+				B83E11610000000000000012 /* RecordingMeetingMapImage.swift */,
+				B83E11610000000000000004 /* RecordingAudioShare.swift */,
 				AF1000000000000000000002 /* RecordingStore.swift */,
 				A90CD5412D39DE64D56474FB /* LiveASRChunkWriter.swift */,
 				0B032B077C2E484BA507DEE6 /* ScreenRecordingAudio.swift */,
 				5AA0D7BF20613D88ABDA8004 /* AliyunRecordingTranscription.swift */,
 				8BF6CCC47AFC6AC203650083 /* RecordingUploadAudio.swift */,
+				90E568FD3E27448C8D38CCDD /* RecordingNowPlaying.swift */,
 				F3379FAE6245095430782964 /* MeetingExtraction.swift */,
 				87A113AC034531330A27F807 /* RecordingTranscriptView.swift */,
+				9E4B2271A8E244B392674770 /* RecordingMiniPlayer.swift */,
 				10C71E28A35CFA92D5AACF61 /* RecordingAnalysisView.swift */,
 				A3352F033D60D397BDECC0F2 /* RecordingMeetingView.swift */,
 				F10000000000000000000015 /* Share */,
@@ -1045,11 +1075,19 @@
 				0B032B077C2E484BA507DEE5 /* ScreenRecordingAudio.swift in Sources */,
 				88D50019423F15288CBDD299 /* RecordingSwipeRow.swift in Sources */,
 				F746EBAC5736DAF7DC7EF8ED /* RecordingDetailView.swift in Sources */,
+				B83E11610000000000000001 /* RecordingAudioShare.swift in Sources */,
+				B83E11610000000000000002 /* RecordingDocuments.swift in Sources */,
+				B83E11610000000000000003 /* RecordingDocumentsView.swift in Sources */,
+				B83E11610000000000000007 /* RecordingDocumentPDF.swift in Sources */,
+				B83E11610000000000000008 /* RecordingDocumentWord.swift in Sources */,
+				B83E11610000000000000009 /* RecordingMeetingMapImage.swift in Sources */,
 				AD1200000000000000000003 /* RecordingProcessingEvent.swift in Sources */,
 				040AAD0BD10D9BB4A8288D56 /* AliyunRecordingTranscription.swift in Sources */,
 				9B5E593198121EEC6B3BDCA3 /* RecordingUploadAudio.swift in Sources */,
+				77A251309EB64707A63CB540 /* RecordingNowPlaying.swift in Sources */,
 				176BDB24C8EB845331C5B3AA /* MeetingExtraction.swift in Sources */,
 				3ECEF64594DBAAD217FE11B3 /* RecordingTranscriptView.swift in Sources */,
+				4A771FBF22144362AA10C7AA /* RecordingMiniPlayer.swift in Sources */,
 				BCBE2A5AEA0B4555918B3B9F /* RecordingAnalysisView.swift in Sources */,
 				89F55E9D9FC7105F6A979218 /* RecordingMeetingView.swift in Sources */,
 				69D252E9B82D245C61C57664 /* SurfaceCard.swift in Sources */,
@@ -1060,6 +1098,7 @@
 				24008D64150DF5AEE7839490 /* AIResponseActivity.swift in Sources */,
 				A9564CE994E3C2C3F07FFB3B /* ChatMessageContent.swift in Sources */,
 				BE5449F2974B4F2DACF240D2 /* SmartSearchSheet.swift in Sources */,
+				F81B00110000000000000003 /* ChatFileImportButton.swift in Sources */,
 				84820BF2C412F1DA48DD51D2 /* ChatMarkdownText.swift in Sources */,
 				BF2000000000000000000001 /* AliyunModels.swift in Sources */,
 				B91000000000000000000001 /* ModelConfiguration.swift in Sources */,
@@ -1090,6 +1129,7 @@
 				B10000000000000000000002 /* ContentView.swift in Sources */,
 				B10000000000000000000006 /* AppTheme.swift in Sources */,
 				BFE100000000000000000001 /* ChatMarkdown.swift in Sources */,
+				F81B00110000000000000001 /* ChatFileText.swift in Sources */,
 				BF1000000000000000000001 /* RecordingModels.swift in Sources */,
 				BF1000000000000000000003 /* RecordingStore.swift in Sources */,
 				F00000000000000000000001 /* RecordingActivityAttributes.swift in Sources */,

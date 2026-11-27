@@ -241,7 +241,6 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
     }
     func discardDraft(_ key: String) throws {
         if let draft = loadDraft(key) {
-            for image in draft.images { try? FileManager.default.removeItem(at: imageURL(image)) }
             for clip in draft.audioClips { removeAudio(clip) }
         }
         let url = directory.appendingPathComponent("draft-\(key).json")
@@ -277,17 +276,34 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
     private func clearExpiredDrafts() {
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
         var referenced = Set<String>()
+        var allImageReferencesReadable = true
+        for file in files where file.lastPathComponent.hasPrefix("conversation-") && file.pathExtension == "json" {
+            guard let conversation = try? JSONDecoder().decode(TaskConversation.self, from: Data(contentsOf: file)) else {
+                allImageReferencesReadable = false
+                continue
+            }
+            for message in conversation.messages { referenced.formUnion((message.images ?? []).map(\.filename)) }
+        }
         for file in files where file.lastPathComponent.hasPrefix("draft-") {
-            guard let draft = try? JSONDecoder().decode(TaskDraft.self, from: Data(contentsOf: file)) else { continue }
+            guard let draft = try? JSONDecoder().decode(TaskDraft.self, from: Data(contentsOf: file)) else {
+                allImageReferencesReadable = false
+                continue
+            }
             if Date().timeIntervalSince(draft.updatedAt) > 7 * 86_400 {
                 for clip in draft.audioClips { removeAudio(clip) }
-                for image in draft.images { removeImage(image) }; try? FileManager.default.removeItem(at: file)
+                try? FileManager.default.removeItem(at: file)
             } else {
                 referenced.formUnion(draft.images.map(\.filename))
                 referenced.formUnion(draft.audioClips.map(\.filename))
+                for message in draft.messages { referenced.formUnion((message.images ?? []).map(\.filename)) }
             }
         }
-        for file in files where (file.lastPathComponent.hasPrefix("image-") || file.lastPathComponent.hasPrefix("audio-")) && !referenced.contains(file.lastPathComponent) { try? FileManager.default.removeItem(at: file) }
+        for file in files where !referenced.contains(file.lastPathComponent) {
+            let name = file.lastPathComponent
+            if name.hasPrefix("audio-") || (allImageReferencesReadable && name.hasPrefix("image-")) {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
     }
 
     func refreshNotifications(requestPermission: Bool = false) {

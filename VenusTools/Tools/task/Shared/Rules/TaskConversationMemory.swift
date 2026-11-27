@@ -6,7 +6,11 @@ enum TaskConversationMemory {
     static func context(_ messages: [TaskMessage], budget: Int = 16_000) -> String {
         guard budget > 0 else { return "" }
         let completed = messages.filter { $0.state == nil || $0.state == .complete }
-        let lines = completed.map { ($0.isUser ? "用户：" : "助手：") + $0.text }
+        let lines = completed.map { message in
+            let images = message.images?.count ?? 0
+            let attachment = images > 0 ? "（附 \(images) 张图片）" : ""
+            return (message.isUser ? "用户：" : "助手：") + message.text + attachment
+        }
         let full = lines.joined(separator: "\n")
         if full.count <= budget { return full }
         let recentBudget = budget * 2 / 3

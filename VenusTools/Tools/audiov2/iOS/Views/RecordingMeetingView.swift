@@ -4,11 +4,12 @@ struct RecordingMeetingView: View {
     @ObservedObject var tasks: TaskStore
     let item: VoiceRecording
     let transcriptionAvailable: Bool
+    let cacheReadFailed: Bool
+    @Binding var extraction: MeetingExtraction?
     var onPlay: (TimeInterval) -> Void
 
     @EnvironmentObject private var navigation: AppNavigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var extraction: MeetingExtraction?
     @State private var sourceDigest: String?
     @State private var request: Task<Void, Never>?
     @State private var generationID = UUID()
@@ -33,11 +34,7 @@ struct RecordingMeetingView: View {
             }
             .padding(16)
         }
-        .onAppear {
-            updateSource()
-            do { extraction = try MeetingExtraction.load(for: item.id) }
-            catch { self.error = "会议成果读取失败，原文件已保留。" }
-        }
+        .onAppear(perform: updateSource)
         .onChange(of: item.transcriptLines.last?.id) { _, _ in updateSource() }
         .onChange(of: item.transcriptForAnalysis) { _, _ in updateSource() }
         .onChange(of: transcriptionAvailable) { _, ready in if !ready { cancel() } }
@@ -83,8 +80,9 @@ struct RecordingMeetingView: View {
             if let extraction {
                 RecordingCacheStamp(date: extraction.savedAt, previousTranscript: !matchesTranscript)
             }
-            if let error {
-                Text(error).font(.caption).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
+            let cacheError = cacheReadFailed && extraction == nil && request == nil ? "会议成果读取失败，原文件已保留。" : nil
+            if let message = error ?? cacheError {
+                Text(message).font(.caption).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
             }
             if request != nil {
                 HStack(spacing: 10) {
@@ -244,68 +242,7 @@ struct RecordingMeetingView: View {
     }
 }
 
-private struct MeetingMapTree {
-    struct Branch: Identifiable {
-        let step: MeetingExtraction.Step
-        let children: [Branch]
-        var id: String { step.id }
-    }
-
-    enum NodeID: Hashable {
-        case root
-        case topic(String)
-    }
-
-    struct Link {
-        let from: NodeID
-        let to: NodeID
-        let color: Color
-        var secondary = false
-    }
-
-    let branches: [Branch]
-    let leafCount: Int
-    let links: [Link]
-    let steps: [String: MeetingExtraction.Step]
-    let relationships: [MeetingExtraction.Edge]
-
-    init(steps: [MeetingExtraction.Step], edges: [MeetingExtraction.Edge]) {
-        var order: [String: Int] = [:]
-        let topics = steps.filter { step in
-            guard order[step.id] == nil else { return false }
-            order[step.id] = order.count
-            return true
-        }
-        self.steps = Dictionary(uniqueKeysWithValues: topics.map { ($0.id, $0) })
-        let relationships = edges.filter { edge in
-            guard let from = order[edge.from], let to = order[edge.to] else { return false }
-            return from < to
-        }
-        self.relationships = relationships
-
-        var parents: [String: String] = [:]
-        for edge in relationships where parents[edge.to] == nil { parents[edge.to] = edge.from }
-        leafCount = topics.count - Set(parents.values).count
-        let byParent = Dictionary(grouping: topics, by: { parents[$0.id] })
-        var links: [Link] = []
-
-        func makeBranch(_ topic: MeetingExtraction.Step, color: Color, parent: NodeID) -> Branch {
-            let node = NodeID.topic(topic.id)
-            links.append(Link(from: parent, to: node, color: color))
-            return Branch(step: topic, children: (byParent[topic.id] ?? []).map {
-                makeBranch($0, color: color, parent: node)
-            })
-        }
-
-        branches = (byParent[nil] ?? []).enumerated().map { index, topic in
-            makeBranch(topic, color: Self.color(for: index), parent: .root)
-        }
-        let secondaryLinks = relationships.filter { parents[$0.to] != $0.from }.map {
-            Link(from: .topic($0.from), to: .topic($0.to), color: AppTheme.secondary, secondary: true)
-        }
-        self.links = secondaryLinks + links
-    }
-
+private extension MeetingMapTree {
     static func color(for index: Int) -> Color {
         let colors = [AppTheme.pine, Color(hex: 0x206381), Color(hex: 0x8B4B2C), Color(hex: 0x6C5487)]
         return colors[index % colors.count]
@@ -438,7 +375,8 @@ private struct MeetingMapContent: View {
                     }
                     let style = StrokeStyle(lineWidth: link.secondary ? 1.2 : 2, lineCap: .round,
                                             dash: link.secondary ? [3, 4] : [])
-                    context.stroke(path, with: .color(link.color.opacity(link.secondary ? 0.45 : 0.63)), style: style)
+                    let color = link.branchIndex.map(MeetingMapTree.color(for:)) ?? AppTheme.secondary
+                    context.stroke(path, with: .color(color.opacity(link.secondary ? 0.45 : 0.63)), style: style)
                 }
             }
         }

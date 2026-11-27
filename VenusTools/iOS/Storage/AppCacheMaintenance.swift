@@ -2,11 +2,16 @@ import Foundation
 
 enum AppCacheMaintenance {
     private static let uploadPrefix = "VenusASR-"
+    private static let recordingExportPrefix = "VenusRecordingExport-"
     private static let legacyPlaybackComparisonPrefix = "VenusPlaybackComparison-"
     private static let legacyInferenceCleanupKey = "storage.legacyInferenceCacheRemoved"
 
     static func uploadDirectory(for jobID: UUID) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(uploadPrefix + jobID.uuidString, isDirectory: true)
+    }
+
+    static func recordingExportDirectory(for id: UUID) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(recordingExportPrefix + id.uuidString, isDirectory: true)
     }
 
     /// Run once per process, before recording jobs resume and before Vision can run.
@@ -15,7 +20,8 @@ enum AppCacheMaintenance {
         if let directories = try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil) {
             for directory in directories {
                 let name = directory.lastPathComponent
-                if isUploadDirectory(name) || isTemporaryDirectory(name, prefix: legacyPlaybackComparisonPrefix) {
+                if isUploadDirectory(name) || isTemporaryDirectory(name, prefix: recordingExportPrefix) ||
+                    isTemporaryDirectory(name, prefix: legacyPlaybackComparisonPrefix) {
                     try? files.removeItem(at: directory)
                 }
             }

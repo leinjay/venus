@@ -2,6 +2,22 @@ import XCTest
 @testable import VenusModelCore
 
 final class AliyunModelsTests: XCTestCase {
+    func testImageMessagesEncodeJPEGPartsForSelectedModel() throws {
+        let config = try XCTUnwrap(AliyunModels.configurations.first { $0.id == AliyunModels.legacyDefaultID })
+        let jpeg = Data([0xff, 0xd8, 0xff, 0xd9])
+        let request = try ModelWire.request(config, key: "test-key", system: "规则", prompt: "看看这张图片",
+                                            imageJPEGs: [jpeg])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        XCTAssertEqual(body["model"] as? String, config.modelID)
+        XCTAssertEqual(messages.first?["content"] as? String, "规则")
+        let parts = try XCTUnwrap(messages.last?["content"] as? [[String: Any]])
+        XCTAssertEqual(parts.map { $0["type"] as? String }, ["text", "image_url"])
+        XCTAssertEqual(parts.first?["text"] as? String, "看看这张图片")
+        XCTAssertEqual((parts.last?["image_url"] as? [String: String])?["url"],
+                       "data:image/jpeg;base64," + jpeg.base64EncodedString())
+    }
+
     func testCatalogMatchesRequestedOrderAndCreatesStableUsableConfigurations() throws {
         XCTAssertEqual(AliyunModels.models.map(\.title), ["Qwen4-Max", "Qwen3.8-Max", "Qwen3.8-Flash", "Kimi", "Qwen3.7-Plus", "Qwen3.7-Max", "Qwen3.7-Flash", "DeepSeek"])
         let first = AliyunModels.configurations, second = AliyunModels.configurations

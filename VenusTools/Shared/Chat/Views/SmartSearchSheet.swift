@@ -123,7 +123,7 @@ struct SmartSearchSheet: View {
 
     private var composer: some View {
         let hasText = !conversation.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return ChatComposer(purpose: .search, inputCount: conversation.input.count, generating: conversation.generating,
+        return ChatComposer(purpose: .search, draftText: $conversation.input, generating: conversation.generating,
                             canSend: conversation.generating || (hasText && conversation.input.count <= 2000),
                             onSend: sendOrStop) {
             EmptyView()

@@ -281,7 +281,7 @@ struct RecordingTranscriptView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 GeometryReader { geometry in
                     let width = geometry.size.width
-                    let duration = max(item.duration, store.playbackDuration, 0.1)
+                    let duration = max(store.playingID == item.id ? store.playbackDuration : item.duration, 0.1)
                     let start = max(0, min(width - 3, width * line.start / duration))
                     let length = min(width - start, max(3, width * (line.end - line.start) / duration))
                     ZStack(alignment: .leading) {
@@ -331,15 +331,15 @@ struct RecordingTranscriptView: View {
                     get: { isScrubbing ? scrubberValue : currentTime },
                     set: { time in
                         if isScrubbing { scrubberValue = time }
-                        else { store.seekPlayback(to: time) }
+                        else { store.seekPlayback(in: item, to: time) }
                     }
                 ), in: 0...max(duration, 0.1), onEditingChanged: { editing in
                     isScrubbing = editing
                     if editing { scrubberValue = currentTime }
-                    else { store.seekPlayback(to: scrubberValue) }
+                    else { store.seekPlayback(in: item, to: scrubberValue) }
                 })
                 .tint(AppTheme.pine)
-                .disabled(!isCurrent)
+                .disabled(duration <= 0 || store.isRecording || store.isStarting)
                 .accessibilityLabel("播放进度")
                 .accessibilityValue(position)
 

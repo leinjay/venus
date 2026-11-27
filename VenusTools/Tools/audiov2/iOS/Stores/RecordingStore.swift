@@ -14,7 +14,7 @@ enum RecordingCaptureSource: CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .microphone: return "麦克风"
-        case .devicePlayback: return "仅手机发出的声音"
+        case .devicePlayback: return "媒体声音"
         case .allSounds: return "全部声音"
         }
     }
@@ -39,7 +39,7 @@ enum RecordingCaptureSource: CaseIterable, Identifiable, Hashable {
         guard isAvailable else { return "采集手机播放的声音需要 iOS 27 或更新版本。" }
         switch self {
         case .microphone: return nil
-        case .devicePlayback: return "开始后请确认系统屏幕共享，Venus 只保存音频。"
+        case .devicePlayback: return "开始后请确认系统屏幕共享，Venus 会保存系统允许采集的媒体声音。"
         case .allSounds: return "请在系统共享面板中打开麦克风，合并保存手机播放和现场声音。"
         }
     }
@@ -55,6 +55,14 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private(set) var waveform: LiveRecordingWaveform?
     @Published private(set) var cachedSeconds = 0
     @Published private(set) var playingID: UUID?
+    var nowPlayingRecordingID: UUID? { playbackIsPlaying ? playingID : nil }
+    @Published private var floatingPlaybackDeadline: ContinuousClock.Instant?
+    private var floatingPlaybackExpiry: Task<Void, Never>?
+    var floatingPlaybackRecordingID: UUID? {
+        if playbackIsPlaying { return playingID }
+        guard let floatingPlaybackDeadline, ContinuousClock.now < floatingPlaybackDeadline else { return nil }
+        return playingID
+    }
     @Published private(set) var playbackIsPlaying = false
     @Published private(set) var playbackCurrentTime: TimeInterval = 0
     @Published private(set) var playbackDuration: TimeInterval = 0
@@ -81,6 +89,8 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var recoveryTask: Task<Void, Never>?
     private var liveChunkWriter: LiveASRChunkWriter?
     private let playbackSessionOwner = NSObject()
+    private var nowPlayingControls: RecordingNowPlaying?
+    private var playbackRouteObserver: NSObjectProtocol?
     private var audioPlayer: AVAudioPlayer?
     private struct PlaybackTrack {
         let urls: [URL]
@@ -136,8 +146,9 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     override init() {
         super.init()
         // A prior process may have been terminated while recording; its activity must not linger.
+        let previousActivities = Activity<RecordingActivityAttributes>.activities
         Task {
-            for activity in Activity<RecordingActivityAttributes>.activities {
+            for activity in previousActivities {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
         }
@@ -160,6 +171,15 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 } else if type == .ended, self.interruptedRecordingID != nil {
                     self.scheduleRecovery()
                 }
+            }
+        }
+        playbackRouteObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] notification in
+            guard let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+            Task { @MainActor in
+                if let self, self.playbackIsPlaying { self.pausePlayback() }
             }
         }
         do {
@@ -293,15 +313,13 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 #endif
             }
             try Task.checkCancellation()
-            recordingStartedAt = .now
+            let segmentStartedAt = Date.now
+            recordingStartedAt = segmentStartedAt
             recordingQuality = quality
             pendingSupplementForID = nil
             isRecording = true
             if recovering { interruptedRecordingID = nil; recoveryTask = nil }
-            if ActivityAuthorizationInfo().areActivitiesEnabled {
-                let state = RecordingActivityAttributes.ContentState(startedAt: recordingStartedAt ?? .now)
-                recordingActivity = try? Activity.request(attributes: RecordingActivityAttributes(), content: ActivityContent(state: state, staleDate: nil), pushType: nil)
-            }
+            updateRecordingActivity(startedAt: segmentStartedAt.addingTimeInterval(-elapsedBase))
             let captureStartedAt = ContinuousClock.now
             recordingTimer = Task { [weak self] in
                 while !Task.isCancelled {
@@ -315,12 +333,15 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     self.recordingSeconds = RecordingTime.wholeSeconds(elapsedBase + Double(segmentSeconds))
                     if segmentSeconds >= 300, let id = self.recordingTargetID ?? self.recordingID {
                         let continuing = self.deviceCapture != nil
-                        self.stopRecording(submit: false, keepingDeviceCapture: continuing)
+                        self.stopRecording(submit: false, keepingDeviceCapture: continuing, keepingActivity: true)
                         let target = self.recording(id) != nil ? id : nil
                         Task { @MainActor in
                             await self.startRecording(supplementing: target, recovering: false,
                                                       continuingDeviceCapture: continuing, quality: quality)
-                            if !self.isRecording && self.errorMessage == nil { self.errorMessage = "录音已保存，请在录音列表左滑继续。" }
+                            if !self.isRecording {
+                                self.endRecordingActivity()
+                                if self.errorMessage == nil { self.errorMessage = "录音已保存，请在录音列表左滑继续。" }
+                            }
                         }
                         return
                     }
@@ -420,7 +441,23 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stopRecording(submit: submit, keepingDeviceCapture: false)
     }
 
-    private func stopRecording(submit: Bool, keepingDeviceCapture: Bool) {
+    private func updateRecordingActivity(startedAt: Date) {
+        let state = RecordingActivityAttributes.ContentState(startedAt: startedAt)
+        let content = ActivityContent(state: state, staleDate: nil)
+        if let recordingActivity {
+            Task { await recordingActivity.update(content) }
+        } else if ActivityAuthorizationInfo().areActivitiesEnabled {
+            recordingActivity = try? Activity.request(attributes: RecordingActivityAttributes(), content: content, pushType: nil)
+        }
+    }
+
+    private func endRecordingActivity() {
+        guard let activity = recordingActivity else { return }
+        recordingActivity = nil
+        Task { await activity.end(nil, dismissalPolicy: .immediate) }
+    }
+
+    private func stopRecording(submit: Bool, keepingDeviceCapture: Bool, keepingActivity: Bool = false) {
         guard isRecording, let id = recordingID else { return }
         let fileName = recordingQuality.fileName(for: id)
         endAudioInput(keepingDeviceCapture: keepingDeviceCapture)
@@ -431,10 +468,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         isRecording = false
         recordingSeconds = 0
         cachedSeconds = 0
-        if let activity = recordingActivity {
-            recordingActivity = nil
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
-        }
+        if !keepingActivity { endRecordingActivity() }
         waveform = nil
         recordingID = nil
         let supplementID = recordingTargetID
@@ -941,6 +975,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         recordings[index].summary = summary
         do { try persist() }
         catch { recordings[index] = previous; throw error }
+        if nowPlayingRecordingID == id { updateNowPlaying() }
         return summary
     }
 
@@ -948,8 +983,6 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let urls = RecordingStorage.audioURLs(for: recording(item.id) ?? item)
         let sameRecording = playingID == item.id
         if sameRecording, playbackTrack?.urls == urls { return }
-        let pausedPosition = sameRecording && !playbackIsPlaying ? playbackCurrentTime : 0
-        if playingID != nil { finishPlayback() }
         do {
             let durations = try urls.map { url -> TimeInterval in
                 let file = try AVAudioFile(forReading: url)
@@ -960,11 +993,26 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             let track = PlaybackTrack(urls: urls, durations: durations)
             guard track.duration.isFinite, track.duration > 0 else { throw ModelFailure("录音没有可播放的音频") }
+            if sameRecording, let current = playbackTrack, urls.starts(with: current.urls) {
+                // A supplement appended to the track can play after the current segment.
+                playbackTrack = track
+                playbackDuration = track.duration
+                updateNowPlaying()
+                return
+            }
+            let resume = sameRecording && playbackIsPlaying
+            let position = sameRecording ? (resume ? currentPlaybackPosition : playbackCurrentTime) : 0
+            let previousDeadline = sameRecording ? floatingPlaybackDeadline : nil
+            if playingID != nil { finishPlayback() }
             playbackTrack = track
             playbackIndex = 0
-            playbackCurrentTime = min(pausedPosition, track.duration)
+            playbackCurrentTime = min(position, track.duration)
             playbackDuration = track.duration
             playingID = item.id
+            if resume { startPlayback() }
+            else if let previousDeadline {
+                setFloatingPlaybackDeadline(previousDeadline)
+            }
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -979,18 +1027,20 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func pausePlayback() {
+        guard playbackIsPlaying else { return }
         playbackCurrentTime = currentPlaybackPosition
         audioPlayer?.pause()
         playbackIsPlaying = false
+        setFloatingPlaybackDeadline(.now.advanced(by: .seconds(60)))
         playbackTimer?.cancel()
         playbackTimer = nil
-        AudioSessionAccess.deactivate(for: playbackSessionOwner)
+        nowPlayingControls = nil
+        AudioSessionAccess.deactivate(for: playbackSessionOwner, options: [])
     }
 
     func play(_ item: VoiceRecording, from time: TimeInterval) {
         preparePlayback(item)
-        guard playingID == item.id else { return }
-        seekPlayback(to: time)
+        guard playingID == item.id, seekPlayback(to: time) else { return }
         if !playbackIsPlaying { startPlayback() }
     }
 
@@ -1000,9 +1050,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             errorMessage = "请先暂停当前录音。"
             return
         }
-        if playbackCurrentTime >= playbackDuration, playbackDuration > 0 {
-            seekPlayback(to: 0)
-        }
+        if playbackCurrentTime >= playbackDuration, playbackDuration > 0, !seekPlayback(to: 0) { return }
         do {
             try AudioSessionAccess.activate(for: playbackSessionOwner, category: .playback, mode: .default)
             if let audioPlayer, !playbackIsPlaying {
@@ -1014,6 +1062,8 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 try loadPlaybackSegment(in: playbackTrack, at: position.index, localTime: position.localTime, play: true)
             }
             playbackIsPlaying = true
+            setFloatingPlaybackDeadline(nil)
+            presentNowPlaying()
             startPlaybackTimer()
         } catch {
             AudioSessionAccess.deactivate(for: playbackSessionOwner)
@@ -1024,6 +1074,61 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var currentPlaybackPosition: TimeInterval {
         let offset = playbackTrack?.durations.prefix(playbackIndex).reduce(0, +) ?? 0
         return min(playbackDuration, offset + (audioPlayer?.currentTime ?? 0))
+    }
+
+    private func presentNowPlaying() {
+        guard let id = nowPlayingRecordingID else { return }
+        if nowPlayingControls == nil {
+            nowPlayingControls = RecordingNowPlaying { [weak self] command in
+                guard let self, self.nowPlayingRecordingID == id else { return false }
+                switch command {
+                case .play:
+                    if !self.playbackIsPlaying { self.startPlayback() }
+                    return self.playbackIsPlaying
+                case .pause:
+                    self.pausePlayback()
+                case .toggle:
+                    if self.playbackIsPlaying {
+                        self.pausePlayback()
+                    } else {
+                        self.startPlayback()
+                        return self.playbackIsPlaying
+                    }
+                case .seek(let time):
+                    return self.seekPlayback(to: time)
+                }
+                return true
+            }
+        }
+        updateNowPlaying()
+    }
+
+    private func updateNowPlaying() {
+        guard let id = nowPlayingRecordingID, let item = recording(id) else { return }
+        nowPlayingControls?.update(id: id, title: item.title, duration: playbackDuration,
+                                   elapsed: currentPlaybackPosition, rate: playbackRate)
+    }
+
+    private func clearPlaybackControls() {
+        setFloatingPlaybackDeadline(nil)
+        nowPlayingControls = nil
+    }
+
+    private func setFloatingPlaybackDeadline(_ deadline: ContinuousClock.Instant?) {
+        floatingPlaybackExpiry?.cancel()
+        floatingPlaybackExpiry = nil
+        guard let deadline, deadline > .now, let id = playingID else {
+            if floatingPlaybackDeadline != nil { floatingPlaybackDeadline = nil }
+            return
+        }
+        floatingPlaybackDeadline = deadline
+        floatingPlaybackExpiry = Task { [weak self] in
+            do { try await ContinuousClock().sleep(until: deadline, tolerance: .zero) } catch { return }
+            guard !Task.isCancelled, let self, self.playingID == id,
+                  self.floatingPlaybackDeadline == deadline else { return }
+            self.floatingPlaybackDeadline = nil
+            self.floatingPlaybackExpiry = nil
+        }
     }
 
     private func loadPlaybackSegment(in track: PlaybackTrack, at index: Int, localTime: TimeInterval, play: Bool) throws {
@@ -1047,8 +1152,15 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         playbackIsPlaying = play
     }
 
-    func seekPlayback(to time: TimeInterval) {
-        guard !isRecording, !isStarting, time.isFinite, let playbackTrack else { return }
+    func seekPlayback(in item: VoiceRecording, to time: TimeInterval) {
+        preparePlayback(item)
+        guard playingID == item.id else { return }
+        seekPlayback(to: time)
+    }
+
+    @discardableResult
+    private func seekPlayback(to time: TimeInterval) -> Bool {
+        guard !isRecording, !isStarting, time.isFinite, let playbackTrack else { return false }
         let target = min(max(0, time), playbackDuration)
         let wasPlaying = playbackIsPlaying
         let resume = wasPlaying && target < playbackDuration
@@ -1063,8 +1175,12 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 playbackTimer = nil
                 AudioSessionAccess.deactivate(for: playbackSessionOwner)
             }
+            if target >= playbackDuration { clearPlaybackControls() }
+            else { updateNowPlaying() }
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -1075,6 +1191,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             audioPlayer.enableRate = true
             audioPlayer.rate = playbackRate
         }
+        updateNowPlaying()
     }
 
     private func startPlaybackTimer() {
@@ -1134,7 +1251,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         if workingID == item.id { request?.cancel() }
         pendingAutomaticProcessingIDs.removeAll { $0 == item.id }
-        if playingID == item.id { audioPlayer?.stop(); finishPlayback() }
+        if playingID == item.id { finishPlayback() }
         for url in RecordingStorage.audioURLs(for: removed) {
             try? FileManager.default.removeItem(at: url)
             if let id = RecordingStorage.recordingID(forAudioFileName: url.lastPathComponent) {
@@ -1143,6 +1260,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
         }
         try? FileManager.default.removeItem(at: MeetingExtraction.url(for: item.id))
+        try? FileManager.default.removeItem(at: RecordingDocumentLibrary.directory(for: item.id))
         try? FileManager.default.removeItem(at: Self.processingLogURL(for: item.id))
         processingEvents[item.id] = nil
         transcriptionFailures[item.id] = nil
@@ -1186,11 +1304,17 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         guard player === audioPlayer, playbackIsPlaying, let playbackTrack else { return }
-        if flag, playbackIndex + 1 < playbackTrack.urls.count {
+        guard flag else {
+            finishPlayback()
+            errorMessage = "录音播放中断，未能播放到结尾。"
+            return
+        }
+        if playbackIndex + 1 < playbackTrack.urls.count {
             let nextIndex = playbackIndex + 1
             do {
                 try loadPlaybackSegment(in: playbackTrack, at: nextIndex, localTime: 0, play: true)
                 playbackCurrentTime = currentPlaybackPosition
+                updateNowPlaying()
             } catch { errorMessage = error.localizedDescription; finishPlayback() }
         } else {
             playbackTimer?.cancel()
@@ -1198,6 +1322,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             playbackIsPlaying = false
             playbackCurrentTime = playbackDuration
             audioPlayer = nil
+            clearPlaybackControls()
             AudioSessionAccess.deactivate(for: playbackSessionOwner)
         }
     }
@@ -1209,6 +1334,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func finishPlayback() {
+        clearPlaybackControls()
         playbackTimer?.cancel()
         playbackTimer = nil
         playbackIsPlaying = false

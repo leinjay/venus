@@ -13,7 +13,6 @@ struct RecordingView: View {
     @State private var showsSmartSearch = false
     @State private var smartSearchSelection: UUID?
     @State private var smartSearch = SmartSearchConversation()
-    @State private var path: [UUID] = []
     @State private var revealedRecordingID: UUID?
     @State private var recordingToDelete: VoiceRecording?
     @State private var originFilter: RecordingOrigin?
@@ -30,7 +29,7 @@ struct RecordingView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $navigation.recordingPath) {
             recordingList
             .background(AppTheme.canvas.ignoresSafeArea())
             .navigationDestination(for: UUID.self) { id in
@@ -59,7 +58,6 @@ struct RecordingView: View {
         }
         .onChange(of: navigation.sharedAudioRequestPending, initial: true) { _, isPending in
             guard isPending else { return }
-            path = []
             searchQuery = ""
             originFilter = .callRecording
             navigation.consumeSharedAudioRequest()
@@ -79,7 +77,7 @@ struct RecordingView: View {
             Button("删除录音", role: .destructive) { store.delete(item); recordingToDelete = nil }
             }
             Button("取消", role: .cancel) { recordingToDelete = nil }
-        } message: { Text("音频、转写和分析都会从本机移除。") }
+        } message: { Text("本机的音频、转写、分析、成果和生成文件都会删除。") }
         .alert("录音提示", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("好", role: .cancel) { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
@@ -88,7 +86,7 @@ struct RecordingView: View {
     private func openSmartSearchSelection() {
         guard let id = smartSearchSelection else { return }
         smartSearchSelection = nil
-        if store.recording(id) != nil { path.append(id) }
+        if store.recording(id) != nil { navigation.openRecording(id) }
         else { store.errorMessage = "该录音已删除或不存在" }
     }
 
@@ -124,7 +122,7 @@ struct RecordingView: View {
                                     ForEach(filteredRecordings) { item in
                                         RecordingSwipeRow(itemID: item.id, revealedID: $revealedRecordingID,
                                                           canResume: canConfigureRecording,
-                                                          onOpen: { path.append(item.id) },
+                                                          onOpen: { navigation.openRecording(item.id) },
                                                           onResume: {
                                                               store.prepareSupplement(for: item.id)
                                                               proxy.scrollTo(ScrollAnchor.recorder, anchor: .top)
@@ -150,7 +148,7 @@ struct RecordingView: View {
                 .padding(.top, 18)
                 .padding(.bottom, 36)
             }
-            .onChange(of: path.isEmpty, initial: true) { _, isAtRoot in
+            .onChange(of: navigation.recordingPath.isEmpty, initial: true) { _, isAtRoot in
                 if isAtRoot, store.pendingSupplementForID != nil {
                     proxy.scrollTo(ScrollAnchor.recorder, anchor: .top)
                 }
@@ -270,10 +268,20 @@ struct RecordingView: View {
     }
 
     private func recordingRow(_ item: VoiceRecording) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: item.origin.symbol)
-                .font(.system(size: 23)).foregroundStyle(AppTheme.pine)
-                .frame(width: 42, height: 42).background(AppTheme.sage, in: Circle())
+        let isPlaying = store.nowPlayingRecordingID == item.id && store.playbackIsPlaying
+        return HStack(spacing: 12) {
+            Group {
+                if isPlaying {
+                    RecordingPlaybackIndicator(isPlaying: true)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("正在播放")
+                } else {
+                    Image(systemName: item.origin.symbol)
+                        .font(.system(size: 23))
+                }
+            }
+            .foregroundStyle(AppTheme.pine)
+            .frame(width: 42, height: 42).background(AppTheme.sage, in: Circle())
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     if let number = item.displayID { TaskNumberLabel(number: number, accessibilityTitle: "录音编号") }

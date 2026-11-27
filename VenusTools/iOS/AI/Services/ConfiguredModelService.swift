@@ -17,11 +17,11 @@ final class ConfiguredModelService {
             for task in self.requests.values { task.cancel() }
         }
     }
-    func respond(purpose: ModelPurpose, system: String, prompt: String, modelDay: Int = AliyunModelRotation.localDay(), onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil, onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
+    func respond(purpose: ModelPurpose, system: String, prompt: String, imageJPEGs: [Data] = [], modelDay: Int = AliyunModelRotation.localDay(), onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil, onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
         let registry = ModelRegistry.shared, config = try registry.resolve(purpose, on: modelDay), epoch = registry.callEpoch
         let credential = try registry.credential(config)
         let id = UUID()
-        let work = Task { try await self.perform(config: config, credential: credential, system: system, prompt: prompt, limit: AliyunModels.contains(config.id) ? 120 : 60, onActivity: { [weak self] phase in
+        let work = Task { try await self.perform(config: config, credential: credential, system: system, prompt: prompt, imageJPEGs: imageJPEGs, limit: AliyunModels.contains(config.id) ? 120 : 60, onActivity: { [weak self] phase in
             guard self?.requests[id] != nil, registry.callEpoch == epoch else { return }
             onActivity?(phase)
         }, onProgress: { [weak self] text in
@@ -47,7 +47,7 @@ final class ConfiguredModelService {
         }
         return try await perform(config: config, credential: credential, system: "你是连接测试助手。", prompt: "请只回复：连接成功", limit: 60, onProgress: onProgress)
     }
-    private func perform(config: ModelConfiguration, credential: ModelCredential?, system: String, prompt: String, limit: TimeInterval, onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil, onProgress: (@MainActor @Sendable (String) -> Void)? = nil, audio: Data? = nil, wav: Bool = false) async throws -> String {
+    private func perform(config: ModelConfiguration, credential: ModelCredential?, system: String, prompt: String, imageJPEGs: [Data] = [], limit: TimeInterval, onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil, onProgress: (@MainActor @Sendable (String) -> Void)? = nil, audio: Data? = nil, wav: Bool = false) async throws -> String {
         onActivity?(.waiting)
         let overallDeadline = Date().addingTimeInterval(min(Double(config.timeoutSeconds), limit))
         try ModelValidation.validate(config, among: [])
@@ -59,7 +59,7 @@ final class ConfiguredModelService {
         let remaining = overallDeadline.timeIntervalSinceNow
         guard remaining > 0 else { throw ModelFailure("模型调用超时，输入已保留") }
         var request = try audio.map { try ModelTranscriptionWire.request(config, key: credential?.key, audio: $0, deadline: remaining, wav: wav) }
-            ?? ModelWire.request(config, key: credential?.key, system: system, prompt: prompt, deadline: remaining)
+            ?? ModelWire.request(config, key: credential?.key, system: system, prompt: prompt, imageJPEGs: imageJPEGs, deadline: remaining)
         try ModelRegistry.validateHeaders(credential?.headers ?? [:])
         if !(credential?.headers.isEmpty ?? true), request.url?.scheme != "https" { throw ModelFailure("携带敏感请求头的服务必须使用 HTTPS") }
         for (name, value) in credential?.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
