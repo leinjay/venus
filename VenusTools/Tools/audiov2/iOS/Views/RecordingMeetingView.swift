@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RecordingMeetingView: View {
     @ObservedObject var tasks: TaskStore
+    let store: RecordingStore
     let item: VoiceRecording
     let transcriptionAvailable: Bool
     let cacheReadFailed: Bool
@@ -15,6 +16,9 @@ struct RecordingMeetingView: View {
     @State private var generationID = UUID()
     @State private var suggestionToAdd: MeetingExtraction.Suggestion?
     @State private var error: String?
+    @State private var showsDialogue = false
+    @State private var dialogueSourceDigest: String?
+    @State private var dialogue = RecordingGenerationDialogue<MeetingExtraction>()
 
     private var matchesTranscript: Bool {
         guard let extraction else { return false }
@@ -24,21 +28,26 @@ struct RecordingMeetingView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                generationCard
                 if let extraction {
                     mindMapSection(extraction)
                     tasksSection(extraction)
-                } else {
-                    introduction
                 }
-                controls
             }
             .padding(16)
         }
         .onAppear(perform: updateSource)
-        .onChange(of: item.transcriptLines.last?.id) { _, _ in updateSource() }
+        .onChange(of: item.transcriptLines) { _, _ in updateSource() }
+        .onChange(of: item.speakerProfiles) { _, _ in updateSource() }
         .onChange(of: item.transcriptForAnalysis) { _, _ in updateSource() }
-        .onChange(of: transcriptionAvailable) { _, ready in if !ready { cancel() } }
+        .onChange(of: transcriptionAvailable) { _, ready in
+            if !ready {
+                cancel()
+                showsDialogue = false
+            }
+        }
         .onDisappear { cancel() }
+        .sheet(isPresented: $showsDialogue) { generationDrawer }
         .navigationDestination(item: $suggestionToAdd) { suggestion in
             TaskEditorView(store: tasks, newDraft: draft(for: suggestion),
                            onSaved: { _ in suggestionToAdd = nil },
@@ -46,40 +55,34 @@ struct RecordingMeetingView: View {
         }
     }
 
-    private var introduction: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(AppTheme.pine)
-                .frame(width: 49, height: 49)
-                .background(AppTheme.sage, in: RoundedRectangle(cornerRadius: 15))
-                .accessibilityHidden(true)
-            Text("把讨论整理成思维导图")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(AppTheme.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text("找到主要议题、结论和待办，点开要点可回听原录音。")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
-        .background {
-            RoundedRectangle(cornerRadius: 24)
-                .fill(LinearGradient(colors: [AppTheme.sage, AppTheme.surface],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 24).strokeBorder(AppTheme.line, lineWidth: 1)
-        }
-    }
-
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ConversationModelControl(purpose: .dialogue).disabled(request != nil)
-            if let extraction {
-                RecordingCacheStamp(date: extraction.savedAt, previousTranscript: !matchesTranscript)
+    private var generationCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(AppTheme.pine)
+                    .frame(width: 42, height: 42)
+                    .background(AppTheme.sage, in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("会议成果")
+                        .font(.headline)
+                        .foregroundStyle(AppTheme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    if let extraction {
+                        RecordingCacheStamp(date: extraction.savedAt, previousTranscript: !matchesTranscript)
+                    } else {
+                        Text("从录音转写整理议题、结论和待办。")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Divider().overlay(AppTheme.line)
+            ConversationModelControl(purpose: .dialogue, conversation: .meeting(item.id))
+                .disabled(request != nil)
+
             let cacheError = cacheReadFailed && extraction == nil && request == nil ? "会议成果读取失败，原文件已保留。" : nil
             if let message = error ?? cacheError {
                 Text(message).font(.caption).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
@@ -95,14 +98,16 @@ struct RecordingMeetingView: View {
                 }
                 ProgressView().progressViewStyle(.linear)
             } else {
-                Button(action: generate) {
-                    Label(extraction == nil ? "生成会议成果" : "重新生成",
-                          systemImage: extraction == nil ? "sparkles" : "arrow.clockwise")
-                        .frame(maxWidth: .infinity)
+                RecordingGenerationActions {
+                    Button(action: generate) {
+                        Label(extraction == nil ? "生成会议成果" : "重新生成",
+                              systemImage: extraction == nil ? "sparkles" : "arrow.clockwise")
+                            .frame(maxWidth: .infinity, minHeight: 30)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!transcriptionAvailable)
+                    dialogueButton
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .tint(AppTheme.pine)
             }
         }
         .surfaceCard(padding: 15)
@@ -203,10 +208,10 @@ struct RecordingMeetingView: View {
         request = Task {
             defer { if generationID == id { request = nil } }
             do {
-                let result = try await MeetingExtraction.generate(for: item, replacing: extraction)
+                let reply = try await MeetingExtraction.generate(for: item, replacing: extraction)
                 guard generationID == id, !Task.isCancelled else { return }
-                try result.save(for: item.id)
-                extraction = result
+                try save(reply.draft)
+                dialogueSourceDigest = nil
             } catch is CancellationError {
                 if generationID == id { self.error = "已停止生成。" }
             } catch {
@@ -216,8 +221,89 @@ struct RecordingMeetingView: View {
     }
 
     private func updateSource() {
+        let digest = MeetingExtraction.digest(item.analysisContext)
+        guard digest != sourceDigest else { return }
         cancel()
-        sourceDigest = MeetingExtraction.digest(item.analysisContext)
+        showsDialogue = false
+        sourceDigest = digest
+    }
+
+    private func openDialogue() {
+        guard transcriptionAvailable, request == nil, let sourceDigest else { return }
+        if dialogueSourceDigest != sourceDigest {
+            dialogue = .init()
+            dialogueSourceDigest = sourceDigest
+        }
+        showsDialogue = true
+    }
+
+    private var dialogueButton: some View {
+        Button(action: openDialogue) {
+            Label("AI 对话", systemImage: "bubble.left.and.bubble.right")
+                .frame(maxWidth: .infinity, minHeight: 30)
+        }
+        .buttonStyle(.bordered)
+        .disabled(!transcriptionAvailable || request != nil)
+        .accessibilityHint("打开会议成果生成对话")
+    }
+
+    private var generationDrawer: some View {
+        RecordingGenerationDrawer(title: "成果对话",
+                                  sourceDescription: "用当前录音的转写整理议题、结论和任务。可以先看草稿，再应用到成果页。",
+                                  example: "聚焦已经确认的结论，按议题整理，并单列下一步。",
+                                  applyTitle: "应用到成果",
+                                  modelConversation: .meeting(item.id), dialogue: $dialogue,
+                                  generate: { guidance, progress in
+                                      guard let live = store.recording(item.id), store.canUseTranscription(for: live),
+                                            dialogueSourceDigest == MeetingExtraction.digest(live.analysisContext) else {
+                                          throw ModelFailure("录音转写已更新，请重新打开成果对话。")
+                                      }
+                                      return try await MeetingExtraction.generate(for: live, replacing: extraction,
+                                                                                  guidance: guidance, onActivity: progress)
+                                  }, onApply: { draft in try save(draft) }) { draft in
+            VStack(alignment: .leading, spacing: 8) {
+                if let topic = draft.topic { Text(topic).font(.headline) }
+                if draft.steps.isEmpty && draft.suggestions.isEmpty {
+                    Text("这版没有会议要点或建议任务。").foregroundStyle(AppTheme.secondary)
+                }
+                if !draft.steps.isEmpty {
+                    Text("会议要点").font(.subheadline.weight(.semibold))
+                    ForEach(draft.steps) { step in
+                        let parent = draft.edges.first { $0.to == step.id }
+                            .flatMap { edge in draft.steps.first { $0.id == edge.from }?.title }
+                        previewRow(step.title, detail: [parent, step.detail])
+                    }
+                }
+                if !draft.suggestions.isEmpty {
+                    Text("建议任务").font(.subheadline.weight(.semibold))
+                    ForEach(draft.suggestions) { task in
+                        previewRow(task.title, detail: [task.detail, task.assignee, task.due])
+                    }
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(AppTheme.ink)
+        }
+    }
+
+    private func previewRow(_ title: String, detail: [String?]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).fontWeight(.medium)
+            let text = detail.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            if !text.isEmpty { Text(text).font(.caption).foregroundStyle(AppTheme.secondary) }
+        }
+    }
+
+    private func save(_ draft: MeetingExtraction) throws {
+        guard let live = store.recording(item.id), store.canUseTranscription(for: live),
+              draft.sourceDigest == MeetingExtraction.digest(live.analysisContext) else {
+            throw ModelFailure("录音转写已更新，请用最新内容重新生成。")
+        }
+        var result = draft
+        result.savedAt = .now
+        try result.save(for: item.id)
+        extraction = result
+        error = nil
     }
 
     private func cancel() {

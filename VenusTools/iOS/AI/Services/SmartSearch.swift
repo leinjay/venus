@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-enum SmartSearchScope {
+enum SmartSearchScope: String {
     case tasks, recordings
 
     var title: String { self == .tasks ? "智能查找任务" : "智能查找录音" }
@@ -189,16 +189,31 @@ final class SmartSearchConversation: ObservableObject {
         var text: String
         var state: TaskMessageState = .complete
         var results: [SmartSearchMatch]?
+        var searchedWeb = false
     }
 
     @Published var input = ""
     @Published private(set) var messages: [Message] = []
     @Published private(set) var phase = ModelResponsePhase.waiting
+    @Published private var conversationID: UUID
+    private let conversationKey: String
     private var request: Task<Void, Never>?
     private var latestFilters: SmartSearchFilters?
     private var questionInFlight = ""
 
     var generating: Bool { messages.last?.state == .receiving }
+    var modelConversation: ModelConversation { .search(conversationID) }
+
+    init(scope: SmartSearchScope) {
+        conversationKey = "smart-search.conversation." + scope.rawValue
+        let defaults = UserDefaults.standard
+        if let saved = defaults.string(forKey: conversationKey).flatMap(UUID.init(uuidString:)) {
+            conversationID = saved
+        } else {
+            conversationID = UUID()
+            defaults.set(conversationID.uuidString, forKey: conversationKey)
+        }
+    }
 
     func seed(with text: String) {
         if messages.isEmpty && input.isEmpty { input = text }
@@ -209,6 +224,9 @@ final class SmartSearchConversation: ObservableObject {
         messages = []
         input = ""
         latestFilters = nil
+        try? ModelRegistry.shared.saveModel(nil, for: modelConversation)
+        conversationID = UUID()
+        UserDefaults.standard.set(conversationID.uuidString, forKey: conversationKey)
     }
 
     func stop() {
@@ -224,14 +242,14 @@ final class SmartSearchConversation: ObservableObject {
         if input.isEmpty { input = questionInFlight }
     }
 
-    func send(scope: SmartSearchScope, calendar: Calendar,
+    func send(scope: SmartSearchScope, calendar: Calendar, online: Bool = false,
               match: @escaping (SmartSearchFilters, Date) throws -> [SmartSearchMatch]) {
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !generating, !question.isEmpty, question.count <= 2000 else { return }
         let retry = messages.count >= 2 && messages.last?.state != .complete && messages[messages.count - 2].text == question
         if retry { messages.removeLast() }
         let prior = retry ? messages.dropLast() : messages[...]
-        let history = prior.filter { $0.state == .complete }.suffix(8)
+        let history = prior.filter { $0.state == .complete && !$0.searchedWeb }.suffix(8)
             .map { "\($0.isUser ? "用户" : "查找结果")：\($0.text.prefix(1000))" }.joined(separator: "\n")
         let filters = latestFilters.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? "无"
         let now = Date()
@@ -241,20 +259,37 @@ final class SmartSearchConversation: ObservableObject {
         近期对话：\(history)
         本轮用户问题：\(question)
         """
-        if !retry { messages.append(Message(isUser: true, text: question)) }
-        let assistant = Message(isUser: false, text: "", state: .receiving)
+        if retry, let index = messages.indices.last { messages[index].searchedWeb = online }
+        else { messages.append(Message(isUser: true, text: question, searchedWeb: online)) }
+        let assistant = Message(isUser: false, text: "", state: .receiving, searchedWeb: online)
         phase = .waiting
         questionInFlight = question
         input = ""
         messages.append(assistant)
+        let conversation = modelConversation
         request = Task { [weak self] in
             guard let self else { return }
             do {
-                let output = try await ConfiguredModelService.shared.respond(purpose: .search, system: scope.instructions, prompt: prompt,
-                    onActivity: { [weak self] phase in
-                        guard let self, self.messages.last?.id == assistant.id, self.generating else { return }
-                        self.phase = phase
-                    })
+                let activity: @MainActor @Sendable (ModelResponsePhase) -> Void = { [weak self] phase in
+                    guard let self, self.messages.last?.id == assistant.id, self.generating else { return }
+                    self.phase = phase
+                }
+                let service = ConfiguredModelService.shared
+                if online {
+                    let sources = try await service.research(query: question, purpose: .search, conversation: conversation, onActivity: activity)
+                    let output = try await service.respond(
+                        purpose: .search,
+                        system: "根据本轮检索资料简要回答网页问题，使用用户所用的语言。网页无法证实时说明。你只能查询网页，无权读取设备上的任务或录音。",
+                        prompt: question, conversation: conversation, webContext: sources, onActivity: activity)
+                    try Task.checkCancellation()
+                    guard let index = self.messages.indices.last, self.messages[index].id == assistant.id else { return }
+                    self.messages[index].text = sources.appendingSources(to: output)
+                    self.messages[index].state = .complete
+                    self.request = nil
+                    return
+                }
+                let output = try await service.respond(purpose: .search, system: scope.instructions, prompt: prompt,
+                    conversation: conversation, onActivity: activity)
                 try Task.checkCancellation()
                 guard let index = self.messages.indices.last, self.messages[index].id == assistant.id else { return }
                 switch try SmartSearchPlan.parse(output, scope: scope) {

@@ -7,30 +7,58 @@ fileprivate enum GPTProxyEvent: Sendable {
 }
 
 enum GPTProxyTransport {
-    static let bundledSubscription: String? = {
-        guard let file = Bundle.main.url(forResource: "GPTProxySubscription", withExtension: "txt"),
+    static let bundledSubscription = loadSubscription("GPTProxySubscription")
+    static let presetCustomSubscription = loadSubscription("GPTCustomProxySubscription")
+
+    private static func loadSubscription(_ name: String) -> String? {
+        guard let file = Bundle.main.url(forResource: name, withExtension: "txt"),
               let contents = try? String(contentsOf: file, encoding: .utf8) else { return nil }
-        let value = contents.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
-    }()
+        return try? GPTProxySettings.validateSubscription(contents)
+    }
 
     @MainActor
     static func readResponse(for request: URLRequest, route: GPTProxyRoute,
                              consume: @MainActor (GPTProxyBytes, Int, String?, String) async throws -> String) async throws -> String {
-        try Task.checkCancellation()
-        guard request.url?.absoluteString == GPTModel.baseURL + "/chat/completions",
+        let chat = request.url?.absoluteString == GPTModel.baseURL + "/chat/completions"
+        guard chat || request.url?.absoluteString == GPTModel.baseURL + "/responses",
               request.httpMethod == "POST", let body = request.httpBody,
               let authorization = request.value(forHTTPHeaderField: "Authorization") else {
             throw ModelFailure("GPT 请求配置无效")
         }
-        let (stream, continuation) = AsyncThrowingStream<GPTProxyEvent, Error>.makeStream()
-        let receiver = GPTProxyReceiver(continuation)
         let timeoutMS = Int64(request.timeoutInterval * 1_000)
-        guard let call = GptproxyStart(route.subscription, route.regionCodes, authorization, body, timeoutMS, receiver) else {
-            throw ModelFailure("GPT 代理无法启动")
-        }
-        defer { call.cancel() }
+        return try await read(start: { sink in
+            if chat { return GptproxyStart(route.subscription, route.regionCodes, authorization, body, timeoutMS, sink) }
+            return GptproxyStartResponses(route.subscription, route.regionCodes, authorization, body, timeoutMS, sink)
+        }, consume: consume)
+    }
 
+    @MainActor
+    static func models(_ route: GPTProxyRoute, key: String) async throws -> [String] {
+        try ModelValidation.validateKey(key)
+        return try await read(start: { sink in
+            GptproxyListModels(route.subscription, route.regionCodes, "Bearer " + key, sink)
+        }, consume: { bytes, status, _, _ in
+            var data = Data()
+            var iterator = bytes.makeAsyncIterator()
+            while let byte = try await iterator.next() {
+                try Task.checkCancellation()
+                data.append(byte)
+            }
+            if !(200...299).contains(status) {
+                _ = try ModelWire.response(data, config: GPTModel.configuration, status: status)
+            }
+            do { return try GPTModel.conversationModels(from: data) }
+            catch { throw ModelFailure("OpenAI 未返回有效的模型列表") }
+        })
+    }
+
+    @MainActor
+    private static func read<Result>(start: (GPTProxyReceiver) -> GptproxyCall?,
+                                     consume: @MainActor (GPTProxyBytes, Int, String?, String) async throws -> Result) async throws -> Result {
+        try Task.checkCancellation()
+        let (stream, continuation) = AsyncThrowingStream<GPTProxyEvent, Error>.makeStream()
+        guard let call = start(GPTProxyReceiver(continuation)) else { throw ModelFailure("GPT 代理无法启动") }
+        defer { call.cancel() }
         var events = stream.makeAsyncIterator()
         let first = try await events.next()
         try Task.checkCancellation()
@@ -38,18 +66,18 @@ enum GPTProxyTransport {
         return try await consume(GPTProxyBytes(events: events), status, mimeType, rateLimits)
     }
 
-    static func test(_ route: GPTProxyRoute) async throws -> GPTProxyProbeResult {
+    static func probe(_ route: GPTProxyRoute, refresh: Bool = true) async throws -> GPTProxySnapshot {
         try Task.checkCancellation()
-        let (stream, continuation) = AsyncThrowingStream<GPTProxyProbeResult, Error>.makeStream()
+        let (stream, continuation) = AsyncThrowingStream<GPTProxySnapshot, Error>.makeStream()
         let receiver = GPTProxyProbeReceiver(continuation)
-        guard let call = GptproxyProbe(route.subscription, route.regionCodes, receiver) else {
+        guard let call = GptproxyProbe(route.subscription, route.regionCodes, refresh, receiver) else {
             throw ModelFailure("GPT 代理测试无法启动")
         }
         defer { call.cancel() }
         var events = stream.makeAsyncIterator()
         let result = try await events.next()
         try Task.checkCancellation()
-        guard let result else { throw ModelFailure("GPT 代理未返回测试结果") }
+        guard let result else { throw ModelFailure("GPT 代理未返回测速结果") }
         return result
     }
 
@@ -105,30 +133,25 @@ private final class GPTProxyReceiver: NSObject, GptproxyResponseSinkProtocol {
     }
 }
 
-struct GPTProxyProbeResult: Sendable {
-    let region: GPTProxyRegion
-    let nodeName: String
-    let latencyMS: Int64
-}
-
 private final class GPTProxyProbeReceiver: NSObject, GptproxyProbeSinkProtocol {
-    private let continuation: AsyncThrowingStream<GPTProxyProbeResult, Error>.Continuation
+    private let continuation: AsyncThrowingStream<GPTProxySnapshot, Error>.Continuation
 
-    init(_ continuation: AsyncThrowingStream<GPTProxyProbeResult, Error>.Continuation) {
+    init(_ continuation: AsyncThrowingStream<GPTProxySnapshot, Error>.Continuation) {
         self.continuation = continuation
     }
 
-    func probed(_ region: String?, nodeName: String?, latencyMS: Int64, code: String?) {
+    func probed(_ snapshot: String?, code: String?) {
         if let failure = GPTProxyTransport.failure(for: code) {
             continuation.finish(throwing: failure)
             return
         }
-        guard let region, let location = GPTProxyRegion(rawValue: region) else {
-            continuation.finish(throwing: ModelFailure("测试返回了未选择的地区"))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let snapshot, let result = try? decoder.decode(GPTProxySnapshot.self, from: Data(snapshot.utf8)) else {
+            continuation.finish(throwing: ModelFailure("无法读取代理测速结果"))
             return
         }
-        let name = String((nodeName ?? "").prefix(120))
-        continuation.yield(GPTProxyProbeResult(region: location, nodeName: name, latencyMS: latencyMS))
+        continuation.yield(result)
         continuation.finish()
     }
 }

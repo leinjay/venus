@@ -1,7 +1,10 @@
+import AuthenticationServices
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    let appleAccount: AppleAccountStore
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
     @ObservedObject private var registry = ModelRegistry.shared
     @EnvironmentObject private var navigation: AppNavigation
@@ -17,6 +20,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack(path: $navigation.settingsPath) {
             List {
+                AppleAccountSection(account: appleAccount)
+
                 Section("外观") {
                     Picker("皮肤", selection: $skin) {
                         ForEach(AppSkin.allCases) { skin in Text(skin.title).tag(skin.rawValue) }
@@ -45,8 +50,21 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink("使用列表") { ModelBindingsView() }
-                    NavigationLink(value: SettingsRoute.gpt) { Label("GPT", systemImage: "key") }
-                } footer: { Text("百炼模型默认每日轮换。选择 GPT 后会持续使用，直到切换模型。今日总结可单独选择。") }
+                    NavigationLink(value: SettingsRoute.gpt) {
+                        providerLabel("GPT", logo: "OpenAILogo", artworkSize: 40)
+                    }
+                    NavigationLink(value: SettingsRoute.aliyun) {
+                        providerLabel("阿里云", logo: "AliyunLogo", artworkSize: 33)
+                    }
+                    NavigationLink { WebSearchSettingsView() } label: {
+                        Label("联网搜索", systemImage: "globe")
+                    }
+                } footer: { Text("对话默认使用每日轮换的阿里云模型。手动选择会保存在各自对话中。") }
+                Section {
+                    NavigationLink(value: SettingsRoute.atlasRouting) {
+                        Label("四隅路线服务", systemImage: "map")
+                    }
+                }
                 Section {
                     NavigationLink(value: SettingsRoute.storage) {
                         Label("存储空间分析", systemImage: "internaldrive")
@@ -63,12 +81,202 @@ struct SettingsView: View {
                     switch route {
                     case .models: ModelListView()
                     case .gpt: GPTSettingsView()
+                    case .aliyun: AliyunSettingsView()
                     case .storage: AppStorageAnalysisView()
+                    case .atlasRouting: AtlasRoutingSettingsView()
                     }
                 }
         }
         .onChange(of: navigation.settingsPath) { _, path in
             if path.isEmpty && navigation.returnTab != nil { navigation.returnFromSettings() }
+        }
+    }
+
+    private func providerLabel(_ title: LocalizedStringKey, logo: String, artworkSize: CGFloat) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(logo)
+                .renderingMode(.original)
+                .resizable()
+                .scaledToFit()
+                .frame(width: artworkSize, height: artworkSize)
+                .frame(width: 27, height: 24)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+struct AtlasRoutingSettingsView: View {
+    @EnvironmentObject private var navigation: AppNavigation
+    @AppStorage(AtlasRoutingSettings.preferDrivingKey) private var preferAmapDriving = false
+    @AppStorage(AtlasRoutingSettings.lanesKey) private var showsLanes = true
+    @State private var key = ""
+    @State private var hasSavedKey: Bool?
+    @State private var error: String?
+    @State private var confirmingRemoval = false
+
+    private var returnsToAtlas: Bool {
+        navigation.returnTab == AppNavigation.atlasTab && navigation.settingsPath == [.atlasRouting]
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("高德 Web 服务", value: status)
+                SecureField(hasSavedKey == true ? "更新 Web 服务 Key" : "高德 Web 服务 Key", text: $key)
+                    .textContentType(.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("保存 Key") { save(key) }
+                    .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if hasSavedKey == true {
+                    Button("移除 Key", role: .destructive) { confirmingRemoval = true }
+                }
+            } footer: {
+                Text("用于四隅在中国大陆查询公交换乘或补充路线。请求高德服务时会发送需要计算的起终点坐标，Key 保存在这台设备的钥匙串中。")
+            }
+            if hasSavedKey == true {
+                Section {
+                    Toggle("驾车优先使用高德路线", isOn: $preferAmapDriving)
+                } footer: {
+                    Text("在覆盖区域优先查询高德的转向指引和规划时路况。服务不可用时尝试 Apple 地图。")
+                }
+            }
+            Section {
+                Link("申请高德 Web 服务 Key",
+                     destination: URL(string: "https://lbs.amap.com/api/webservice/create-project-and-key")!)
+            } footer: {
+                Text("在高德开放平台添加 Key 时，将服务平台选为「Web 服务」。")
+            }
+            Section {
+                Toggle("路口车道示意", isOn: $showsLanes)
+                Link("© OpenStreetMap 贡献者 · ODbL", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+                if let data = AtlasLaneGuidance.dataURL {
+                    ShareLink(item: data) { Label("导出离线车道数据", systemImage: "square.and.arrow.up") }
+                }
+            } footer: {
+                Text("驾车时按已记录的车道数和转向绘制。资料随应用离线提供，覆盖情况随路段而异。")
+            }
+            if let error { Section { Text(error).foregroundStyle(AppTheme.terracotta) } }
+        }
+        .navigationTitle("四隅路线服务")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(returnsToAtlas)
+        .toolbar {
+            if returnsToAtlas {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { navigation.returnFromSettings() } label: { Label("返回四隅", systemImage: "chevron.left") }
+                }
+            }
+        }
+        .task {
+            do { hasSavedKey = try AtlasRoutingSettings.key() != nil }
+            catch { self.error = error.localizedDescription }
+        }
+        .confirmationDialog("移除高德 Web 服务 Key？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("移除", role: .destructive) { save(nil) }
+        }
+    }
+
+    private var status: String {
+        if let hasSavedKey { return hasSavedKey ? "Key 已保存" : "待配置" }
+        return error == nil ? "正在读取配置" : "无法读取配置"
+    }
+
+    private func save(_ value: String?) {
+        do {
+            try AtlasRoutingSettings.setKey(value)
+            hasSavedKey = value != nil
+            key = ""
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct WebSearchSettingsView: View {
+    @ObservedObject private var registry = ModelRegistry.shared
+    @State private var key = ""
+    @State private var error: String?
+    @State private var removing = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Tavily", value: registry.hasWebSearchKey ? "API Key 已保存" : "可选")
+                NavigationLink { GPTSettingsView() } label: {
+                    LabeledContent("GPT 联网", value: registry.gptWebSearchConfiguration() == nil ? "待配置" : "可用")
+                }
+                SecureField(registry.hasWebSearchKey ? "更新 API Key" : "Tavily API Key", text: $key)
+                    .textContentType(.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("保存 API Key") { save(key) }
+                    .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if registry.hasWebSearchKey {
+                    Button("移除 API Key", role: .destructive) { removing = true }
+                }
+            } footer: {
+                Text("开启联网后，应用会优先用 Tavily 检索网页。未配置 Tavily 时，可用已配置的 GPT 检索。检索服务只接收本轮搜索文字，答复仍由当前选中的对话模型生成。")
+            }
+            Section {
+                Link("获取 Tavily API Key", destination: URL(string: "https://app.tavily.com/")!)
+            }
+            if let error { Section { Text(error).foregroundStyle(AppTheme.terracotta) } }
+        }
+        .navigationTitle("联网搜索")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("移除这个 API Key？", isPresented: $removing, titleVisibility: .visible) {
+            Button("移除", role: .destructive) { save(nil) }
+        }
+    }
+
+    private func save(_ value: String?) {
+        do {
+            try registry.setWebSearchKey(value)
+            key = ""
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct AppleAccountSection: View {
+    @ObservedObject var account: AppleAccountStore
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Section("账户") {
+            if let profile = account.profile {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .font(.system(size: 42))
+                        .foregroundStyle(AppTheme.pine)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let name = profile.name {
+                            Text(name).font(.headline)
+                            Text("已通过 Apple 登录").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("已通过 Apple 登录")
+                        }
+                    }
+                }
+                Button("退出登录", role: .destructive, action: account.signOut)
+            } else if AppleAccountStore.isSignInEnabled {
+                SignInWithAppleButton(.signIn, onRequest: account.prepareSignIn, onCompletion: account.completeSignIn)
+                    .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                    .frame(height: 44)
+            } else {
+                Label("当前签名不支持 Apple 登录", systemImage: "person.crop.circle")
+                    .foregroundStyle(.secondary)
+            }
+            if let errorMessage = account.errorMessage {
+                Text(errorMessage).font(.footnote).foregroundStyle(.red)
+            }
         }
     }
 }
@@ -108,7 +316,6 @@ struct ModelListView: View {
                         NavigationLink(value: SettingsRoute.gpt) {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("GPT").font(.headline)
-                                Text(config.modelID).font(.caption).foregroundStyle(.secondary)
                                 Text(registry.status(config)).font(.caption).foregroundStyle(AppTheme.pine)
                             }.padding(.vertical, 4)
                         }
@@ -188,7 +395,7 @@ private struct ModelDeleteView: View {
 struct ModelBindingsView: View {
     var body: some View {
         List {
-            Section { ModelBindingPanel(purpose: .dialogue); ModelBindingPanel(purpose: .summary); ModelBindingPanel(purpose: .search); ModelBindingPanel(purpose: .transcription); ModelBindingPanel(purpose: .recordingSummary); ModelBindingPanel(purpose: .recordingTranscription) }
+            Section { ModelBindingPanel(purpose: .dialogue); ModelBindingPanel(purpose: .summary); ModelBindingPanel(purpose: .search); ModelBindingPanel(purpose: .transcription); ModelBindingPanel(purpose: .recordingSummary); ModelBindingPanel(purpose: .recordingTranscription); ModelBindingPanel(purpose: .routePlanning) }
             Section { Text("模型改名后引用保持有效；禁用、删除或调用参数变更后，旧请求会停止。配置测试仅使用固定样本。").font(.caption).foregroundStyle(.secondary) }
         }.navigationTitle("使用列表")
     }
@@ -196,7 +403,9 @@ struct ModelBindingsView: View {
 
 struct ModelBindingPanel: View {
     let purpose: ModelPurpose
+    var conversation: ModelConversation? = nil
     var onManage: (() -> Void)? = nil
+    var onModelChanged: () -> Void = {}
     @ObservedObject private var registry = ModelRegistry.shared
     @EnvironmentObject private var navigation: AppNavigation
 
@@ -205,11 +414,11 @@ struct ModelBindingPanel: View {
             Text(purpose.title + "模型").font(.headline)
             if purpose == .transcription || purpose == .recordingTranscription {
                 Text(registry.selected(purpose)?.modelID ?? "").font(.subheadline)
-            } else if purpose == .search || purpose == .recordingSummary {
-                Text("跟随任务对话：\(registry.selected(purpose)?.name ?? "未配置")").font(.subheadline)
+            } else if conversation == nil && (purpose == .search || purpose == .recordingSummary || purpose == .routePlanning) {
+                Text("对话内可单独选择模型").font(.subheadline)
             } else {
-                ConversationModelControl(purpose: purpose)
-                if let selected = registry.selected(purpose), AliyunModels.contains(selected.id) { AliyunUsageCard(configuration: selected) }
+                ConversationModelControl(purpose: purpose, conversation: conversation, onModelChanged: onModelChanged)
+                if let selected = registry.selected(purpose, conversation: conversation), AliyunModels.contains(selected.id) { AliyunUsageCard(configuration: selected) }
             }
             Button("管理模型配置") { if let onManage { onManage() } else { navigation.openModels() } }
                 .font(.caption).buttonStyle(.borderless)
@@ -218,92 +427,104 @@ struct ModelBindingPanel: View {
     }
 }
 
-struct ConversationModelControl<Actions: View>: View {
+struct ConversationModelControl: View {
     let purpose: ModelPurpose
-    var compact = false
-    var modelEnabled = true
-    @ViewBuilder var actions: () -> Actions
+    var conversation: ModelConversation? = nil
+    var onModelChanged: () -> Void = {}
     @ObservedObject private var registry = ModelRegistry.shared
     @State private var showingUsage = false
-    @State private var showingGPTParameters = false
+    @State private var showingModelPicker = false
+    @State private var pickerGPTModels: [String] = []
     @State private var error: String?
-    private var selected: ModelConfiguration? { registry.selected(purpose) }
+
+    private var selected: ModelConfiguration? { registry.selected(purpose, conversation: conversation) }
+    private var manual: ConversationModelSelection? {
+        if let conversation { return registry.activeModel(for: conversation) }
+        guard let id = registry.manualTextModel(purpose), id == selected?.id else { return nil }
+        return ConversationModelSelection(id)
+    }
     private var selectedAliyun: ModelConfiguration? { selected.flatMap { AliyunModels.contains($0.id) ? $0 : nil } }
     private var modelTitle: String {
-        if selected?.id == GPTModel.id { return "GPT" }
-        return AliyunModels.models.first { $0.id == selected?.id }?.title ?? "选择对话模型"
+        if selected?.id == GPTModel.id, let selected { return selected.modelID }
+        guard let selected else { return "选择对话模型" }
+        return AliyunModels.model(selected.id)?.title ?? selected.name
+    }
+    private var efforts: [ModelReasoningEffort] {
+        guard let selected else { return [] }
+        if selected.id == GPTModel.id { return GPTModel.reasoningEfforts(for: selected.modelID) }
+        return AliyunModels.model(selected.id)?.reasoningEfforts ?? []
     }
 
+    private var reasoningEffort: ModelReasoningEffort? { selected?.generation.reasoningEffort }
+
     var body: some View {
-        Group {
-            if compact {
-                Menu {
-                    actions()
-                    Section {
-                        Menu { choices } label: { Label(modelTitle, systemImage: "sparkles") }
-                            .disabled(!modelEnabled)
-                        if selected?.id == GPTModel.id {
-                            Button("GPT 参数", systemImage: "slider.horizontal.3") { showingGPTParameters = true }
-                                .disabled(!modelEnabled)
-                        }
-                        if selectedAliyun != nil { Button("查看模型用量", systemImage: "chart.bar.xaxis") { showingUsage = true } }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 23)).foregroundStyle(AppTheme.pine)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+        HStack(spacing: 12) {
+            if conversation != nil { reasoningMenu }
+            if selectedAliyun != nil {
+                Button { showingUsage = true } label: {
+                    Image(systemName: "chart.bar.xaxis").foregroundStyle(AppTheme.pine).padding(8)
+                        .background(AppTheme.sage, in: Capsule())
+                }.buttonStyle(.plain).accessibilityLabel("查看模型用量")
+            }
+            Spacer(minLength: 0)
+            Button {
+                pickerGPTModels = registry.availableGPTModels
+                showingModelPicker = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                    Text("模型 · " + modelTitle).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("对话选项")
-                .accessibilityValue(modelTitle)
-                .popover(isPresented: $showingUsage, content: usage)
-            } else {
-                HStack(spacing: 12) {
-                    Menu { choices } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "sparkles")
-                            Text(modelTitle)
-                            Image(systemName: "chevron.down").font(.caption2)
-                        }.font(.caption.weight(.medium)).foregroundStyle(AppTheme.pine)
-                    }.accessibilityLabel(purpose.title + "模型：" + (selected?.name ?? "未选择"))
-                    Spacer(minLength: 0)
-                    if selected?.id == GPTModel.id {
-                        Button("GPT 参数", systemImage: "slider.horizontal.3") { showingGPTParameters = true }
-                            .font(.caption).buttonStyle(.plain)
-                            .disabled(!modelEnabled)
-                    } else if selectedAliyun != nil {
-                        Button { showingUsage = true } label: {
-                            Image(systemName: "chart.bar.xaxis").foregroundStyle(AppTheme.pine).padding(8)
-                                .background(AppTheme.sage, in: Capsule())
-                        }.buttonStyle(.plain).accessibilityLabel("查看模型用量")
-                            .popover(isPresented: $showingUsage, content: usage)
-                    }
-                }
+                .frame(minHeight: 38)
+                .foregroundStyle(AppTheme.pine)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("模型")
+            .accessibilityValue(modelTitle)
+            .background {
+                ModelPickerAnchor(isPresented: showingModelPicker, content: ConversationModelPicker(
+                    gptModels: pickerGPTModels, selection: manual, selectsGPTModel: conversation != nil,
+                    onSelect: select, onClose: { showingModelPicker = false }
+                ))
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
             }
         }
-        .sheet(isPresented: $showingGPTParameters) { GPTParametersSheet() }
-        .alert("切换模型失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .font(.caption.weight(.medium))
+        .onChange(of: registry.availableGPTModels.isEmpty) { _, empty in
+            if showingModelPicker { pickerGPTModels = empty ? [] : registry.availableGPTModels }
+        }
+        .popover(isPresented: $showingUsage, content: usage)
+        .alert("更新对话模型失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
     }
 
-    @ViewBuilder private var choices: some View {
-        let manualID = registry.manualTextModel(purpose)
-        Button { select(nil) } label: {
-            if manualID == nil { Label("每日轮换", systemImage: "checkmark") }
-            else { Text("每日轮换") }
-        }
-        Button { select(GPTModel.id) } label: {
-            if manualID == GPTModel.id { Label("GPT", systemImage: "checkmark") }
-            else { Text("GPT") }
-        }
-        ForEach(AliyunModels.models) { model in
-            let title = model.title + (model.directSupply ? " · 阿里直供" : "")
-            Button { select(model.id) } label: {
-                if manualID == model.id { Label(title, systemImage: "checkmark") }
-                else { Text(title) }
+    private var reasoningMenu: some View {
+        let value = efforts.isEmpty ? "不支持" : reasoningEffort?.title ?? "默认"
+        return Menu {
+            choice("模型默认", selected: reasoningEffort == nil) { setReasoning(nil) }
+            ForEach(efforts) { effort in
+                choice(effort.title, selected: reasoningEffort == effort) { setReasoning(effort) }
             }
+        } label: {
+            HStack(spacing: 4) {
+                Text("推理程度 · " + value)
+                if !efforts.isEmpty { Image(systemName: "chevron.down").font(.caption2) }
+            }
+            .frame(minHeight: 38)
+            .foregroundStyle(efforts.isEmpty ? AppTheme.secondary : AppTheme.pine)
+        }
+        .disabled(efforts.isEmpty)
+        .accessibilityLabel("推理程度")
+        .accessibilityValue(value)
+    }
+
+    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if selected { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
         }
     }
 
@@ -314,15 +535,271 @@ struct ConversationModelControl<Actions: View>: View {
         }
     }
 
-    private func select(_ id: UUID?) {
-        do { try registry.bind(id, to: purpose) }
+    private func setReasoning(_ effort: ModelReasoningEffort?) {
+        guard let conversation else { return }
+        do {
+            try registry.setReasoning(effort, for: conversation)
+            onModelChanged()
+        }
         catch { self.error = error.localizedDescription }
+    }
+
+    private func select(_ selection: ConversationModelSelection?) throws {
+        guard selection?.providerID != manual?.providerID || selection?.gptModelID != manual?.gptModelID || (selection == nil && conversation != nil) else { return }
+        if let conversation {
+            try registry.selectModel(selection, for: conversation)
+            onModelChanged()
+        } else { try registry.bind(selection?.providerID, to: purpose) }
     }
 }
 
-extension ConversationModelControl where Actions == EmptyView {
-    init(purpose: ModelPurpose) {
-        self.init(purpose: purpose) { EmptyView() }
+private struct ConversationModelPicker: View {
+    private enum Provider: String, Hashable { case aliyun = "阿里云", gpt = "GPT" }
+    static let width: CGFloat = 252
+
+    let gptModels: [String]
+    let selection: ConversationModelSelection?
+    let selectsGPTModel: Bool
+    let onSelect: (ConversationModelSelection?) throws -> Void
+    let onClose: () -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 40
+    @State private var provider: Provider
+    @State private var error: String?
+
+    init(gptModels: [String], selection: ConversationModelSelection?, selectsGPTModel: Bool,
+         onSelect: @escaping (ConversationModelSelection?) throws -> Void, onClose: @escaping () -> Void) {
+        self.gptModels = gptModels
+        self.selection = selection
+        self.selectsGPTModel = selectsGPTModel
+        self.onSelect = onSelect
+        self.onClose = onClose
+        _provider = State(initialValue: !gptModels.isEmpty && selection?.providerID == GPTModel.id ? .gpt : .aliyun)
+    }
+
+    private var showingGPT: Bool { provider == .gpt && !gptModels.isEmpty }
+    private var defaultSelected: Bool {
+        if showingGPT { return selection?.providerID == GPTModel.id && selection?.gptModelID == nil }
+        return selection == nil
+    }
+
+    private var listHeight: CGFloat {
+        let count = showingGPT ? (selectsGPTModel ? gptModels.count : 0) : AliyunModels.models.count
+        return rowHeight * CGFloat(min(count + 1, 6))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !gptModels.isEmpty {
+                Picker("模型服务", selection: $provider) {
+                    Text(Provider.aliyun.rawValue).tag(Provider.aliyun)
+                    Text(Provider.gpt.rawValue).tag(Provider.gpt)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+            ScrollView {
+                VStack(spacing: 0) {
+                    row("默认选择", selected: defaultSelected) {
+                        choose(showingGPT ? ConversationModelSelection(GPTModel.id) : nil)
+                    }
+                    if showingGPT {
+                        if selectsGPTModel {
+                            ForEach(gptModels, id: \.self) { model in
+                                row(model, selected: selection?.gptModelID == model) {
+                                    choose(ConversationModelSelection(GPTModel.id, gptModelID: model))
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(AliyunModels.models) { model in
+                            row(model.title + (model.directSupply ? " · 阿里直供" : ""), selected: selection?.providerID == model.id) {
+                                choose(ConversationModelSelection(model.id))
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(idealHeight: listHeight, maxHeight: listHeight)
+            .id(provider)
+            if let error {
+                Divider()
+                Text(error).font(.caption).foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+            }
+        }
+        .frame(idealWidth: Self.width, maxWidth: Self.width)
+        .font(.subheadline)
+        .padding(.vertical, 4)
+        .tint(AppTheme.pine)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16).strokeBorder(AppTheme.line, lineWidth: 1).allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+        .accessibilityAction(.escape, onClose)
+        .onChange(of: gptModels.isEmpty) { _, empty in if empty { provider = .aliyun } }
+    }
+
+    private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(AppTheme.ink).lineLimit(1)
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(AppTheme.pine) }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func choose(_ selection: ConversationModelSelection?) {
+        do {
+            try onSelect(selection)
+            onClose()
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct ModelPickerAnchor: UIViewControllerRepresentable {
+    let isPresented: Bool
+    let content: ConversationModelPicker
+
+    func makeUIViewController(context: Context) -> ModelPickerAnchorController {
+        ModelPickerAnchorController()
+    }
+
+    func updateUIViewController(_ controller: ModelPickerAnchorController, context: Context) {
+        controller.update(isPresented ? content : nil)
+    }
+
+    static func dismantleUIViewController(_ controller: ModelPickerAnchorController, coordinator: ()) {
+        controller.update(nil)
+    }
+}
+
+private final class ModelPickerAnchorController: UIViewController, UIViewControllerTransitioningDelegate {
+    private var content: ConversationModelPicker?
+    private var picker: UIHostingController<ConversationModelPicker>?
+
+    override func loadView() {
+        view = UIView()
+        view.isUserInteractionEnabled = false
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        showPickerIfNeeded()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        picker?.presentationController?.containerView?.setNeedsLayout()
+    }
+
+    func update(_ content: ConversationModelPicker?) {
+        self.content = content
+        guard let content else {
+            picker?.dismiss(animated: false)
+            picker = nil
+            return
+        }
+        if let picker {
+            picker.rootView = content
+            picker.presentationController?.containerView?.setNeedsLayout()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.showPickerIfNeeded() }
+        }
+    }
+
+    private func showPickerIfNeeded() {
+        guard picker == nil, let content, viewIfLoaded?.window != nil else { return }
+        let host = UIHostingController(rootView: content)
+        host.modalPresentationStyle = .custom
+        host.transitioningDelegate = self
+        host.safeAreaRegions = []
+        host.sizingOptions = .preferredContentSize
+        host.preferredContentSize = host.sizeThatFits(in: CGSize(
+            width: ConversationModelPicker.width, height: UIView.layoutFittingExpandedSize.height
+        ))
+        host.view.backgroundColor = .clear
+        host.view.accessibilityViewIsModal = true
+        picker = host
+        present(host, animated: false)
+    }
+
+    func presentationController(forPresented presented: UIViewController, presenting: UIViewController?,
+                                source: UIViewController) -> UIPresentationController? {
+        ModelPickerPresentation(presented: presented, presenting: presenting, anchor: view) { [weak self] in
+            self?.content?.onClose()
+        }
+    }
+}
+
+private final class ModelPickerPresentation: UIPresentationController {
+    private weak var anchor: UIView?
+    private let dismissPicker: () -> Void
+    private let backdrop = UIControl()
+
+    init(presented: UIViewController, presenting: UIViewController?, anchor: UIView, dismissPicker: @escaping () -> Void) {
+        self.anchor = anchor
+        self.dismissPicker = dismissPicker
+        super.init(presentedViewController: presented, presenting: presenting)
+    }
+
+    override var shouldRemovePresentersView: Bool { false }
+    override var adaptivePresentationStyle: UIModalPresentationStyle { .none }
+    override func adaptivePresentationStyle(for traitCollection: UITraitCollection) -> UIModalPresentationStyle { .none }
+
+    override var frameOfPresentedViewInContainerView: CGRect {
+        guard let containerView, let anchor, let window = anchor.window else { return .zero }
+        let windowSafeArea = containerView.convert(window.safeAreaLayoutGuide.layoutFrame, from: window)
+        let available = containerView.bounds.intersection(windowSafeArea).insetBy(dx: 8, dy: 8)
+        return Self.frame(for: anchor.convert(anchor.bounds, to: containerView),
+                          size: presentedViewController.preferredContentSize, within: available)
+    }
+
+    private static func frame(for anchor: CGRect, size: CGSize, within available: CGRect) -> CGRect {
+        guard available.width > 0, available.height > 0 else { return .zero }
+        let gap: CGFloat = 6
+        let upperEdge = min(anchor.minY - gap, available.maxY)
+        let lowerEdge = max(anchor.maxY + gap, available.minY)
+        let roomAbove = max(0, upperEdge - available.minY)
+        let roomBelow = max(0, available.maxY - lowerEdge)
+        let opensAbove = roomAbove >= size.height || roomAbove >= roomBelow
+        let height = min(size.height, opensAbove ? roomAbove : roomBelow)
+        let width = min(size.width, available.width)
+        let left = min(max(anchor.maxX - width, available.minX), available.maxX - width)
+        return CGRect(x: left, y: opensAbove ? upperEdge - height : lowerEdge, width: width, height: height)
+    }
+
+    override func presentationTransitionWillBegin() {
+        guard let containerView else { return }
+        backdrop.frame = containerView.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.addAction(UIAction { [weak self] _ in self?.dismissPicker() }, for: .touchUpInside)
+        containerView.insertSubview(backdrop, at: 0)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged),
+                                               name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    }
+
+    @objc private func keyboardFrameChanged() {
+        containerView?.setNeedsLayout()
+    }
+
+    override func preferredContentSizeDidChange(forChildContentContainer container: any UIContentContainer) {
+        super.preferredContentSizeDidChange(forChildContentContainer: container)
+        containerView?.setNeedsLayout()
+    }
+
+    override func containerViewWillLayoutSubviews() {
+        super.containerViewWillLayoutSubviews()
+        presentedView?.frame = frameOfPresentedViewInContainerView
     }
 }
 

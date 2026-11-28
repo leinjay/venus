@@ -74,6 +74,24 @@ final class TaskDailyOverviewTests: XCTestCase {
         XCTAssertEqual(nextDay.overdue.count, 1)
     }
 
+    func testSummaryDeliveryUsesThreeLocalTimesAndRespectsHiddenContent() {
+        let deliveries = TaskSummaryDelivery.allCases
+        XCTAssertEqual(deliveries.map { $0.time.hour }, [8, 12, 17])
+        XCTAssertEqual(deliveries.map { $0.time.minute }, [30, 0, 30])
+
+        let task = ReminderItem(title: "处理审批", dueAt: now.addingTimeInterval(-3600))
+        let evening = TaskSummaryDelivery.evening.body(tasks: [task], history: [:], after: now, hideDetails: false, calendar: calendar)
+        XCTAssertTrue(evening.contains("2026-11-08"))
+        XCTAssertTrue(evening.contains("逾期 1"))
+        XCTAssertTrue(evening.contains(task.title))
+
+        let morning = TaskSummaryDelivery.morning.body(tasks: [task], history: [:], after: now, hideDetails: false, calendar: calendar)
+        XCTAssertTrue(morning.contains("2026-11-09"))
+        let hidden = TaskSummaryDelivery.evening.body(tasks: [task], history: [:], after: now, hideDetails: true, calendar: calendar)
+        XCTAssertFalse(hidden.contains(task.title))
+        XCTAssertFalse(hidden.contains("逾期 1"))
+    }
+
     func testTaskSwipesRequireDeliberateHorizontalMovement() {
         XCTAssertEqual(TaskDetailSwipe.action(tab: 0, translation: CGSize(width: -100, height: 5)), .tab(1))
         XCTAssertEqual(TaskDetailSwipe.action(tab: 0, translation: CGSize(width: 100, height: 5)), .exit)

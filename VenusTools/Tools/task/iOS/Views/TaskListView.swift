@@ -27,7 +27,7 @@ struct TaskListView: View {
     @State private var today = false
     @State private var showsSmartSearch = false
     @State private var smartSearchSelection: UUID?
-    @State private var smartSearch = SmartSearchConversation()
+    @State private var smartSearch = SmartSearchConversation(scope: .tasks)
     @State private var manageAfterToday = false
     @State private var notificationError: String?
     @AppStorage("tasks.grid") private var listTimeline = false
@@ -157,14 +157,14 @@ struct TaskListView: View {
                 }.padding(20).padding(.bottom, 76)
             }
             .background(AppTheme.canvas.ignoresSafeArea())
-            .navigationTitle("任务提醒").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("庶务").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button { path.append(.new) } label: { Image(systemName: "plus") }.accessibilityLabel("新建任务") }
                 ToolbarItem(placement: .topBarTrailing) { Menu {
                     Button("回收站（\(store.deleted.count)）") { recycle = true }
                     Button("重试通知与同步") { store.retryDelivery() }
                     Toggle("通知隐藏标题与内容", isOn: $hideTitle)
-                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("任务选项") }
+                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("庶务选项") }
             }
             .navigationDestination(for: TaskRoute.self) { route in
                 switch route {
@@ -226,6 +226,13 @@ struct TaskListView: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { now = Date(); store.refreshNotifications() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in store.refreshNotifications() }
         .onChange(of: store.notificationTaskID) { _, id in if let id { if store.item(id) != nil { path = [.detail(id)] } else { notificationError = "该任务已删除或不存在" }; store.notificationTaskID = nil } }
+        .onChange(of: store.notificationSummaryRequested, initial: true) { _, requested in
+            guard requested else { return }
+            navigation.selectedTab = 0
+            path = []
+            today = true
+            store.notificationSummaryRequested = false
+        }
         .alert("移到回收站？", isPresented: Binding(
             get: { taskToDelete != nil },
             set: { if !$0 { taskToDelete = nil } }

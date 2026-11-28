@@ -59,11 +59,131 @@ final class GPTModelTests: XCTestCase {
     }
 
     func testRateLimitSnapshotPreservesAnExhaustedQuota() throws {
-        let limits = try XCTUnwrap(GPTRateLimits(json: #"{"x-ratelimit-remaining-requests":"0","x-ratelimit-limit-requests":"60","x-ratelimit-remaining-tokens":"invalid"}"#,
-                                               modelID: "test-model"))
+        let observed = Date(timeIntervalSince1970: 500)
+        let limits = try XCTUnwrap(GPTRateLimits(
+            json: #"{"x-ratelimit-remaining-requests":"0","x-ratelimit-limit-requests":"60","x-ratelimit-reset-requests":"1m1.25s","x-ratelimit-reset-tokens":"450ms","x-ratelimit-remaining-tokens":"invalid"}"#,
+            modelID: "test-model", date: observed
+        ))
         XCTAssertEqual(limits.remainingRequests, 0)
         XCTAssertEqual(limits.requestLimit, 60)
         XCTAssertNil(limits.remainingTokens)
+        XCTAssertEqual(try XCTUnwrap(limits.requestResetAt).timeIntervalSince(observed), 61.25, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(limits.tokenResetAt).timeIntervalSince(observed), 0.45, accuracy: 0.001)
         XCTAssertNil(GPTRateLimits(json: "{}", modelID: "test-model"))
+    }
+
+    func testCatalogKeepsGPTSixOrNewerTextModelsAndSkipsShutdownModels() throws {
+        let json = """
+        {"data":[{"id":"gpt-6.2-sol"},{"id":"gpt-5.5-pro"},{"id":"gpt-6-audio-preview"},
+                 {"id":"gpt-image-1"},{"id":"gpt-7"},{"id":"gpt-6-cyber"},
+                 {"id":"gpt-6-legacy","shutdown_date":"2025-12-01"},{"id":"chat-latest","shutdown_date":null},
+                 {"id":"ft:gpt-6-luna:team:instance:abcd"},{"id":"gpt-6.2-sol"}]}
+        """
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-27T00:00:00Z"))
+        let models = try GPTModel.conversationModels(from: Data(json.utf8), now: now)
+        XCTAssertEqual(Set(models), ["gpt-6.2-sol", "gpt-7", "ft:gpt-6-luna:team:instance:abcd"])
+        XCTAssertEqual(models.count, 3)
+        XCTAssertEqual(GPTModel.defaultModel(in: ["gpt-6-luna", "gpt-6.2-sol"]), "gpt-6.2-sol")
+        XCTAssertEqual(GPTModel.defaultModel(in: ["gpt-6-luna"]), "gpt-6-luna")
+        XCTAssertNil(GPTModel.defaultModel(in: []))
+        XCTAssertFalse(GPTModel.reasoningEfforts(for: "gpt-6.2-sol").contains(.none))
+        XCTAssertTrue(GPTModel.reasoningEfforts(for: "gpt-6-luna").contains(.max))
+        XCTAssertEqual(GPTModel.reasoningEfforts(for: "gpt-4.1"), [])
+    }
+
+    func testResponsesOnlyModelsUseRealCompletionAndUsageEvents() throws {
+        var options = GPTRequestOptions(GPTModel.configuration)
+        options.modelID = "gpt-5.5-pro"
+        options.reasoningEffort = .high
+        options.maxCompletionTokens = 120
+        let config = options.applying(to: GPTModel.configuration)
+        let request = try ModelWire.request(config, key: "test-key", system: "说明", prompt: "输入", imageJPEGs: [Data([0xFF])])
+        XCTAssertEqual(request.url?.path, "/v1/responses")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["max_output_tokens"] as? Int, 120)
+        XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], "high")
+        XCTAssertNil(body["messages"])
+        let delta = #"data: {"type":"response.output_text.delta","delta":"成功"}"# + "\n\n"
+        let complete = #"data: {"type":"response.completed","response":{"status":"completed","error":null,"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"成功"}]}],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}}"# + "\n\n"
+        var decoder = ModelStreamDecoder(adapter: .openAI, responses: true)
+        for byte in (delta + complete).utf8 { _ = try decoder.append(byte) }
+        XCTAssertEqual(try decoder.finish(), "成功")
+        XCTAssertEqual(decoder.usage, ModelTokenUsage(input: 3, output: 4, total: 7))
+        XCTAssertThrowsError(try ModelWire.response(Data(delta.utf8), config: config, status: 200))
+    }
+
+    func testWebSearchUsesResponsesOnlyWhenEnabled() throws {
+        let config = GPTModel.configuration
+        let regular = try ModelWire.request(config, key: "test-key", system: "系统", prompt: "问题")
+        let search = try ModelWire.request(config, key: "test-key", system: "系统", prompt: "问题", webSearch: true)
+        let regularBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(regular.httpBody)) as? [String: Any])
+        let searchBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(search.httpBody)) as? [String: Any])
+        XCTAssertEqual(regular.url?.path, "/v1/chat/completions")
+        XCTAssertNil(regularBody["tools"])
+        XCTAssertEqual(search.url?.path, "/v1/responses")
+        XCTAssertEqual(searchBody["tools"] as? [[String: String]], [["type": "web_search"]])
+        XCTAssertEqual(searchBody["tool_choice"] as? String, "required")
+        XCTAssertEqual(searchBody["store"] as? Bool, false)
+    }
+
+    func testSearchCitationsSurviveStreamingAndIgnoreInvalidURLs() throws {
+        let payload = #"""
+        {"status":"completed","output":[
+          {"type":"web_search_call","status":"completed"},
+          {"type":"message","role":"assistant","content":[
+            {"type":"output_text","text":"外滩🌙"},
+            {"type":"output_text","text":"开放","annotations":[
+              {"type":"url_citation","title":"官方页面","url":"https://example.com/visit","end_index":2},
+              {"type":"url_citation","title":"内部","url":"file:///example","end_index":1}
+            ]}
+          ]}
+        ]}
+        """#
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        let compact = String(decoding: try JSONSerialization.data(withJSONObject: raw), as: UTF8.self)
+        let event = "data: {\"type\":\"response.completed\",\"response\":\(compact)}\n\n"
+        var decoder = ModelStreamDecoder(adapter: .openAI, responses: true, webSearch: true)
+        for byte in event.utf8 { _ = try decoder.append(byte) }
+        XCTAssertEqual(try decoder.finish(), "外滩🌙开放")
+        let reply = try XCTUnwrap(decoder.webReply)
+        XCTAssertEqual(reply.citations.map(\.endIndex), [5])
+        XCTAssertEqual(reply.citations.first?.url.absoluteString, "https://example.com/visit")
+        XCTAssertEqual(try ModelWire.webReply(raw).citations.map(\.title), ["官方页面"])
+        XCTAssertThrowsError(try ModelWire.webReply(["status": "completed", "output": []]))
+    }
+
+    func testLegacyProxyDefaultsAddGermanyAndKeepSavedAddressReference() throws {
+        let existing = try JSONDecoder().decode(GPTProxySettings.self,
+            from: Data(#"{"source":"custom","regions":["JP","US","SG"],"customSubscriptionRef":"ref"}"#.utf8))
+        XCTAssertEqual(existing.regions, Set(GPTProxyRegion.allCases))
+        XCTAssertEqual(existing.customSubscriptionRef, "ref")
+        let partial = try JSONDecoder().decode(GPTProxySettings.self, from: Data(#"{"source":"bundled","regions":["JP"]}"#.utf8))
+        XCTAssertEqual(partial.regions, [.japan])
+        XCTAssertEqual(try JSONDecoder().decode(GPTProxySettings.self, from: JSONEncoder().encode(partial)), partial)
+    }
+
+    func testSharedSearchUsesIndependentCredentialsAndUntrustedSnippets() throws {
+        let request = try TavilySearchWire.request(query: " 上海\n  豫园 ", key: "search-fixture")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(request.url?.absoluteString, "https://api.tavily.com/search")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer search-fixture")
+        XCTAssertEqual(body["query"] as? String, "上海 豫园")
+        XCTAssertFalse(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains("search-fixture"))
+        XCTAssertThrowsError(try TavilySearchWire.request(query: "  ", key: "search-fixture"))
+
+        let payload = #"""
+        {"results":[
+          {"title":"信息 [官方]","url":"https://example.com/visit","content":"开放信息"},
+          {"title":"重复","url":"https://example.com/visit","content":"重复内容"},
+          {"title":"文件","url":"file:///example","content":"非网页"},
+          {"title":"有凭据的链接","url":"https://secret@example.com/visit","content":"非网页"}
+        ]}
+        """#
+        let reply = try TavilySearchWire.response(Data(payload.utf8), status: 200)
+        XCTAssertEqual(reply.citations.map(\.url.absoluteString), ["https://example.com/visit"])
+        XCTAssertTrue(reply.promptContext.contains("开放信息"))
+        XCTAssertFalse(reply.promptContext.contains("非网页"))
+        XCTAssertTrue(reply.appendingSources(to: "回答").contains("](https://example.com/visit)"))
+        XCTAssertThrowsError(try TavilySearchWire.response(Data(), status: 401))
     }
 }

@@ -7,6 +7,7 @@ struct TaskTodayView: View {
     @State private var now = Date()
     @State private var messages: [TaskMessage] = []
     @State private var input = ""
+    @State private var webSearchEnabled = false
     @State private var generating = false
     @State private var responsePhase = ModelResponsePhase.waiting
     @State private var completedResponseID: UUID?
@@ -30,6 +31,7 @@ struct TaskTodayView: View {
         TaskDailyOverview(tasks: store.reminders, history: store.database.executionHistory, now: now)
     }
     private var unplanned: [ReminderItem] { store.reminders.filter { !$0.isDone && $0.schedule.mode == .unplanned } }
+    private var modelConversation: ModelConversation { .dailySummary(TaskSchedule.dayString(now)) }
 
     var body: some View {
         NavigationStack {
@@ -71,9 +73,10 @@ struct TaskTodayView: View {
                                 }.padding(.top, 12)
                             }.font(.subheadline).surfaceCard(padding: 14)
                             DisclosureGroup("今日总结模型", isExpanded: $modelExpanded) {
-                                Text("今日概览和这里的问答使用此模型，与任务编辑的对话模型分别设置。更改后点击重试或刷新。")
+                                Text("这里的概览和问答使用本对话的模型。更改后可重试或刷新。")
                                     .font(.caption).foregroundStyle(AppTheme.secondary).padding(.vertical, 8)
-                                ModelBindingPanel(purpose: .summary, onManage: onManageModels)
+                                ModelBindingPanel(purpose: .summary, conversation: modelConversation, onManage: onManageModels)
+                                    .disabled(generating)
                             }
                                 .font(.subheadline).surfaceCard(padding: 14)
                                 .id("summary-model")
@@ -102,11 +105,15 @@ struct TaskTodayView: View {
                     }
                 }
                 VStack(spacing: 10) {
-                    ConversationModelControl(purpose: .summary).disabled(generating)
+                    ConversationModelControl(purpose: .summary, conversation: modelConversation).disabled(generating)
                     HStack(alignment: .bottom, spacing: 8) {
                         ChatFileImportMenu(input: $input, limit: 2000).disabled(generating)
-                        TextField("问问今天的安排…", text: $input, axis: .vertical)
-                            .lineLimit(1...3).focused($focused).chatInputSurface()
+                        ChatWebSearchButton(enabled: $webSearchEnabled, purpose: .summary, conversation: modelConversation)
+                            .disabled(generating)
+                        ChatComposerField(placeholder: "问问今天的安排…", text: $input, focused: $focused,
+                                          maximumLines: 3, voiceEnabled: !generating)
+                            .id(modelConversation.storageKey)
+                            .chatInputSurface(verticalPadding: 0)
                         ChatSendButton(generating: generating) {
                             if generating { cancel() } else { generate(question: input) }
                         }
@@ -188,6 +195,8 @@ struct TaskTodayView: View {
         responsePhase = .waiting; completedResponseID = nil
         failureReason = nil; failedQuestion = nil; source = "正在连接 AI"
         let snapshot = overview, current = token, revision = store.revision
+        let conversation = modelConversation
+        let searchWeb = webSearchEnabled && !question.isEmpty
         let context = TaskConversationMemory.context(messages)
         if !question.isEmpty && appendUserMessage { messages.append(TaskMessage(isUser: true, text: question, state: .complete)) }
         if !question.isEmpty && input.trimmingCharacters(in: .whitespacesAndNewlines) == question { input = "" }
@@ -197,16 +206,21 @@ struct TaskTodayView: View {
         request = Task {
             do {
                 let modelDay = AliyunModelRotation.localDay()
-                let modelName = registry.selected(.summary, on: modelDay)?.name ?? "今日总结模型"
+                let modelName = registry.selected(.summary, on: modelDay, conversation: conversation)?.modelID ?? "今日总结模型"
+                let activity: @MainActor @Sendable (ModelResponsePhase) -> Void = { phase in
+                    guard current == token, generating else { return }
+                    responsePhase = phase
+                }
+                let webContext = searchWeb ? try await ConfiguredModelService.shared.research(
+                    query: question, purpose: .summary, conversation: conversation, onActivity: activity) : nil
                 let output = try await ConfiguredModelService.shared.respond(
                     purpose: .summary,
                     system: TaskOverviewReply.instructions + "\n前文是今天这段对话的记忆，请承接用户明确说过的偏好与问题；本轮最新任务统计优先于历史回答，不重复执行旧请求。",
                     prompt: snapshot.context + "\n最近对话（仅用于理解问题）：\n" + context + "\n用户问题：" + (question.isEmpty ? "分析今天的任务情况，简短说明先做什么。" : question),
                     modelDay: modelDay,
-                    onActivity: { phase in
-                        guard current == token, generating else { return }
-                        responsePhase = phase
-                    },
+                    conversation: conversation,
+                    webContext: webContext,
+                    onActivity: activity,
                     onProgress: { partial in
                         guard current == token, generating, revision == store.revision,
                               let index = messages.firstIndex(where: { $0.id == assistant.id }) else { return }
@@ -218,7 +232,9 @@ struct TaskTodayView: View {
                 let message = try ModelReplyPreview.finishedSummary(in: output)
                 guard current == token, revision == store.revision,
                       let index = messages.firstIndex(where: { $0.id == assistant.id }) else { return }
-                messages[index].text = String(message.prefix(1900)); messages[index].state = .complete; generating = false
+                let concise = String(message.prefix(1900))
+                messages[index].text = webContext?.appendingSources(to: concise) ?? concise
+                messages[index].state = .complete; generating = false
                 completedResponseID = assistant.id
                 source = "AI · \(modelName)"
                 persistConversation()

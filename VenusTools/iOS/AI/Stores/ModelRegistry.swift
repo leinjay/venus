@@ -25,14 +25,75 @@ private enum ModelKeychain {
     static func delete(_ reference: String) {
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: reference] as CFDictionary)
     }
+    static func replace(_ value: ModelCredential?, reference: String) throws {
+        let query = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                     kSecAttrAccount as String: reference] as CFDictionary
+        guard let value else {
+            let status = SecItemDelete(query)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw ModelFailure("无法移除安全存储中的凭据") }
+            return
+        }
+        let changes = [kSecValueData as String: try JSONEncoder().encode(value)] as CFDictionary
+        let status = SecItemUpdate(query, changes)
+        if status == errSecItemNotFound { try write(value, reference: reference) }
+        else if status != errSecSuccess { throw ModelFailure("凭据写入失败，原配置已保留") }
+    }
 }
+
+enum AtlasRoutingSettings {
+    private static let keyReference = "atlas.routing.amap"
+    static let preferDrivingKey = "atlas.routing.preferAmapDriving"
+    static let lanesKey = "atlas.navigation.laneDiagrams"
+
+    static func key() throws -> String? {
+        try ModelKeychain.read(keyReference)?.key
+    }
+
+    static func setKey(_ input: String?) throws {
+        let key = input?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let key {
+            guard !key.isEmpty, !key.contains(where: \.isWhitespace) else {
+                throw ModelFailure("请输入有效的高德 Web 服务 Key")
+            }
+            try ModelValidation.validateKey(key)
+        }
+        try ModelKeychain.replace(key.map { ModelCredential(key: $0) }, reference: keyReference)
+    }
+}
+
+enum ModelWebSearchProvider: Equatable {
+    case tavily
+    case gpt(ModelConfiguration, shared: Bool)
+
+    var usesSharedGPT: Bool {
+        if case .gpt(_, shared: true) = self { return true }
+        return false
+    }
+}
+
 @MainActor
 final class ModelRegistry: ObservableObject {
     static let shared = ModelRegistry()
+    private static let webSearchKeyReference = "chat.web-search.tavily"
     @Published private var data: ModelSettingsData
     @Published private var modelDay = AliyunModelRotation.localDay()
     @Published private(set) var callEpoch = 0
     @Published var storageError: String?
+    @Published private(set) var hasWebSearchKey = (try? ModelKeychain.read(ModelRegistry.webSearchKeyReference))?.key.isEmpty == false
+
+    func webSearchKey() throws -> String? {
+        try ModelKeychain.read(Self.webSearchKeyReference)?.key
+    }
+
+    func setWebSearchKey(_ input: String?) throws {
+        let key = input?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let key {
+            guard !key.isEmpty else { throw ModelFailure("请输入 Tavily API Key") }
+            try ModelValidation.validateKey(key)
+        }
+        try ModelKeychain.replace(key.map { ModelCredential(key: $0) }, reference: Self.webSearchKeyReference)
+        hasWebSearchKey = key != nil
+    }
     @Published private(set) var aliyunUsage: [String: ModelTokenUsage] = {
         guard let bytes = UserDefaults.standard.data(forKey: "models.aliyun.usage.v1") else { return [:] }
         return (try? JSONDecoder().decode([String: ModelTokenUsage].self, from: bytes)) ?? [:]
@@ -44,20 +105,35 @@ final class ModelRegistry: ObservableObject {
         }
         return value
     }()
-    @Published private(set) var gptRateLimits: GPTRateLimits? = {
-        guard let bytes = UserDefaults.standard.data(forKey: "models.gpt.rate-limits.v1") else { return nil }
-        return try? JSONDecoder().decode(GPTRateLimits.self, from: bytes)
+    @Published private(set) var gptRateLimits: [String: GPTRateLimits] = {
+        let defaults = UserDefaults.standard, decoder = JSONDecoder()
+        if let bytes = defaults.data(forKey: "models.gpt.rate-limits.v2"),
+           let limits = try? decoder.decode([String: GPTRateLimits].self, from: bytes) { return limits }
+        if let bytes = defaults.data(forKey: "models.gpt.rate-limits.v1"),
+           let legacy = try? decoder.decode(GPTRateLimits.self, from: bytes) { return [legacy.modelID: legacy] }
+        return [:]
     }()
+    @Published private(set) var gptProxySnapshot: GPTProxySnapshot?
+    @Published private(set) var gptProxyChecking = false
+    @Published private(set) var gptProxyError: String?
+    @Published private(set) var gptModelListError: String?
+    @Published private var gptModels: [String] = []
+    private var proxyProbeID: UUID?
+    private var catalogTask: Task<Void, Never>?
+    private var catalogCheckedAt = Date.distantPast
     private let file: URL
     private var writable = true
     var configurations: [ModelConfiguration] {
-        AliyunModels.configurations + [gptConfiguration]
+        AliyunModels.models.map { AliyunModels.configuration(for: $0, options: aliyunRequestOptions) } + [gptConfiguration]
             + data.configurations.filter { $0.id != GPTModel.id && !AliyunModels.contains($0.id) && $0.execution != .onDevice && $0.textCapable && $0.modelID.lowercased().contains("deepseek") }.sorted { $0.createdAt < $1.createdAt }
     }
     var gptConfiguration: ModelConfiguration {
         var config = GPTModel.configuration
         if let saved = data.configurations.first(where: { $0.id == GPTModel.id }) {
             config = GPTRequestOptions(saved).applying(to: config)
+            if let effort = config.generation.reasoningEffort, !GPTModel.reasoningEfforts(for: config.modelID).contains(effort) {
+                config.generation.reasoningEffort = nil
+            }
             config.credentialRef = saved.credentialRef
             config.revision = saved.revision
             config.createdAt = saved.createdAt
@@ -68,6 +144,9 @@ final class ModelRegistry: ObservableObject {
     }
     var gptProxySettings: GPTProxySettings { data.gptProxy ?? GPTProxySettings() }
     var hasGPTKey: Bool { (try? credential(gptConfiguration))?.key.isEmpty == false }
+    var availableGPTModels: [String] { gptProxySnapshot?.activeNode == nil ? [] : gptModels }
+    var aliyunRequestOptions: AliyunRequestOptions { data.aliyunRequestOptions ?? AliyunRequestOptions() }
+    var hasBundledAliyunKey: Bool { (try? AliyunModels.bundledKey()) != nil }
 
     private init() {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Settings", isDirectory: true)
@@ -82,6 +161,8 @@ final class ModelRegistry: ObservableObject {
                 guard loaded.schema == 1 else { throw ModelFailure("模型配置版本不兼容，原文件已保留") }
                 data = loaded
                 var needsWrite = data.installAliyunModelRotation(on: modelDay)
+                let removed = data.removeBochaConfigurations()
+                needsWrite = needsWrite || !removed.isEmpty
                 for index in data.configurations.indices where
                     data.configurations[index].adapter == .openAI &&
                     data.configurations[index].modelID.localizedCaseInsensitiveContains("deepseek") &&
@@ -90,12 +171,12 @@ final class ModelRegistry: ObservableObject {
                     data.configurations[index].test = nil
                     needsWrite = true
                 }
-                if !data.configurations.contains(where: { $0.modelID.lowercased().contains("deepseek") && $0.execution != .onDevice }),
-                   let defaultDeepSeek = defaults.first(where: { $0.modelID == "deepseek-v4-flash" }) {
-                    data.configurations.append(defaultDeepSeek)
-                    needsWrite = true
-                }
                 if needsWrite { try write(data) }
+                for config in removed {
+                    if let reference = config.credentialRef, !data.configurations.contains(where: { $0.credentialRef == reference }) {
+                        ModelKeychain.delete(reference)
+                    }
+                }
             } else { try write(data) }
         } catch { writable = false; storageError = "模型配置读取失败，已停止写入：\(error.localizedDescription)" }
     }
@@ -120,11 +201,12 @@ final class ModelRegistry: ObservableObject {
         aliyunUsage[key] = accumulated
         if let bytes = try? JSONEncoder().encode(aliyunUsage) { UserDefaults.standard.set(bytes, forKey: "models.aliyun.usage.v1") }
     }
-    func recordGPTRateLimits(_ json: String, for config: ModelConfiguration) {
-        guard config.credentialRef == gptConfiguration.credentialRef,
+    func recordGPTRateLimits(_ json: String, status: Int, for config: ModelConfiguration) {
+        guard (200...299).contains(status) || status == 429,
+              config.credentialRef == gptConfiguration.credentialRef,
               let limits = GPTRateLimits(json: json, modelID: config.modelID) else { return }
-        gptRateLimits = limits
-        if let bytes = try? JSONEncoder().encode(limits) { UserDefaults.standard.set(bytes, forKey: "models.gpt.rate-limits.v1") }
+        gptRateLimits[limits.modelID] = limits
+        if let bytes = try? JSONEncoder().encode(gptRateLimits) { UserDefaults.standard.set(bytes, forKey: "models.gpt.rate-limits.v2") }
     }
     func refreshModelDay() {
         let day = AliyunModelRotation.localDay()
@@ -133,7 +215,107 @@ final class ModelRegistry: ObservableObject {
     func manualTextModel(_ purpose: ModelPurpose) -> UUID? {
         data.manualTextModelID(for: purpose, on: modelDay)
     }
-    func selected(_ purpose: ModelPurpose, on day: Int? = nil) -> ModelConfiguration? {
+    func dailyAliyunConfiguration(on day: Int? = nil, effort: ModelReasoningEffort? = nil) -> ModelConfiguration {
+        let model = data.aliyunRotation.map { $0.rotatingModelID(on: day ?? modelDay) }.flatMap(AliyunModels.model) ?? AliyunModels.models[0]
+        let supportedEffort = effort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
+        return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: supportedEffort)
+    }
+
+    func savedModel(for conversation: ModelConversation?) -> ConversationModelSelection? {
+        conversation.flatMap { data.selection(for: $0) }
+    }
+
+    func activeModel(for conversation: ModelConversation) -> ConversationModelSelection? {
+        guard let selection = data.selection(for: conversation), let id = selection.providerID else { return nil }
+        if id == GPTModel.id {
+            guard availableGPTModel(for: selection.gptModelID) != nil else { return nil }
+        } else if !AliyunModels.contains(id) {
+            return nil
+        }
+        return selection
+    }
+
+    func selectModel(_ selection: ConversationModelSelection?, for conversation: ModelConversation) throws {
+        var choice = selection ?? ConversationModelSelection()
+        choice.rotationReasoningEffort = savedModel(for: conversation)?.rotationReasoningEffort
+        try saveModel(choice, for: conversation)
+    }
+
+    func setReasoning(_ effort: ModelReasoningEffort?, for conversation: ModelConversation) throws {
+        var selection = savedModel(for: conversation) ?? ConversationModelSelection()
+        if activeModel(for: conversation) != nil { selection.reasoningEffort = effort }
+        else { selection.rotationReasoningEffort = effort }
+        try saveModel(selection, for: conversation)
+    }
+
+    func saveModel(_ selection: ConversationModelSelection?, for conversation: ModelConversation) throws {
+        let previous = data.selection(for: conversation)
+        let choice = selection.flatMap { $0.providerID == nil && $0.rotationReasoningEffort == nil ? nil : $0 }
+        guard previous != choice else { return }
+        if let selection = choice, let id = selection.providerID,
+           selection.providerID != previous?.providerID || selection.gptModelID != previous?.gptModelID || selection.reasoningEffort != previous?.reasoningEffort {
+            guard id == GPTModel.id ? availableGPTModel(for: selection.gptModelID) != nil : AliyunModels.contains(id) else {
+                throw ModelFailure("所选对话模型当前不可用")
+            }
+            try ModelValidation.validate(configuration(for: selection), among: [])
+        }
+        var next = data
+        next.select(choice, for: conversation)
+        try write(next)
+        data = next
+    }
+
+    private func configuration(for selection: ConversationModelSelection) -> ModelConfiguration {
+        if let model = selection.providerID.flatMap(AliyunModels.model) {
+            let effort = selection.reasoningEffort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
+            return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: effort)
+        }
+        let model = availableGPTModel(for: selection.gptModelID) ?? GPTModel.testModelID
+        return gptConfiguration(for: model, effort: selection.reasoningEffort)
+    }
+
+    private func availableGPTModel(for model: String?) -> String? {
+        let models = availableGPTModels
+        if let model { return models.contains(model) ? model : nil }
+        return GPTModel.defaultModel(in: models)
+    }
+
+    private func gptConfiguration(for model: String, effort: ModelReasoningEffort?) -> ModelConfiguration {
+        let base = gptConfiguration
+        var options = GPTRequestOptions(base)
+        options.modelID = model
+        options.reasoningEffort = effort.flatMap { GPTModel.reasoningEfforts(for: model).contains($0) ? $0 : nil }
+        return options.applying(to: base)
+    }
+
+    func webSearchProvider(for selected: ModelConfiguration?) -> ModelWebSearchProvider? {
+        if hasWebSearchKey { return .tavily }
+        guard let selected, selected.textCapable,
+              let config = gptWebSearchConfiguration(preferred: selected) else { return nil }
+        return .gpt(config, shared: selected.id != config.id || selected.modelID != config.modelID)
+    }
+
+    func gptWebSearchConfiguration(preferred: ModelConfiguration? = nil) -> ModelConfiguration? {
+        let models = availableGPTModels
+        let saved = gptConfiguration
+        // The catalog was loaded with the stored key and active proxy route.
+        guard !models.isEmpty, saved.credentialRef != nil else { return nil }
+        if let preferred, models.contains(preferred.modelID), ModelWire.supportsWebSearch(preferred) { return preferred }
+        if models.contains(saved.modelID), ModelWire.supportsWebSearch(saved) { return saved }
+
+        let compatible = models.map { gptConfiguration(for: $0, effort: nil) }.filter(ModelWire.supportsWebSearch)
+        let model = GPTModel.defaultModel(in: compatible.map(\.modelID))
+        return compatible.first { $0.modelID == model }
+    }
+
+    func gptTestConfiguration(options: GPTRequestOptions) -> ModelConfiguration {
+        var draft = options
+        draft.modelID = GPTModel.defaultModel(in: availableGPTModels) ?? GPTModel.testModelID
+        draft.reasoningEffort = nil
+        return draft.applying(to: gptConfiguration)
+    }
+
+    func selected(_ purpose: ModelPurpose, on day: Int? = nil, conversation: ModelConversation? = nil) -> ModelConfiguration? {
         if purpose == .transcription || purpose == .recordingTranscription {
             var config = ModelConfiguration()
             config.name = "阿里云百炼"
@@ -144,16 +326,40 @@ final class ModelRegistry: ObservableObject {
             config.textCapable = false
             return config
         }
-        return configuration(data.textModelID(for: purpose, on: day ?? modelDay))
+        if let conversation {
+            return activeModel(for: conversation).map { configuration(for: $0) }
+                ?? dailyAliyunConfiguration(on: day, effort: savedModel(for: conversation)?.rotationReasoningEffort)
+        }
+        let config = configuration(data.textModelID(for: purpose, on: day ?? modelDay))
+        if config?.id == GPTModel.id {
+            if availableGPTModels.contains(gptConfiguration.modelID) { return gptConfiguration }
+            if let model = availableGPTModels.first { return gptConfiguration(for: model, effort: nil) }
+            return dailyAliyunConfiguration(on: day)
+        }
+        return config
     }
+
+    func saveAliyunOptions(_ options: AliyunRequestOptions) throws {
+        guard options != aliyunRequestOptions else { return }
+        try ModelValidation.validate(AliyunModels.configuration(for: AliyunModels.models[0], options: options), among: [])
+        var next = data
+        next.aliyunRequestOptions = options
+        try write(next)
+        data = next
+        callEpoch += 1
+    }
+
     func saveGPTKey(_ input: String) throws {
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw ModelFailure("请填写 OpenAI API Key") }
         let config = gptConfiguration
         try save(config, credential: ModelCredential(key: key))
         if config.credentialRef != gptConfiguration.credentialRef {
-            gptRateLimits = nil
+            gptRateLimits = [:]
             UserDefaults.standard.removeObject(forKey: "models.gpt.rate-limits.v1")
+            UserDefaults.standard.removeObject(forKey: "models.gpt.rate-limits.v2")
+            resetGPTCatalog()
+            if let route = try? gptProxyRoute() { loadGPTCatalog(route) }
         }
     }
     func saveGPTOptions(_ options: GPTRequestOptions, test: ModelTestResult?) throws {
@@ -162,39 +368,32 @@ final class ModelRegistry: ObservableObject {
         try save(config, credential: credential(config))
     }
 
-    func gptProxyRoute() throws -> GPTProxyRoute {
-        let settings = gptProxySettings
-        return try gptProxyRoute(source: settings.source, regions: settings.regions)
+    func storedGPTSubscription() throws -> String? {
+        if let saved = try ModelKeychain.read(gptProxySettings.customSubscriptionRef) {
+            return try GPTProxySettings.validateSubscription(saved.key)
+        }
+        return GPTProxyTransport.presetCustomSubscription ?? GPTProxyTransport.bundledSubscription
     }
 
-    func gptProxyRoute(source: GPTSubscriptionSource, regions: Set<GPTProxyRegion>, customURL: String = "") throws -> GPTProxyRoute {
+    func gptProxyRoute() throws -> GPTProxyRoute {
+        let regions = gptProxySettings.regions
         guard !regions.isEmpty else { throw ModelFailure("请至少选择一个代理地区") }
-        let subscription: String
-        switch source {
-        case .bundled:
-            guard let bundled = GPTProxyTransport.bundledSubscription else { throw ModelFailure("安装包未包含 GPT 代理订阅") }
-            subscription = bundled
-        case .custom:
-            subscription = try gptCustomSubscription(customURL)
-        }
+        guard let subscription = try storedGPTSubscription() else { throw ModelFailure("请配置代理订阅地址") }
         return GPTProxyRoute(subscription: subscription, regions: regions)
     }
 
-    func saveGPTProxy(source: GPTSubscriptionSource, regions: Set<GPTProxyRegion>, customURL: String) throws {
+    func saveGPTProxy(regions: Set<GPTProxyRegion>, subscription: String) throws {
         guard !regions.isEmpty else { throw ModelFailure("请至少选择一个代理地区") }
+        let url = try GPTProxySettings.validateSubscription(subscription)
         let previous = gptProxySettings
         var updated = previous
-        updated.source = source
         updated.regions = regions
         var stagedReference: String?
-        if source == .custom {
-            let url = try gptCustomSubscription(customURL)
-            if url != (try ModelKeychain.read(previous.customSubscriptionRef))?.key {
-                let reference = UUID().uuidString
-                try ModelKeychain.write(ModelCredential(key: url), reference: reference)
-                stagedReference = reference
-                updated.customSubscriptionRef = reference
-            }
+        if url != (try ModelKeychain.read(previous.customSubscriptionRef))?.key {
+            let reference = UUID().uuidString
+            try ModelKeychain.write(ModelCredential(key: url), reference: reference)
+            stagedReference = reference
+            updated.customSubscriptionRef = reference
         }
         guard updated != previous else { return }
         var next = data
@@ -209,16 +408,96 @@ final class ModelRegistry: ObservableObject {
             throw error
         }
         if let stale = previous.customSubscriptionRef, stale != updated.customSubscriptionRef { ModelKeychain.delete(stale) }
+        gptProxySnapshot = nil
+        gptProxyError = nil
+        proxyProbeID = nil
+        gptProxyChecking = false
+        resetGPTCatalog()
+        Task { await refreshGPTProxy() }
     }
 
-    private func gptCustomSubscription(_ input: String) throws -> String {
-        if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return try GPTProxySettings.validateSubscription(input)
+    func monitorGPTProxy() async {
+        while !Task.isCancelled {
+            let next = ContinuousClock.now.advanced(by: .seconds(30))
+            await refreshGPTProxy()
+            do { try await ContinuousClock().sleep(until: next) }
+            catch { return }
         }
-        guard let saved = try ModelKeychain.read(gptProxySettings.customSubscriptionRef) else {
-            throw ModelFailure("请填写自定义订阅链接")
+    }
+
+    func refreshGPTProxy(force: Bool = true) async {
+        guard !Task.isCancelled, !force || proxyProbeID == nil else { return }
+        let route: GPTProxyRoute
+        do { route = try gptProxyRoute() }
+        catch {
+            gptProxySnapshot = nil
+            gptProxyError = error.localizedDescription
+            return
         }
-        return try GPTProxySettings.validateSubscription(saved.key)
+        let probeID = UUID()
+        if force {
+            proxyProbeID = probeID
+            gptProxyChecking = true
+        }
+        defer {
+            if proxyProbeID == probeID {
+                proxyProbeID = nil
+                gptProxyChecking = false
+            }
+        }
+        do {
+            let snapshot = try await GPTProxyTransport.probe(route, refresh: force)
+            try Task.checkCancellation()
+            guard (try? gptProxyRoute()) == route,
+                  snapshot.checkedAt >= (gptProxySnapshot?.checkedAt ?? .distantPast) else { return }
+            gptProxySnapshot = snapshot
+            gptProxyError = snapshot.activeNode == nil ? "所选地区没有可连接 OpenAI 的节点" : nil
+            loadGPTCatalog(route)
+        } catch {
+            guard !Task.isCancelled, (try? gptProxyRoute()) == route,
+                  force && proxyProbeID == probeID else { return }
+            gptProxySnapshot = nil
+            gptProxyError = error.localizedDescription
+        }
+    }
+
+    func gptRequestFinished(on route: GPTProxyRoute) {
+        guard (try? gptProxyRoute()) == route else { return }
+        Task {
+            await refreshGPTProxy(force: false)
+            if gptProxySnapshot?.activeNode == nil { await refreshGPTProxy() }
+        }
+    }
+
+    private func resetGPTCatalog() {
+        catalogTask?.cancel()
+        catalogTask = nil
+        gptModels = []
+        gptModelListError = nil
+        catalogCheckedAt = .distantPast
+    }
+
+    private func loadGPTCatalog(_ route: GPTProxyRoute) {
+        guard catalogTask == nil, gptProxySnapshot?.activeNode != nil,
+              Date().timeIntervalSince(catalogCheckedAt) >= (gptModels.isEmpty ? 30 : 300),
+              let key = (try? credential(gptConfiguration))?.key, !key.isEmpty else { return }
+        let reference = gptConfiguration.credentialRef
+        catalogCheckedAt = .now
+        catalogTask = Task {
+            defer { if !Task.isCancelled { catalogTask = nil } }
+            do {
+                let models = try await GPTProxyTransport.models(route, key: key)
+                try Task.checkCancellation()
+                guard reference == gptConfiguration.credentialRef, (try? gptProxyRoute()) == route else { return }
+                gptModels = models
+                gptModelListError = models.isEmpty ? "此 API Key 没有可用的 GPT 对话模型" : nil
+            } catch {
+                guard !Task.isCancelled, reference == gptConfiguration.credentialRef, (try? gptProxyRoute()) == route else { return }
+                gptModels = []
+                gptModelListError = error.localizedDescription
+                await refreshGPTProxy(force: false)
+            }
+        }
     }
     func credential(_ configuration: ModelConfiguration) throws -> ModelCredential? {
         if let key = try AliyunModels.key(for: configuration) { return ModelCredential(key: key) }
@@ -235,6 +514,7 @@ final class ModelRegistry: ObservableObject {
     }
     func save(_ value: ModelConfiguration, credential: ModelCredential?) throws {
         guard value.execution != .onDevice else { throw ModelFailure("请选择云端或局域网模型。") }
+        guard !value.isBocha else { throw ModelFailure("已移除博查配置") }
         guard !AliyunModels.contains(value.id) else { throw ModelFailure("阿里云内置模型无需编辑，请直接选择使用") }
         if value.id == GPTModel.id, credential?.headers.isEmpty == false { throw ModelFailure("GPT 只使用 OpenAI API Key") }
         var config = value; config.name = config.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -310,9 +590,13 @@ final class ModelRegistry: ObservableObject {
         var next = data; next.grants[purpose.rawValue] = allowed ? config.fingerprint + purpose.disclosure : nil
         try write(next); data = next; callEpoch += 1
     }
-    func resolve(_ purpose: ModelPurpose, on day: Int) throws -> ModelConfiguration {
-        guard let config = selected(purpose, on: day) else { throw ModelFailure("\(purpose.title)尚未配置模型，请在设置中选择") }
+    func resolve(_ purpose: ModelPurpose, on day: Int, conversation: ModelConversation? = nil,
+                 expectedFingerprint: String? = nil) throws -> ModelConfiguration {
+        guard let config = selected(purpose, on: day, conversation: conversation) else { throw ModelFailure("\(purpose.title)尚未配置模型，请在设置中选择") }
         guard config.enabled, purpose.accepts(config) else { throw ModelFailure("所选配置已禁用或不支持此功能，请重新选择") }
+        if let expectedFingerprint, config.fingerprint != expectedFingerprint {
+            throw ModelFailure("本轮使用的模型已不可用，请重试")
+        }
         return config
     }
     func recordTest(id: UUID, fingerprint: String, result: ModelTestResult) throws {
@@ -335,7 +619,7 @@ final class ModelRegistry: ObservableObject {
         let key = SymmetricKey(data: SHA256.hash(data: Data(passphrase.trimmingCharacters(in: .whitespacesAndNewlines).utf8)))
         guard let clear = try? AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: key), let setup = try? JSONDecoder().decode(Setup.self, from: clear) else { throw ModelFailure("导入口令不正确或文件已损坏") }
         var config = configurations.first { $0.name == setup.name && $0.baseURL == setup.baseURL && $0.modelID == setup.modelID } ?? ModelConfiguration()
-        config.name = setup.name; config.execution = .thirdParty; config.adapter = .openAI; config.provider = "博查兼容网关"
+        config.name = setup.name; config.execution = .thirdParty; config.adapter = .openAI; config.provider = "兼容网关"
         config.baseURL = setup.baseURL; config.modelID = setup.modelID; config.requiresKey = true; config.enabled = true
         if config.modelID.localizedCaseInsensitiveContains("deepseek") { config.generation.stream = true }
         try save(config, credential: ModelCredential(key: setup.apiKey))

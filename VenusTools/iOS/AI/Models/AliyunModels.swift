@@ -7,6 +7,29 @@ enum AliyunModels {
         let title: String
         let code: String
         var directSupply: Bool { !code.hasPrefix("qwen") }
+
+        var reasoningEfforts: [ModelReasoningEffort] {
+            switch code {
+            case "qwen4-max": return [.none, .low, .high, .xhigh]
+            case "qwen3.8-max", "qwen3.8-flash": return [.none, .low, .medium, .xhigh]
+            case "qwen3.7-max", "qwen3.7-plus", "qwen3.7-flash": return [.none, .low, .medium, .high, .xhigh]
+            case "kimi-k3": return [.none, .low, .high, .max]
+            case "deepseek-v4.1-flash": return [.low, .high, .max]
+            default: return []
+            }
+        }
+
+        func reasoningParameters(_ effort: ModelReasoningEffort?) -> [String: Any] {
+            if effort == ModelReasoningEffort.none || (effort == nil && code.hasPrefix("qwen")) {
+                return ["enable_thinking": false]
+            }
+            guard let effort, reasoningEfforts.contains(effort) else { return [:] }
+            if code.hasPrefix("qwen3.7") {
+                let budget: [ModelReasoningEffort: Int] = [.low: 2048, .medium: 8192, .high: 16384, .xhigh: 32768]
+                if let tokens = budget[effort] { return ["enable_thinking": true, "thinking_budget": tokens] }
+            }
+            return ["enable_thinking": true, "reasoning_effort": effort.rawValue]
+        }
     }
 
     static let models: [Model] = [
@@ -35,25 +58,30 @@ enum AliyunModels {
     }()
     static var baseURL: String { settings?.baseURL ?? "https://dashscope.aliyuncs.com/compatible-mode/v1" }
     static var configurations: [ModelConfiguration] {
-        models.map { model in
-            var config = ModelConfiguration()
-            config.id = model.id
-            config.name = "阿里云 · " + model.title
-            config.execution = .thirdParty
-            config.adapter = .openAI
-            config.provider = "阿里云百炼"
-            config.modelID = model.code
-            config.baseURL = baseURL
-            config.requiresKey = true
-            config.timeoutSeconds = 120
-            config.generation.stream = true
-            return config
-        }
+        models.map { configuration(for: $0) }
     }
+    static func configuration(for model: Model, options: AliyunRequestOptions = .init(), effort: ModelReasoningEffort? = nil) -> ModelConfiguration {
+        var config = ModelConfiguration()
+        config.id = model.id
+        config.name = "阿里云 · " + model.title
+        config.execution = .thirdParty
+        config.adapter = .openAI
+        config.provider = "阿里云百炼"
+        config.modelID = model.code
+        config.baseURL = baseURL
+        config.requiresKey = true
+        config.timeoutSeconds = options.timeoutSeconds
+        config.generation.stream = options.stream || (model.code.hasPrefix("qwen") && effort != nil && effort != ModelReasoningEffort.none)
+        config.generation.maxTokens = options.maxTokens
+        config.generation.reasoningEffort = effort
+        return config
+    }
+
+    static func model(_ id: UUID) -> Model? { models.first { $0.id == id } }
     static func contains(_ id: UUID) -> Bool { models.contains { $0.id == id } }
     static func usesDailyRotation(_ purpose: ModelPurpose) -> Bool {
         switch purpose {
-        case .dialogue, .summary, .search, .recordingSummary: return true
+        case .dialogue, .summary, .search, .recordingSummary, .routePlanning: return true
         case .transcription, .recordingTranscription: return false
         }
     }
@@ -61,9 +89,12 @@ enum AliyunModels {
         (purpose == .recordingSummary ? ModelPurpose.dialogue : purpose).binding
     }
     static func key(for config: ModelConfiguration) throws -> String? {
-        guard contains(config.id) else { return nil }
+        guard let model = model(config.id) else { return nil }
         // Never forward a bundled credential to a user-edited destination.
-        guard configurations.contains(where: { $0.id == config.id && $0.fingerprint == config.fingerprint }) else {
+        let options = AliyunRequestOptions(stream: config.generation.stream, maxTokens: config.generation.maxTokens,
+                                          timeoutSeconds: config.timeoutSeconds)
+        let expected = configuration(for: model, options: options, effort: config.generation.reasoningEffort)
+        guard expected.fingerprint == config.fingerprint else {
             throw ModelFailure("阿里云内置模型配置不匹配，请重新选择模型")
         }
         return try bundledKey()
@@ -73,6 +104,47 @@ enum AliyunModels {
             throw ModelFailure("安装包未包含阿里云密钥，请重新构建安装包")
         }
         return key
+    }
+}
+
+struct AliyunRequestOptions: Codable, Equatable {
+    var stream = true
+    var maxTokens: Int?
+    var timeoutSeconds = 120
+}
+
+struct ConversationModelSelection: Codable, Equatable {
+    let providerID: UUID?
+    let gptModelID: String?
+    var reasoningEffort: ModelReasoningEffort?
+    var rotationReasoningEffort: ModelReasoningEffort?
+
+    init(_ providerID: UUID? = nil, gptModelID: String? = nil, reasoningEffort: ModelReasoningEffort? = nil) {
+        self.providerID = providerID
+        self.gptModelID = gptModelID
+        self.reasoningEffort = reasoningEffort
+    }
+}
+
+enum ModelConversation {
+    case task(UUID)
+    case dailySummary(String)
+    case search(UUID)
+    case recordingAnalysis(UUID)
+    case meeting(UUID)
+    case recordingDocument(UUID)
+    case atlasPlanner
+
+    var storageKey: String {
+        switch self {
+        case .task(let id): return "task." + id.uuidString
+        case .dailySummary(let day): return "summary." + day
+        case .search(let id): return "search." + id.uuidString
+        case .recordingAnalysis(let id): return "recording." + id.uuidString
+        case .meeting(let id): return "meeting." + id.uuidString
+        case .recordingDocument(let id): return "recording-document." + id.uuidString
+        case .atlasPlanner: return "atlas.planner"
+        }
     }
 }
 
@@ -95,6 +167,10 @@ struct AliyunModelRotation: Codable {
 
     func modelID(for purpose: ModelPurpose, on day: Int) -> UUID {
         if let id = manualID(for: purpose, on: day) { return id }
+        return rotatingModelID(on: day)
+    }
+
+    func rotatingModelID(on day: Int) -> UUID {
         let count = AliyunModels.models.count
         let offset = day % count - startDay % count
         return AliyunModels.models[(offset % count + count) % count].id
@@ -122,6 +198,33 @@ struct ModelSettingsData: Codable {
     var aliyunTaskModelsVersion: Int?
     var aliyunRotation: AliyunModelRotation?
     var gptProxy: GPTProxySettings?
+    var aliyunRequestOptions: AliyunRequestOptions?
+    var conversationModels: [String: ConversationModelSelection]?
+
+    mutating func select(_ selection: ConversationModelSelection?, for conversation: ModelConversation) {
+        if conversationModels == nil { conversationModels = [:] }
+        conversationModels?[conversation.storageKey] = selection
+    }
+
+    func selection(for conversation: ModelConversation) -> ConversationModelSelection? {
+        conversationModels?[conversation.storageKey]
+    }
+
+    @discardableResult
+    mutating func removeBochaConfigurations() -> [ModelConfiguration] {
+        let removed = configurations.filter(\.isBocha)
+        let ids = Set(removed.map(\.id))
+        guard !ids.isEmpty else { return [] }
+        configurations.removeAll { ids.contains($0.id) }
+        for purpose in ModelPurpose.allCases {
+            if let id = bindings[purpose.binding], ids.contains(id) {
+                grants.removeValue(forKey: purpose.rawValue)
+            }
+        }
+        bindings = bindings.filter { !ids.contains($0.value) }
+        conversationModels = conversationModels?.filter { $0.value.providerID.map { !ids.contains($0) } ?? true }
+        return removed
+    }
 
     func textModelID(for purpose: ModelPurpose, on day: Int) -> UUID? {
         manualTextModelID(for: purpose, on: day) ?? aliyunRotation?.modelID(for: purpose, on: day)
@@ -177,8 +280,8 @@ struct ModelTokenUsage: Codable, Equatable {
 
     static func decode(_ object: [String: Any]) -> ModelTokenUsage? {
         guard let usage = object["usage"] as? [String: Any],
-              let input = usage["prompt_tokens"] as? Int,
-              let output = usage["completion_tokens"] as? Int,
+              let input = (usage["prompt_tokens"] ?? usage["input_tokens"]) as? Int,
+              let output = (usage["completion_tokens"] ?? usage["output_tokens"]) as? Int,
               input >= 0, output >= 0, input <= Int.max - output else { return nil }
         let total = usage["total_tokens"] as? Int ?? input + output
         guard total >= input + output else { return nil }

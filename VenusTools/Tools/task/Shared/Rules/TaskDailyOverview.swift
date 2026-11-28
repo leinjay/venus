@@ -74,3 +74,34 @@ struct TaskDailyOverview {
         return lines.joined(separator: "\n")
     }
 }
+
+enum TaskSummaryDelivery: String, CaseIterable {
+    case morning, midday, evening
+
+    var time: DateComponents {
+        switch self {
+        case .morning: return DateComponents(hour: 8, minute: 30)
+        case .midday: return DateComponents(hour: 12, minute: 0)
+        case .evening: return DateComponents(hour: 17, minute: 30)
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .morning: return "早间任务总结"
+        case .midday: return "午间任务总结"
+        case .evening: return "傍晚任务总结"
+        }
+    }
+
+    func body(tasks: [ReminderItem], history: [String: [TaskExecutionRecord]], after now: Date,
+              hideDetails: Bool, calendar: Calendar = .current) -> String {
+        guard !hideDetails, let delivery = calendar.nextDate(after: now, matching: time, matchingPolicy: .nextTime)
+        else { return "打开查看待办、已完成和逾期任务。" }
+        let day = TaskSchedule.dayString(delivery, calendar: calendar)
+        let overview = TaskDailyOverview(tasks: tasks, history: history, now: delivery, calendar: calendar)
+        let counts = "\(day) 任务快照 · \(overview.compactCounts)"
+        guard let first = overview.selected.first else { return counts }
+        return counts + "\n优先处理：\(first.title.prefix(45))"
+    }
+}

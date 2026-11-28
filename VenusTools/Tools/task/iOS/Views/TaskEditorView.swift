@@ -25,41 +25,6 @@ private extension View {
     }
 }
 
-private struct TaskComposerTouchSurface: UIViewRepresentable {
-    let onTap: () -> Void
-    let onHold: (UIGestureRecognizer.State, CGPoint) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(surface: self) }
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        let coordinator = context.coordinator
-        let hold = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.held(_:)))
-        hold.minimumPressDuration = 0.35
-        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped))
-        tap.require(toFail: hold)
-        view.addGestureRecognizer(hold)
-        view.addGestureRecognizer(tap)
-        return view
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.surface = self
-    }
-
-    final class Coordinator: NSObject {
-        var surface: TaskComposerTouchSurface
-
-        init(surface: TaskComposerTouchSurface) { self.surface = surface }
-
-        @objc func tapped() { surface.onTap() }
-
-        @objc func held(_ recognizer: UILongPressGestureRecognizer) {
-            surface.onHold(recognizer.state, recognizer.location(in: recognizer.view))
-        }
-    }
-}
-
 private struct TaskRecordingWaveform: View {
     var level: Double
     var color: Color
@@ -120,6 +85,7 @@ struct TaskEditorView: View {
     @State private var tagValue = ""
     @GestureState private var voicePressed = false
     @State private var voiceMode = false
+    @State private var webSearchEnabled = false
     @State private var voiceHold = TaskVoiceHold()
     @State private var voiceGestureConsumed = false
     @State private var voiceHoldShowsAction = false
@@ -177,7 +143,7 @@ struct TaskEditorView: View {
             value.task.schedule.instant = value.task.schedule.trigger() ?? Date()
             value.task.schedule.mode = .instant
         }
-        value.conversationID = value.conversationID ?? UUID()
+        value.conversationID = value.conversationID ?? value.task.id
         if let selected = value.selectedImageIDs {
             value.images.removeAll { !selected.contains($0.id) }
             value.selectedImageIDs = nil
@@ -343,7 +309,11 @@ struct TaskEditorView: View {
         .sheet(isPresented: $modelSettings, onDismiss: { if openSettingsAfterDismiss { openSettingsAfterDismiss = false; navigation.openModels() } }) {
             NavigationStack {
                 List {
-                    Section { ModelBindingPanel(purpose: .dialogue, onManage: openModelSettings) }
+                    Section {
+                        ModelBindingPanel(purpose: .dialogue, conversation: modelConversation, onManage: openModelSettings,
+                                          onModelChanged: { persistDraft() })
+                            .disabled(processing)
+                    }
                     Section { ModelBindingPanel(purpose: .transcription, onManage: openModelSettings) }
                 }.navigationTitle("本次任务使用的模型")
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { modelSettings = false } } }
@@ -496,11 +466,14 @@ struct TaskEditorView: View {
         draft.input.isEmpty && !inputFocused && focusedTranscriptID == nil
     }
 
+    private var modelConversation: ModelConversation { .task(draft.conversationID ?? draft.task.id) }
+
     private var composer: some View {
         let hasContent = !draft.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.images.isEmpty
         let canSend = !voiceHold.isActive && (processing || (hasContent && !isRecording && !transcribing))
-        return ChatComposer(purpose: .dialogue, draftText: $draft.input,
-                            didImport: { voiceMode = false; voiceReviewOriginal = nil }, generating: processing, canSend: canSend,
+        return ChatComposer(purpose: .dialogue, conversation: modelConversation, draftText: $draft.input, online: $webSearchEnabled,
+                            didImport: { voiceMode = false; voiceReviewOriginal = nil }, onModelChanged: { persistDraft() },
+                            generating: processing, canSend: canSend,
                             optionsDisabled: voiceHold.isActive,
                             showsSend: !voiceMode || (voiceHold.isActive ? voiceHoldShowsAction : processing || !draft.images.isEmpty),
                             onSend: { if processing { cancelAnalysis(); persistDraft() } else { submit() } }) {
@@ -541,7 +514,7 @@ struct TaskEditorView: View {
                     ScrollView(.horizontal) { imageThumbnails(draft.images) }
                         .scrollIndicators(.hidden)
                         .padding(.top, 7)
-                    Text("发送后由百炼模型理解图片")
+                    Text("发送后由当前对话模型理解图片")
                         .font(.caption2).foregroundStyle(AppTheme.secondary)
                 }
                 if voiceMode {
@@ -555,14 +528,14 @@ struct TaskEditorView: View {
                         .disabled(voiceHold.isActive)
                     }
                 } else {
-                    ChatComposerField(placeholder: "说说你想做的事…", text: $draft.input, focused: $inputFocused)
+                    ChatComposerField(placeholder: "说说你想做的事…", text: $draft.input, focused: $inputFocused, usesSharedVoice: false)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .measureTaskVoiceButton($voiceButtonFrame)
                         .disabled(voiceHold.isActive)
                         .overlay {
                             if canHoldComposerToRecord {
                                 // Keep this touch surface in place through release, even while recording.
-                                TaskComposerTouchSurface(onTap: { inputFocused = true }, onHold: handleComposerHold)
+                                ChatComposerTouchSurface(onTap: { inputFocused = true }, onHold: handleComposerHold)
                                     .accessibilityHidden(true)
                             }
                         }
@@ -666,10 +639,9 @@ struct TaskEditorView: View {
         case .began:
             guard canHoldComposerToRecord else { return }
             beginVoiceHold()
-        case .changed:
+        case .changed, .ended:
             updateVoiceTarget(CGPoint(x: voiceButtonFrame.minX + location.x, y: voiceButtonFrame.minY + location.y))
-        case .ended:
-            finishVoiceHold()
+            if state == .ended { finishVoiceHold() }
         case .cancelled:
             if voiceHold.isActive { cancelVoiceHold() }
         default:
@@ -944,7 +916,9 @@ struct TaskEditorView: View {
         if let base = draft.base, store.item(base.id) == nil { return true }
         var value = draft
         value.unresolvedConflicts = conflicts; value.conflictProposal = conflictingTask
-        do { try store.saveDraft(value); return true } catch { self.error = "草稿保存失败：\(error.localizedDescription)"; return false }
+        let keepForModelSelection = value.base == nil && registry.savedModel(for: modelConversation) != nil
+        do { try store.saveDraft(value, keepForModelSelection: keepForModelSelection); return true }
+        catch { self.error = "草稿保存失败：\(error.localizedDescription)"; return false }
     }
     private func cancelAnalysis() {
         requestID = UUID(); analysis?.cancel(); analysis = nil
@@ -1123,6 +1097,8 @@ struct TaskEditorView: View {
         cancelAnalysis(); inputFocused = false; processing = true; followReply = true
         responsePhase = .waiting; completedResponseID = nil; appliedFields = []
         let originalDraft = draft
+        let conversation = modelConversation
+        let searchWeb = webSearchEnabled && !input.isEmpty
         let token = requestID, base = draft.task, revisions = draft.fieldRevisions, dialogue = draft.messages
         let batch = draft.supportsTaskList ? draft.tasks : nil
         let user = TaskMessage(isUser: true, text: input, state: .complete, images: images.isEmpty ? nil : images)
@@ -1146,17 +1122,21 @@ struct TaskEditorView: View {
                     draft.messages[index].text = text
                     if Date().timeIntervalSince(lastProgressSaved) >= 0.5 { lastProgressSaved = Date(); persistDraft() }
                 }
+                let webContext = searchWeb ? try await ConfiguredModelService.shared.research(
+                    query: input, purpose: .dialogue, conversation: conversation, onActivity: activity) : nil
                 let message: String
                 if let batch {
                     let proposal = try await TaskAI.proposeBatch(input: input, imageJPEGs: imageJPEGs, drafts: batch, selectedID: base.id,
-                                                                 candidates: store.reminders, dialogue: dialogue, onActivity: activity, onProgress: progress)
+                                                                 candidates: store.reminders, dialogue: dialogue, conversation: conversation,
+                                                                 webContext: webContext, onActivity: activity, onProgress: progress)
                     try Task.checkCancellation()
                     guard token == requestID else { return }
                     let keptEdits = draft.mergeTasks(proposal.tasks, from: batch)
                     message = proposal.message + (keptEdits ? "\n已保留你在等待回复时对草稿的编辑。" : "")
                 } else {
                     let proposal = try await TaskAI.propose(input: input, imageJPEGs: imageJPEGs, draft: base, candidates: store.reminders,
-                                                            dialogue: dialogue, onActivity: activity, onProgress: progress)
+                                                            dialogue: dialogue, conversation: conversation, webContext: webContext,
+                                                            onActivity: activity, onProgress: progress)
                     try Task.checkCancellation()
                     guard token == requestID else { return }
                     var changed = draft.task; conflicts = []; conflictingTask = proposal.task
@@ -1170,7 +1150,7 @@ struct TaskEditorView: View {
                 }
                 completedResponseID = assistant.id
                 if let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) {
-                    draft.messages[index].text = message
+                    draft.messages[index].text = webContext?.appendingSources(to: message) ?? message
                     draft.messages[index].state = .complete
                 }
                 processing = false; assistantID = nil; sentMessage = nil; persistDraft()

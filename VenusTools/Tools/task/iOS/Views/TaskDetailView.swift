@@ -17,8 +17,10 @@ struct TaskDetailView: View {
     @State private var executionCalendar = false
     @State private var modelSettingsRequest = 0
     @State private var delete = false
+    @State private var removeMapLink = false
     @State private var swipeExclusions: [CGRect] = []
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var navigation: AppNavigation
     var body: some View {
         Group {
             if let task = store.item(taskID) {
@@ -78,6 +80,17 @@ struct TaskDetailView: View {
                 } message: {
                     Text("30 天内可恢复。\(store.reminders.filter { $0.prerequisiteIDs.contains(taskID) }.count) 项后续任务会解除此依赖，恢复时不自动重连。")
                 }
+                .alert("移除地图关联？", isPresented: $removeMapLink) {
+                    Button("移除", role: .destructive) {
+                        var draft = TaskDraft()
+                        draft.base = task
+                        draft.task = task
+                        draft.task.mapLink = nil
+                        do { _ = try store.save(draft, consumingDraft: false) }
+                        catch { store.errorMessage = error.localizedDescription }
+                    }
+                    Button("取消", role: .cancel) {}
+                }
                 .sheet(isPresented: $executionCalendar) { TaskExecutionCalendarView(store: store, taskID: taskID) }
                 .sheet(isPresented: $history) {
                     NavigationStack { List(store.versions(taskID)) { version in
@@ -101,6 +114,18 @@ struct TaskDetailView: View {
             Text(task.title).font(.system(size: 28, weight: .semibold, design: .serif)).textSelection(.enabled)
             Button { store.toggle(task) } label: { Label(task.isDone ? "已完成 · 点击恢复" : task.schedule.recurrence == .once ? "标记为已完成" : "完成本次，安排下一次", systemImage: task.isDone ? "checkmark.circle.fill" : "circle") }.buttonStyle(.bordered)
             if !task.summary.isEmpty { Text(task.summary).font(.body).foregroundStyle(AppTheme.secondary).textSelection(.enabled) }
+            if let link = task.mapLink {
+                Button { navigation.openAtlas(link) } label: {
+                    AtlasListRow(title: "在四隅中查看",
+                                 subtitle: link.name,
+                                 symbol: link.routeID == nil ? "mappin.circle" : "point.topleft.down.to.point.bottomright.curvepath")
+                        .surfaceCard(padding: 10)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("移除地图关联", systemImage: "link.badge.minus", role: .destructive) { removeMapLink = true }
+                }
+            }
             VStack(alignment: .leading, spacing: 12) {
                 LabeledContent("当前状态", value: task.isDone ? "已完成" : "未完成")
                 LabeledContent("执行时间", value: task.schedule.label)

@@ -76,7 +76,6 @@ struct ModelConfigurationEditor: View {
     private var remoteFields: some View {
         Section("服务接入") {
             Menu("使用接入预设") {
-                Button("博查深度求索") { preset("博查兼容网关", .openAI, "https://api.bocha.cn/v1", "deepseek-v4-flash") }
                 Button("DeepSeek 官方") { preset("DeepSeek 官方", .openAI, "https://api.deepseek.com", "deepseek-chat") }
                 Button("OpenAI 兼容服务") { preset("兼容服务", .openAI, "https://api.openai.com/v1", "") }
                 Button("Anthropic") { preset("Anthropic", .anthropic, "https://api.anthropic.com/v1", "") }

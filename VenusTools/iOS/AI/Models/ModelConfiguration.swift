@@ -17,13 +17,14 @@ enum ModelAdapter: String, Codable, CaseIterable, Identifiable {
     var title: String { switch self { case .mlx: return "本机 MLX"; case .openAI: return "Chat Completions 兼容"; case .anthropic: return "Anthropic Messages"; case .gemini: return "Gemini generateContent"; case .transcription: return "音频转写兼容接口" } }
 }
 enum ModelPurpose: String, CaseIterable, Identifiable {
-    case dialogue, summary, search, transcription, recordingSummary, recordingTranscription
+    case dialogue, summary, search, transcription, recordingSummary, recordingTranscription, routePlanning
     var id: String { rawValue }
     var binding: String {
         switch self {
         case .recordingSummary: return "recordings.summary"
         case .recordingTranscription: return "recordings.transcription"
         case .search: return "reminders." + ModelPurpose.dialogue.rawValue
+        case .routePlanning: return "atlas.routePlanning"
         default: return "reminders." + rawValue
         }
     }
@@ -35,6 +36,7 @@ enum ModelPurpose: String, CaseIterable, Identifiable {
         case .transcription: return "任务语音转文字"
         case .recordingSummary: return "录音分析"
         case .recordingTranscription: return "录音转文字"
+        case .routePlanning: return "四隅路线规划"
         }
     }
     func accepts(_ config: ModelConfiguration) -> Bool {
@@ -45,12 +47,13 @@ enum ModelPurpose: String, CaseIterable, Identifiable {
     }
     var disclosure: String {
         switch self {
-        case .dialogue: return "本轮文字及附图、必要对话、最新任务草稿、明确相关的依赖候选、新建对话按需查询到的已保存任务，以及语音转写文字。附图随消息提交给百炼模型。"
+        case .dialogue: return "本轮文字及附图、必要对话、最新任务草稿、明确相关的依赖候选、新建对话按需查询到的已保存任务，以及语音转写文字。附图随消息提交给当前模型。"
         case .summary: return "本次问题、当前今日总结对话，以及今日及此前逾期任务中前 30 项的标题、概要、时间、重要程度和未完成前置数量。完整清单留在手机。"
         case .search: return "本次问题、近期查找对话、上次筛选条件、当前日期和时区。任务与录音的匹配在本机完成。"
         case .transcription: return "本次麦克风录音（最多两分钟）将发送到此服务进行语音转文字，不发送任务或对话。转写文字会先放入输入栏供核对，发送给文字模型需另行操作。"
         case .recordingSummary: return "本次录音的转写文字将发送到所选服务生成摘要、主题和行动项。原始音频、任务及其他对话不会发送。"
         case .recordingTranscription: return "你主动选择的本次录音音频（最多 20 MB）将发送到所选服务转写。任务、摘要和其他对话不会发送。"
+        case .routePlanning: return "本轮问题、近期对话、地图选点、视野中心和地点搜索结果会发给所选模型。使用当前位置时会一并发送设备定位。开启联网后，网页检索服务会接收本轮问题。"
         }
     }
 }
@@ -63,7 +66,7 @@ struct ModelGeneration: Codable, Equatable {
     var stop: [String] = []
     var stream = false
     var jsonOutput = false
-    var reasoningEffort: GPTReasoningEffort?
+    var reasoningEffort: ModelReasoningEffort?
 }
 struct ModelTestResult: Codable, Equatable {
     var fingerprint: String
@@ -115,6 +118,10 @@ struct ModelConfiguration: Codable, Equatable, Identifiable {
         return (try? encoder.encode(copy).base64EncodedString()) ?? "invalid"
     }
     var destination: String { URL(string: baseURL)?.host ?? "iPhone 本机" }
+    var isBocha: Bool {
+        let host = URLComponents(string: baseURL)?.host?.lowercased() ?? ""
+        return provider.contains("博查") || host == "bocha.cn" || host.hasSuffix(".bocha.cn")
+    }
     var validTest: ModelTestResult? { test?.fingerprint == fingerprint ? test : nil }
     var capabilityTitle: String {
         if adapter == .transcription { return "音频转写" }
@@ -125,10 +132,7 @@ struct ModelConfiguration: Codable, Equatable, Identifiable {
         var text = ModelConfiguration(); text.name = "本机文字整理"
         var vision = ModelConfiguration(); vision.name = "本机图片理解"; vision.modelID = "mlx-community/Qwen2-VL-2B-Instruct-4bit"; vision.textCapable = false; vision.enabled = false
         var speech = ModelConfiguration(); speech.name = "本机语音转写"; speech.provider = "WhisperKit"; speech.modelID = "whisper-small"; speech.textCapable = false; speech.enabled = false
-        var bocha = ModelConfiguration(); bocha.name = "博查深度求索测试"; bocha.execution = .thirdParty; bocha.adapter = .openAI
-        bocha.provider = "博查兼容网关"; bocha.baseURL = "https://api.bocha.cn/v1"; bocha.modelID = "deepseek-v4-flash"; bocha.requiresKey = true
-        bocha.generation.stream = true
-        return [text, vision, speech, bocha]
+        return [text, vision, speech]
     }
 }
 
@@ -189,7 +193,10 @@ enum ModelValidation {
         }
         guard !config.provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ModelFailure("请填写提供方") }
         let g = config.generation
-        if g.reasoningEffort != nil && config.id != GPTModel.id { throw ModelFailure("此配置不支持 GPT 推理程度") }
+        if let effort = g.reasoningEffort {
+            let supported = config.id == GPTModel.id ? GPTModel.reasoningEfforts(for: config.modelID) : AliyunModels.model(config.id)?.reasoningEfforts ?? []
+            guard supported.contains(effort) else { throw ModelFailure("所选模型不支持此推理程度") }
+        }
         if config.adapter == .transcription {
             guard !config.textCapable, g == ModelGeneration() else { throw ModelFailure("音频转写不使用文字采样、流式或 JSON 输出参数") }
         }

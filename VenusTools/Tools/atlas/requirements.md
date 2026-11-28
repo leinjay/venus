@@ -1,0 +1,37 @@
+# 四隅
+
+2026-11-28 更新 iPhone 页签。Apple 地图铺满屏幕，搜索、天气、AI、收藏、足迹、图层和定位入口浮在地图上。地点和目的地搜索会按地图视野在输入框下方联想地点名和地址，也支持直接输入经纬度。选中候选后在地图上打开地点。用户也可长按地图选点。首次打开时显示上海外滩。 [Apple 地点联想](https://developer.apple.com/documentation/mapkit/mklocalsearchcompleter)
+
+## 地点、路线与足迹
+
+- 收藏地点和 AI 路线可以从「收藏与路线」打开。AI 对话复用现有模型选择和消息组件，将用户意图转换为 2 到 6 个有序站点，支持步行、驾车、骑行和公交。找不到路段时仍可保存已找到的站点和路段。
+- AI 地图助手可以使用地图选点和视野中心。点「使用当前位置」后，发送消息时将地图定位附给所选模型。助手可以调用 Apple 地图查询地址和附近地点，搜索结果可以点开地图，也可作为路线站点。
+- 可给地点或路线关联已有任务，也可创建带提醒的任务。任务详情可以返回对应地图视图。删除已保存路线后，任务仍可根据保存的坐标打开目的地。旧任务通过可选字段读取，地图关联与任务其他字段一并处理版本和并发编辑。
+- 足迹支持手动记录选中地点的到访，以及使用定位记录轨迹。轨迹退到后台时暂停，重新打开后可继续或结束。收藏、路线、到访和轨迹保存在当前设备的应用数据中。
+
+## 实时导航
+
+- 浏览地图时系统定位点表示当前位置。地点卡显示当前位置时可直接选择目的地。开始导航后，方向箭头显示行进位置，路线匹配可信时贴合道路，偏离时显示实测位置。
+- 步行、驾车和骑行使用蓝线标出剩余路线。导航镜头在车标前方留出视野，随速度与路口距离调整比例尺，临近转向时在路线上画出转向箭头。顶部显示距离、转向和紧接的下一步，轻点可查看步骤。底部显示剩余距离、时间和预计到达时间。点「全览」或拖动地图后，可点「回到导航」。更多菜单可切换 3D 行进方向朝上、2D 正北朝上及相机导航。 [高德导航视角](https://lbs.amap.com/api/ios-navi-sdk/guide/custom-ui/showmode-trackmode)
+- 转向语音按出行方式和速度安排提前与临近提示，偏航时重新规划。用户发起导航后，定位和语音在锁屏与切换到其他 App 时继续，结束或到达时停止导航定位。足迹仅在前台记录。
+- 驾车接近转弯时，四隅根据实际道路和路线几何显示路口放大图，车标按道路定位。安装高德地图的 iPhone 可在导航「更多」中选「用高德地图继续」。单目的地直接发起导航，多站行程把尚未到达的途经点交给高德规划。车道级画面的可用性取决于高德地图支持的设备、版本和路段。 [高德 iOS 导航](https://lbs.amap.com/api/amap-mobile/guide/ios/navi) [高德多途经点](https://lbs.amap.com/api/amap-mobile/guide/ios/route) [高德服务条款](https://cache.amap.com/h5/h5/publish/241/index.html)
+- 四隅的 3D 驾车视角默认采用夜间配色，车标靠近屏幕下沿，前方保留道路视野。车标、路线起点和镜头随同一个显示刷新时钟移动，按设备能力以每秒 60 帧为目标，停止移动后停止刷新。全览可查看周边实时路况。导航「更多」中可切换日间配色或 2D 正北视角。
+- 车道示意使用随应用提供的 OpenStreetMap 中国区域数据。在设备上按路口位置、来向和实际相连的去向匹配。车道标线明确时，从驾驶员视角按从左到右的顺序绘制箭头，高亮符合本次转向的车道。仅有同向车道数量时绘制分隔线。匹配有歧义时使用路口放大图。可在「设置 → 四隅路线服务」开关示意图并导出原始应用内数据库。 [OpenStreetMap 车道标记](https://wiki.openstreetmap.org/wiki/Key:turn:lanes) [Geofabrik 中国数据](https://download.geofabrik.de/asia/china.html)
+- 3D 跟车时，单向道路的车道标线、中心线与路线都能核对的路口，会在转弯前最后一段路面叠加透视车道和转向箭头。覆盖长度取自道路几何，最长约 50 米，车道宽度为示意。车标位置仍来自道路级定位。
+- 离线数据库 AtlasLanes.sqlite 基于 © OpenStreetMap 贡献者数据，按 ODbL 1.0 提供。更新时使用 pyosmium，通过 `python scripts/build_atlas_lanes.py china.osm.pbf VenusTools/Tools/atlas/Resources/AtlasLanes.sqlite` 生成，数据快照日期保存在 SQLite 的 metadata 表。 [OpenStreetMap 版权](https://www.openstreetmap.org/copyright) [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
+- 保存高德 Web 服务 Key 后，可在「四隅路线服务」开启「驾车优先使用高德路线」。服务返回具体路段的路况时，导航页显示规划时的路况条和当前行程位置，覆盖不完整的部分标为灰色。 [高德驾车路线和分段路况](https://lbs.amap.com/api/webservice/guide/api/newroute)
+- 公交在「设置 → 四隅路线服务」配置高德 Web 服务 Key 后提供步行接驳、线路、站点和换乘引导。走路阶段可用精确定位推进，上下车可手动确认，适合地下定位弱的场景。时间取自规划和行程进度。高德也能为 Apple 路线不可用的驾车、步行、骑行提供备选。 [高德公交规划](https://lbs.amap.com/api/webservice/guide/api/direction/) [高德路线规划](https://lbs.amap.com/api/webservice/guide/api/newroute) [MapKit 公交能力](https://developer.apple.com/documentation/mapkit/mkdirectionstransporttype/transit)
+- App 内导航中的相机按钮打开后摄。ARKit 使用 GPS 路线、设备定位和航向，在取景画面叠加前方路线，同时显示小地图和转向提示。相机权限在使用时申请，画面只在设备上预览。定位和跟踪精度决定叠加效果。 [ARKit 方向对齐](https://developer.apple.com/documentation/arkit/arconfiguration/worldalignment-swift.enum/gravityandheading)
+
+导航视角的状态切换沿用 Ferrostar 的设计，屏幕地图使用 MapKit，与 ARKit 相机导航衔接。Ferrostar 和坐标适配中使用的 eviltransform 各自的许可证随应用打包。 [Ferrostar 源码](https://github.com/stadiamaps/ferrostar/tree/83cb03a96ad7239938f1a9fee4075458677d6165/apple) [eviltransform](https://github.com/googollee/eviltransform)
+
+## 数据来源
+
+- Open-Meteo 默认提供所选地点的天气、四日预报、地面及海平面气压和地形海拔。接口不可用时改用挪威气象研究所提供的天气、四日最高和最低温度、海平面气压和地形海拔。界面标明实际来源、时间基准和可用指标，请求使用所选点的经纬度。Open-Meteo 免费接口用于非商业使用。 [Open-Meteo 预报接口](https://open-meteo.com/en/docs) [挪威气象研究所预报接口](https://docs.api.met.no/doc/locationforecast/HowTO)
+- 天气云图通过 NASA GIBS 瓦片叠加在 Apple 地图上。Himawari 与 GOES 覆盖区使用最新可取到的影像，其他地区使用 NOAA-20 日合成图。图层展示实际观测日期或时间。 [NASA GIBS 接口](https://nasa-gibs.github.io/gibs-api-docs/access-basics/) [Himawari 红外产品](https://worldview.earthdata.nasa.gov/?l=Himawari_AHI_Band13_Clean_Infrared)
+
+## AI 联网
+
+四隅地图助手、任务对话、今日总结、录音分析、录音成果生成和智能查找都有默认关闭的联网开关。在「设置 → 联网搜索」配置 Tavily API Key 后，可用文字模型优先共享 Tavily。也可以用已配置且支持联网的 GPT 检索，由当前对话模型根据网页摘要和来源回答。网页检索服务接收本轮搜索文字。 [Tavily 检索接口](https://docs.tavily.com/documentation/api-reference/endpoint/search) [OpenAI 联网搜索](https://developers.openai.com/api/docs/guides/tools-web-search)
+
+四隅的地点搜索使用 Apple 地图。智能查找的默认模式会查询设备内的任务和录音，开启联网时查网页。

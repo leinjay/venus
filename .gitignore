@@ -21,3 +21,4 @@ __pycache__/
 VenusTools/iOS/Resources/AliyunCredentials.plist
 VenusTools/iOS/Resources/AliyunCredentials.tmp
 VenusTools/iOS/Resources/GPTProxySubscription.txt
+VenusTools/iOS/Resources/GPTCustomProxySubscription.txt

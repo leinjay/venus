@@ -1,27 +1,47 @@
 import SwiftUI
 
 struct GPTSettingsView: View {
+    private enum Tab: Hashable { case proxy, gpt }
+
     @ObservedObject private var registry = ModelRegistry.shared
+    @State private var tab = Tab.proxy
     @State private var keyInput = ""
     @State private var keyError: String?
 
     var body: some View {
-        Form {
-            GPTProxySettingsSection()
-            GPTVPNQuotaSection()
-            Section("OpenAI API Key") {
-                LabeledContent("密钥", value: registry.hasGPTKey ? "已保存" : "未设置")
-                SecureField(registry.hasGPTKey ? "输入新的 API Key" : "输入 API Key", text: $keyInput)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("保存 API Key", action: saveKey)
-                    .disabled(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if let keyError { Text(keyError).foregroundStyle(.red) }
+        VStack(spacing: 0) {
+            Picker("GPT 设置", selection: $tab) {
+                Text("代理订阅").tag(Tab.proxy)
+                Text("GPT").tag(Tab.gpt)
             }
-            GPTParametersSection()
-            GPTUsageSection()
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+
+            Form {
+                switch tab {
+                case .proxy:
+                    GPTProxySettingsSection()
+                    GPTVPNQuotaSection()
+                case .gpt:
+                    Section("OpenAI API Key") {
+                        LabeledContent("密钥", value: registry.hasGPTKey ? "已保存" : "未设置")
+                        SecureField(registry.hasGPTKey ? "输入新的 API Key" : "输入 API Key", text: $keyInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("保存 API Key", action: saveKey)
+                            .disabled(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if let keyError { Text(keyError).foregroundStyle(.red) }
+                        if let error = registry.gptModelListError { Text(error).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    GPTParametersSection()
+                    GPTUsageSection()
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("GPT")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func saveKey() {
@@ -33,170 +53,136 @@ struct GPTSettingsView: View {
     }
 }
 
-struct GPTParametersSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form { GPTParametersSection() }
-                .navigationTitle("GPT 参数")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
-                }
-        }
-    }
-}
-
 private struct GPTProxySettingsSection: View {
     @ObservedObject private var registry = ModelRegistry.shared
-    @State private var source: GPTSubscriptionSource
-    @State private var regions: Set<GPTProxyRegion>
-    @State private var customURL = ""
-    @State private var probe: GPTProxyProbeResult?
-    @State private var testTask: Task<Void, Never>?
+    @State private var regions = ModelRegistry.shared.gptProxySettings.regions
+    @State private var address = ""
+    @State private var savedAddress = ""
     @State private var error: String?
 
-    init() {
-        let saved = ModelRegistry.shared.gptProxySettings
-        _source = State(initialValue: saved.source)
-        _regions = State(initialValue: saved.regions)
-    }
-
-    private var hasCustomURL: Bool { registry.gptProxySettings.customSubscriptionRef != nil }
-
-    private var canUseDraft: Bool {
-        !regions.isEmpty && (source == .bundled || hasCustomURL || !customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
-
-    private var changed: Bool {
-        let saved = registry.gptProxySettings
-        return source != saved.source || regions != saved.regions || (source == .custom && !customURL.isEmpty)
-    }
+    private var normalizedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var changed: Bool { regions != registry.gptProxySettings.regions || normalizedAddress != savedAddress }
+    private var snapshot: GPTProxySnapshot? { registry.gptProxySnapshot }
+    private var canSave: Bool { !regions.isEmpty && !normalizedAddress.isEmpty && changed }
 
     var body: some View {
-        Section {
-            Group {
-                Picker("订阅来源", selection: $source) {
-                    ForEach(GPTSubscriptionSource.allCases) { Text($0.title).tag($0) }
-                }
-                if source == .custom {
-                    SecureField(hasCustomURL ? "替换已保存的订阅链接" : "HTTPS Clash 订阅链接", text: $customURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                ForEach(GPTProxyRegion.allCases) { region in
-                    Toggle(region.title, isOn: Binding(
-                        get: { regions.contains(region) },
-                        set: { selected in
-                            if selected { regions.insert(region) }
-                            else { regions.remove(region) }
-                        }
-                    ))
-                }
-            }.disabled(testTask != nil)
-
-            Button("保存代理设置", action: save).disabled(!canUseDraft || !changed || testTask != nil)
-            if let testTask {
-                HStack {
-                    ProgressView()
-                    Text("正在测速…")
-                    Spacer()
-                    Button("取消") { testTask.cancel() }.buttonStyle(.borderless)
-                }
-            } else {
-                Button("测试代理", action: test).disabled(!canUseDraft)
-            }
-            if let probe {
-                LabeledContent("最快节点", value: "\(probe.region.title) · \(probe.latencyMS) ms")
-                if !probe.nodeName.isEmpty { Text(verbatim: probe.nodeName).font(.caption).foregroundStyle(.secondary) }
-            }
+        Section("订阅地址配置") {
+            TextField("HTTPS Clash 订阅地址", text: $address, axis: .vertical)
+                .lineLimit(2...6)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityLabel("订阅地址")
+            Button("保存代理设置", action: save).disabled(!canSave)
             if let error { Text(error).foregroundStyle(.red) }
-        } header: {
-            Text("代理订阅")
-        } footer: {
-            Text(regions.isEmpty ? "请至少选择一个地区。" : "GPT 自动使用所选地区中连接 OpenAI 延迟最低的可用节点。")
         }
-        .onChange(of: source) { _, _ in clearResult() }
-        .onChange(of: regions) { _, _ in clearResult() }
-        .onChange(of: customURL) { _, _ in clearResult() }
-        .onDisappear { testTask?.cancel() }
+        .onAppear(perform: load)
+        .onChange(of: address) { _, _ in error = nil }
+        .onChange(of: regions) { _, _ in error = nil }
+
+        Section {
+            ForEach(GPTProxyRegion.allCases) { region in
+                Toggle(isOn: regionBinding(region)) {
+                    HStack {
+                        Text(region.title)
+                        if !changed, regions.contains(region) {
+                            Spacer()
+                            Text(regionLatency(region)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("代理地区")
+        } footer: {
+            if regions.isEmpty { Text("请至少选择一个地区。") }
+        }
+
+        Section {
+            if let active = snapshot?.activeNode, let latency = active.latencyMS {
+                LabeledContent("当前节点", value: "\(active.name) · \(latency) ms")
+            }
+            if registry.gptProxyChecking {
+                ProgressView("正在测速…")
+            } else {
+                Button("立即测速") { Task { await registry.refreshGPTProxy() } }
+                    .disabled(changed || normalizedAddress.isEmpty)
+            }
+            if let issue = registry.gptProxyError, !changed {
+                Text(issue).font(.caption).foregroundStyle(.secondary)
+            }
+            if let snapshot, !changed {
+                Text("上次测速 \(snapshot.checkedAt.formatted(date: .omitted, time: .standard))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("连接状态")
+        } footer: {
+            Text(changed ? "保存后自动测速。" : "前台每 30 秒测速。当前节点失效，或延迟达到其他可用节点平均值的两倍时，自动切换。")
+        }
+
+        if let snapshot, !changed, !snapshot.nodes.isEmpty {
+            Section("节点延迟") {
+                ForEach(snapshot.nodes) { node in
+                    LabeledContent {
+                        Text(node.latencyMS.map { "\($0) ms" } ?? "不可用")
+                            .monospacedDigit()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: node.name)
+                            Text(node.name == snapshot.active ? "\(node.region.title) · 当前使用" : node.region.title)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    private func clearResult() {
-        probe = nil
-        error = nil
+    private func regionBinding(_ region: GPTProxyRegion) -> Binding<Bool> {
+        Binding(get: { regions.contains(region) }, set: { included in
+            if included { regions.insert(region) }
+            else { regions.remove(region) }
+        })
     }
 
-    private func save() {
-        error = nil
+    private func regionLatency(_ region: GPTProxyRegion) -> String {
+        guard let snapshot else { return "—" }
+        let nodes = snapshot.nodes.filter { $0.region == region }
+        if let best = nodes.compactMap(\.latencyMS).min() { return "\(best) ms" }
+        return nodes.isEmpty ? "无节点" : "不可用"
+    }
+
+    private func load() {
         do {
-            try registry.saveGPTProxy(source: source, regions: regions, customURL: customURL)
-            customURL = ""
+            savedAddress = try registry.storedGPTSubscription() ?? ""
+            address = savedAddress
         } catch { self.error = error.localizedDescription }
     }
 
-    private func test() {
-        clearResult()
-        testTask = Task {
-            defer { testTask = nil }
-            do {
-                let route = try registry.gptProxyRoute(source: source, regions: regions, customURL: customURL)
-                let measured = try await GPTProxyTransport.test(route)
-                try Task.checkCancellation()
-                probe = measured
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
-        }
+    private func save() {
+        do {
+            try registry.saveGPTProxy(regions: regions, subscription: normalizedAddress)
+            savedAddress = normalizedAddress
+            address = savedAddress
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 }
 
 private struct GPTParametersSection: View {
     @ObservedObject private var registry = ModelRegistry.shared
-    @State private var draft: GPTRequestOptions
-    @State private var isCustomModel: Bool
+    @State private var draft = GPTRequestOptions(ModelRegistry.shared.gptConfiguration)
     @State private var result: ModelTestResult?
     @State private var testTask: Task<Void, Never>?
     @State private var error: String?
-
-    init() {
-        let saved = GPTRequestOptions(ModelRegistry.shared.gptConfiguration)
-        _draft = State(initialValue: saved)
-        _isCustomModel = State(initialValue: !GPTModel.presets.contains(saved.modelID))
-    }
-
-    private var selectedModel: Binding<String> {
-        Binding(get: { isCustomModel ? "" : draft.modelID }, set: { modelID in
-            isCustomModel = modelID.isEmpty
-            draft.modelID = modelID
-        })
-    }
 
     private var matchesSaved: Bool { draft == GPTRequestOptions(registry.gptConfiguration) }
 
     var body: some View {
         Section("请求参数") {
-            Group {
-                Picker("模型", selection: selectedModel) {
-                    ForEach(GPTModel.presets, id: \.self) { Text($0).tag($0) }
-                    Text("自定义模型").tag("")
-                }
-                if isCustomModel {
-                    TextField("OpenAI 模型 ID", text: $draft.modelID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                Picker("推理程度", selection: $draft.reasoningEffort) {
-                    Text("模型默认").tag(nil as GPTReasoningEffort?)
-                    ForEach(GPTReasoningEffort.allCases) { Text($0.title).tag(Optional($0)) }
-                }
-                Toggle("流式回复", isOn: $draft.stream)
-                TextField("最大输出 Token（留空为默认）", value: $draft.maxCompletionTokens, format: .number)
-                    .keyboardType(.numberPad)
-                Stepper("超时 \(draft.timeoutSeconds) 秒", value: $draft.timeoutSeconds, in: 10...120, step: 5)
-            }.disabled(testTask != nil)
+            RequestParameterFields(stream: $draft.stream, maxTokens: $draft.maxCompletionTokens, timeout: $draft.timeoutSeconds)
+                .disabled(testTask != nil)
             Button("保存参数", action: save).disabled(matchesSaved || testTask != nil)
             if let error { Text(error).foregroundStyle(.red) }
         }
@@ -213,27 +199,22 @@ private struct GPTParametersSection: View {
                 Button("测试 GPT", action: test).disabled(!registry.hasGPTKey)
             }
             if let status = result ?? (matchesSaved ? registry.gptConfiguration.validTest : nil) {
-                Label(status.message, systemImage: status.success ? "checkmark.circle" : "exclamationmark.circle")
-                    .foregroundStyle(status.success ? AppTheme.pine : Color.red)
-                Text(status.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                ModelConnectionResult(result: status)
             }
         } footer: {
-            Text("使用已保存的代理和 API Key，按当前参数发送一条测试消息。")
+            Text("使用已保存的代理和 API Key，自动选择一个模型发送固定测试消息。")
         }
-        .onChange(of: draft) { _, _ in
-            result = nil
-            error = nil
-        }
+        .onChange(of: draft) { _, _ in result = nil; error = nil }
         .onChange(of: registry.gptProxySettings) { _, _ in cancelTest() }
         .onChange(of: registry.gptConfiguration.credentialRef) { _, _ in cancelTest() }
         .onDisappear { testTask?.cancel() }
     }
 
     private func save() {
-        error = nil
         do {
             try registry.saveGPTOptions(draft, test: result)
             draft = GPTRequestOptions(registry.gptConfiguration)
+            error = nil
         } catch { self.error = error.localizedDescription }
     }
 
@@ -245,26 +226,125 @@ private struct GPTParametersSection: View {
     private func test() {
         error = nil
         result = nil
-        let snapshot = draft.applying(to: registry.gptConfiguration)
-        let proxySettings = registry.gptProxySettings
+        let snapshot = registry.gptTestConfiguration(options: draft)
         testTask = Task {
             defer { testTask = nil }
-            let status: ModelTestResult
-            do {
-                let credential = try registry.credential(snapshot)
-                _ = try await ConfiguredModelService.shared.test(config: snapshot, credential: credential)
-                status = ModelTestResult(fingerprint: snapshot.fingerprint, date: Date(), message: "GPT 连接成功", success: true)
-            } catch {
-                status = ModelTestResult(fingerprint: snapshot.fingerprint, date: Date(), message: error.localizedDescription, success: false)
-            }
-            let saved = registry.gptConfiguration
-            guard !Task.isCancelled, saved.credentialRef == snapshot.credentialRef, proxySettings == registry.gptProxySettings else { return }
+            let status = await ModelConnectionResult.test(snapshot)
+            guard !Task.isCancelled else { return }
             result = status
+            let saved = registry.gptConfiguration
             if saved.fingerprint == snapshot.fingerprint {
                 do { try registry.recordTest(id: saved.id, fingerprint: saved.fingerprint, result: status) }
                 catch { self.error = error.localizedDescription }
             }
         }
+    }
+}
+
+struct AliyunSettingsView: View {
+    @ObservedObject private var registry = ModelRegistry.shared
+    @State private var draft = ModelRegistry.shared.aliyunRequestOptions
+    @State private var usageModelID: UUID?
+    @State private var result: ModelTestResult?
+    @State private var testTask: Task<Void, Never>?
+    @State private var error: String?
+
+    private var defaultModel: ModelConfiguration { registry.dailyAliyunConfiguration() }
+
+    var body: some View {
+        Form {
+            Section("阿里云百炼") {
+                LabeledContent("API Key", value: registry.hasBundledAliyunKey ? "使用内置密钥" : "安装包未包含密钥")
+                LabeledContent("今日默认模型", value: defaultModel.modelID)
+            }
+            Section("请求参数") {
+                RequestParameterFields(stream: $draft.stream, maxTokens: $draft.maxTokens, timeout: $draft.timeoutSeconds)
+                    .disabled(testTask != nil)
+                Button("保存参数", action: save).disabled(draft == registry.aliyunRequestOptions || testTask != nil)
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            Section {
+                if let testTask {
+                    HStack {
+                        ProgressView()
+                        Text("正在测试阿里云…")
+                        Spacer()
+                        Button("取消") { testTask.cancel() }.buttonStyle(.borderless)
+                    }
+                } else {
+                    Button("测试阿里云", action: test).disabled(!registry.hasBundledAliyunKey)
+                }
+                if let result { ModelConnectionResult(result: result) }
+            }
+            Section("模型用量") {
+                Picker("模型", selection: $usageModelID) {
+                    Text("今日默认").tag(nil as UUID?)
+                    ForEach(AliyunModels.models) { model in Text(model.title).tag(Optional(model.id)) }
+                }
+                AliyunUsageCard(configuration: registry.configuration(usageModelID) ?? defaultModel)
+            }
+        }
+        .navigationTitle("阿里云")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: draft) { _, _ in result = nil; error = nil }
+        .onDisappear { testTask?.cancel() }
+    }
+
+    private func save() {
+        do {
+            try registry.saveAliyunOptions(draft)
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func test() {
+        guard let model = AliyunModels.model(defaultModel.id) else { return }
+        result = nil
+        let snapshot = AliyunModels.configuration(for: model, options: draft)
+        testTask = Task {
+            defer { testTask = nil }
+            let status = await ModelConnectionResult.test(snapshot)
+            if !Task.isCancelled { result = status }
+        }
+    }
+}
+
+private struct RequestParameterFields: View {
+    @Binding var stream: Bool
+    @Binding var maxTokens: Int?
+    @Binding var timeout: Int
+
+    var body: some View {
+        Toggle("流式回复", isOn: $stream)
+        TextField("最大输出 Token（留空为默认）", value: $maxTokens, format: .number)
+            .keyboardType(.numberPad)
+        Stepper("超时 \(timeout) 秒", value: $timeout, in: 10...120, step: 5)
+    }
+}
+
+private struct ModelConnectionResult: View {
+    let result: ModelTestResult
+
+    var body: some View {
+        Label(result.message, systemImage: result.success ? "checkmark.circle" : "exclamationmark.circle")
+            .foregroundStyle(result.success ? AppTheme.pine : Color.red)
+        Text(result.date.formatted()).font(.caption).foregroundStyle(.secondary)
+    }
+
+    @MainActor
+    static func test(_ config: ModelConfiguration) async -> ModelTestResult {
+        let message: String
+        let success: Bool
+        do {
+            let credential = try ModelRegistry.shared.credential(config)
+            _ = try await ConfiguredModelService.shared.test(config: config, credential: credential)
+            message = "\(config.modelID) 连接成功"
+            success = true
+        } catch {
+            message = error.localizedDescription
+            success = false
+        }
+        return ModelTestResult(fingerprint: config.fingerprint, date: .now, message: message, success: success)
     }
 }
 
@@ -310,33 +390,55 @@ private struct GPTVPNQuotaSection: View {
 
 private struct GPTUsageSection: View {
     @ObservedObject private var registry = ModelRegistry.shared
+    @State private var selectedModel = ""
     private static let billing = URL(string: "https://platform.openai.com/settings/organization/billing/overview")!
+    private static let accountLimits = URL(string: "https://platform.openai.com/settings/organization/limits")!
+
+    private var snapshots: [GPTRateLimits] { registry.gptRateLimits.values.sorted { $0.updatedAt > $1.updatedAt } }
+
+    private var model: Binding<String> {
+        Binding(get: {
+            registry.gptRateLimits[selectedModel] == nil ? snapshots.first?.modelID ?? "" : selectedModel
+        }, set: { selectedModel = $0 })
+    }
 
     var body: some View {
         Section {
-            if let limits = registry.gptRateLimits {
-                limitRow("请求数", remaining: limits.remainingRequests, total: limits.requestLimit)
-                limitRow("Token", remaining: limits.remainingTokens, total: limits.tokenLimit)
-                limitRow("项目 Token", remaining: limits.remainingProjectTokens, total: limits.projectTokenLimit)
-                Text("\(limits.modelID) · \(limits.updatedAt.formatted())").font(.caption).foregroundStyle(.secondary)
+            if let limits = registry.gptRateLimits[model.wrappedValue] {
+                if snapshots.count > 1 {
+                    Picker("模型", selection: model) {
+                        ForEach(snapshots, id: \.modelID) { Text($0.modelID).tag($0.modelID) }
+                    }
+                } else {
+                    LabeledContent("模型", value: limits.modelID)
+                }
+                limitRow("请求数", remaining: limits.remainingRequests, total: limits.requestLimit, reset: limits.requestResetAt)
+                limitRow("Token", remaining: limits.remainingTokens, total: limits.tokenLimit, reset: limits.tokenResetAt)
+                limitRow("项目 Token", remaining: limits.remainingProjectTokens, total: limits.projectTokenLimit, reset: limits.projectTokenResetAt)
+                Text("采集于 \(limits.updatedAt.formatted())").font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("发起对话或测试 GPT 后显示 API 限额。").font(.caption).foregroundStyle(.secondary)
+                Text("完成一次 GPT 对话或测试后，显示 API 返回的限额。").font(.caption).foregroundStyle(.secondary)
             }
             LabeledContent("本机累计 Token", value: registry.gptUsage.total.formatted())
+            Link("查看 API 项目限额", destination: Self.accountLimits)
             Link("查看 API 账户余额", destination: Self.billing)
         } header: {
             Text("GPT 额度")
         } footer: {
-            Text("请求和 Token 限额取自最近一次 API 响应。账户余额在 OpenAI 账单页查看。")
+            Text("每个模型显示其最近一次 API 响应的速率限额。部分模型共享额度，采集值随限流窗口变化。")
         }
     }
 
-    @ViewBuilder private func limitRow(_ name: String, remaining: Int?, total: Int?) -> some View {
+    @ViewBuilder private func limitRow(_ name: String, remaining: Int?, total: Int?, reset: Date?) -> some View {
         if let remaining {
             let value = total.map { "\(remaining.formatted()) / \($0.formatted())" } ?? remaining.formatted()
             LabeledContent("剩余" + name, value: value)
         } else if let total {
             LabeledContent(name + "上限", value: total.formatted())
+        }
+        if let reset {
+            LabeledContent(name + "重置", value: reset.formatted(date: .abbreviated, time: .standard))
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

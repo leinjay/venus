@@ -156,12 +156,14 @@ struct RecordingMeetingMapImage {
 }
 
 enum RecordingDocumentTypography {
-    static func text(_ value: String, size: CGFloat, emphasized: Bool = false, color: CGColor,
+    static func text(_ value: String, size: CGFloat, emphasized: Bool = false, italic: Bool = false, color: CGColor,
                      attributes: [NSAttributedString.Key: Any] = [:]) -> NSAttributedString {
         let font = CTFontCreateUIFontForLanguage(emphasized ? .emphasizedSystem : .system, size, nil)
             ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
         var style = attributes
-        style[NSAttributedString.Key(kCTFontAttributeName as String)] = font
+        style[NSAttributedString.Key(kCTFontAttributeName as String)] = italic
+            ? CTFontCreateCopyWithSymbolicTraits(font, size, nil, .traitItalic, .traitItalic) ?? font
+            : font
         style[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = color
         return NSAttributedString(string: value, attributes: style)
     }

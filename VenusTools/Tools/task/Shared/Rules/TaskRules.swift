@@ -31,8 +31,11 @@ struct TaskVoiceHold {
         id = UUID(); phase = .holding; return id
     }
     mutating func move(to point: CGPoint, cancelRegion: CGRect) {
+        updateCancellation(!cancelRegion.isEmpty && cancelRegion.contains(point))
+    }
+    mutating func updateCancellation(_ isCancelling: Bool) {
         guard isActive else { return }
-        phase = !cancelRegion.isEmpty && cancelRegion.contains(point) ? .cancelling : .holding
+        phase = isCancelling ? .cancelling : .holding
     }
     @discardableResult mutating func release() -> Bool {
         guard isActive else { return false }
@@ -173,6 +176,22 @@ enum TaskRules {
             }
         }
         return result
+    }
+
+    static func completedNotificationIDs(_ identifiers: [String], tasks: [ReminderItem],
+                                         history: [String: [TaskExecutionRecord]]) -> [String] {
+        let tasksByID = tasksByID(tasks)
+        return identifiers.filter { identifier in
+            let parts = identifier.split(separator: ".", maxSplits: 2)
+            guard parts.count == 3, parts[0] == "task",
+                  let id = UUID(uuidString: String(parts[1])), let task = tasksByID[id],
+                  let seconds = Double(parts[2]), seconds.isFinite else { return false }
+            if task.isDone { return true }
+            guard task.schedule.recurrence != .once, task.schedule.trigger()?.timeIntervalSince1970 != seconds else { return false }
+            return history[id.uuidString]?.contains {
+                $0.status == .completed && $0.scheduledAt.timeIntervalSince1970 == seconds
+            } == true
+        }
     }
 
     static func isOverdue(_ task: ReminderItem, now: Date, calendar: Calendar = .current) -> Bool {

@@ -17,6 +17,9 @@ struct RecordingDocumentsView: View {
     @State private var latestDocumentID: UUID?
     @State private var isGenerating = false
     @State private var error: String?
+    @State private var showsDialogue = false
+    @State private var dialogueSelection: RecordingDocumentSelection?
+    @State private var dialogue = RecordingGenerationDialogue<RecordingDocumentDraft>()
 
     private let rowInsets = EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18)
     private var recordingID: UUID { item.id }
@@ -25,6 +28,10 @@ struct RecordingDocumentsView: View {
         guard let recording = store.recording(recordingID) else { return nil }
         let analysis = store.analysisHistory.first { $0.recordingID == recordingID }
         return RecordingDocumentSource(recording: recording, analysis: analysis, meeting: meetingExtraction)
+    }
+
+    private var exportSelection: RecordingDocumentSelection? {
+        source.flatMap { RecordingDocumentSelection(source: $0, parts: selected) }
     }
 
     var body: some View {
@@ -41,11 +48,14 @@ struct RecordingDocumentsView: View {
                     .listRowInsets(rowInsets)
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
+                exportControls(selectedCount: selectedCount)
+                    .listRowInsets(rowInsets)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 history
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .safeAreaInset(edge: .bottom, spacing: 0) { exportControls(selectedCount: selectedCount) }
             .onChange(of: latestDocumentID) { _, id in
                 guard let id, isVisible else { return }
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
@@ -54,6 +64,9 @@ struct RecordingDocumentsView: View {
             }
         }
         .quickLookPreview($previewURL)
+        .sheet(isPresented: $showsDialogue) {
+            if let dialogueSelection { generationDrawer(for: dialogueSelection) }
+        }
         .onChange(of: isVisible, initial: true) { _, visible in
             if visible { loadHistory() }
         }
@@ -69,25 +82,25 @@ struct RecordingDocumentsView: View {
     }
 
     private func header(for recording: VoiceRecording) -> some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(recording.title)
-                    .font(.title2.weight(.semibold))
+                    .font(.title3.weight(.semibold))
                     .lineLimit(3)
                     .accessibilityAddTraits(.isHeader)
                 Text("\(recording.createdAt.formatted(date: .abbreviated, time: .omitted))  ·  \(playerTimeText(recording.duration))")
-                    .font(.subheadline.monospacedDigit())
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.86))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "doc.on.doc")
-                .font(.system(size: 30, weight: .medium))
-                .frame(width: 62, height: 62)
-                .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 19))
+                .font(.title3.weight(.medium))
+                .frame(width: 46, height: 46)
+                .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
                 .accessibilityHidden(true)
         }
         .foregroundStyle(.white)
-        .padding(19)
+        .padding(15)
         .background {
             RoundedRectangle(cornerRadius: 23)
                 .fill(LinearGradient(colors: [AppTheme.pineDark, AppTheme.pine], startPoint: .leading, endPoint: .bottomTrailing))
@@ -220,25 +233,53 @@ struct RecordingDocumentsView: View {
     }
 
     private func exportControls(selectedCount: Int) -> some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Text("文件格式").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.ink)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
-                Picker("文件格式", selection: $format) {
-                    ForEach(RecordingDocumentFormat.allCases, id: \.self) { format in
-                        Text(format.title).tag(format)
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    exportStatus(selectedCount: selectedCount)
+                    Spacer(minLength: 0)
+                    formatPicker.frame(width: 148)
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 188)
-                .disabled(isGenerating)
+                VStack(alignment: .leading, spacing: 8) {
+                    exportStatus(selectedCount: selectedCount)
+                    formatPicker
+                }
             }
-            generateButton(selectedCount: selectedCount)
+            RecordingGenerationActions {
+                generateButton(selectedCount: selectedCount)
+                Button(action: openDialogue) {
+                    Label("AI 对话", systemImage: "bubble.left.and.bubble.right")
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                }
+                .buttonStyle(.bordered)
+                .disabled(selectedCount == 0 || isGenerating)
+                .accessibilityHint("打开文档生成对话")
+            }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 9)
-        .background(AppTheme.canvas)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(padding: 15)
+    }
+
+    private func exportStatus(selectedCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("文件格式")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.ink)
+                .accessibilityHidden(true)
+            Text(selectedCount == 0 ? "先勾选一项可用内容" : "已选择 \(selectedCount) 项内容")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(AppTheme.secondary)
+        }
+    }
+
+    private var formatPicker: some View {
+        Picker("文件格式", selection: $format) {
+            ForEach(RecordingDocumentFormat.allCases, id: \.self) { format in
+                Text(format.title).tag(format)
+            }
+        }
+        .pickerStyle(.segmented)
+        .disabled(isGenerating)
     }
 
     private func generateButton(selectedCount: Int) -> some View {
@@ -248,20 +289,12 @@ struct RecordingDocumentsView: View {
                     ProgressView().tint(.white)
                     Text("正在生成…")
                 } else {
-                    Label("生成 \(format.title)", systemImage: "arrow.down.document")
-                    if selectedCount > 0 {
-                        Text("\(selectedCount) 项")
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.white.opacity(0.18), in: Capsule())
-                    }
+                    Label("生成 \(format.title)", systemImage: "square.and.arrow.down")
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 32)
+            .frame(maxWidth: .infinity, minHeight: 30)
         }
         .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .tint(AppTheme.pine)
         .disabled(selectedCount == 0 || isGenerating)
     }
 
@@ -271,31 +304,74 @@ struct RecordingDocumentsView: View {
     }
 
     private func generate() async {
-        guard !isGenerating, !selected.isEmpty, let source else { return }
-        let exportSections = source.sections(for: selected)
-        guard !exportSections.isEmpty else { return }
+        guard !isGenerating, let selection = exportSelection else { return }
+        do { try await export(selection) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func openDialogue() {
+        guard !isGenerating, let selection = exportSelection else { return }
+        if selection != dialogueSelection {
+            dialogue = .init()
+            dialogueSelection = selection
+        }
+        showsDialogue = true
+    }
+
+    private func generationDrawer(for selection: RecordingDocumentSelection) -> some View {
+        let content = selection.sections.map(\.part.title).joined(separator: "、")
+        return RecordingGenerationDrawer(title: "文档对话",
+                                         sourceDescription: "AI 会读取已勾选的\(content)。确认草稿后可导出 \(format.title)。",
+                                         example: "写一份可以发给参会人的简明纪要，单列决定和后续行动。",
+                                         applyTitle: "导出此版本 · \(format.title)",
+                                         modelConversation: .recordingDocument(recordingID), dialogue: $dialogue,
+                                         generate: { guidance, progress in
+                                             try validate(selection)
+                                             let reply = try await RecordingDocumentDraft.generate(for: selection, guidance: guidance,
+                                                                                                    onActivity: progress)
+                                             try validate(selection)
+                                             return reply
+                                         }, onApply: { draft in
+                                             try validate(selection)
+                                             try await export(selection, draft: draft)
+                                         }) { draft in
+            VStack(alignment: .leading, spacing: 8) {
+                Text(draft.title).font(.headline).foregroundStyle(AppTheme.ink)
+                ChatMarkdownText(text: draft.markdown)
+                if draft.includeMindMap {
+                    Label("导出时附上思维导图", systemImage: "point.3.connected.trianglepath.dotted")
+                        .font(.caption).foregroundStyle(AppTheme.secondary)
+                }
+            }
+        }
+    }
+
+    private func validate(_ selection: RecordingDocumentSelection) throws {
+        guard selection == exportSelection else {
+            throw ModelFailure("所选资料已更新，请重新打开文档对话。")
+        }
+    }
+
+    private func export(_ selection: RecordingDocumentSelection, draft: RecordingDocumentDraft? = nil) async throws {
+        guard !isGenerating else { throw ModelFailure("正在生成另一份文件。") }
         isGenerating = true
-        let recording = source.recording
-        let document = RecordingGeneratedDocument(title: recording.title, parts: exportSections.map(\.part), format: format)
+        let document = RecordingGeneratedDocument(title: draft?.title ?? selection.title,
+                                                  parts: selection.sections.map(\.part), format: format)
         let staging = AppCacheMaintenance.recordingExportDirectory(for: document.id)
-        let recordedAt = recording.createdAt
-        let duration = recording.duration
         defer {
             isGenerating = false
             try? FileManager.default.removeItem(at: staging)
         }
-        do {
-            try await Task.detached(priority: .userInitiated) {
-                try RecordingDocumentLibrary.prepare(document, recordedAt: recordedAt, duration: duration,
-                                                     sections: exportSections, staging: staging)
-            }.value
-            guard store.recording(recordingID) != nil else { return }
-            try RecordingDocumentLibrary.savePrepared(document, staging: staging, recordingID: recordingID)
-            documents.insert(document, at: 0)
-            latestDocumentID = document.id
-        } catch {
-            self.error = error.localizedDescription
+        let writer = Task.detached(priority: .userInitiated) {
+            try RecordingDocumentLibrary.prepare(document, recordedAt: selection.recordedAt, duration: selection.duration,
+                                                 sections: selection.sections, draft: draft, staging: staging)
         }
+        try await withTaskCancellationHandler { try await writer.value } onCancel: { writer.cancel() }
+        try Task.checkCancellation()
+        guard store.recording(recordingID) != nil else { throw ModelFailure("录音已删除。") }
+        try RecordingDocumentLibrary.savePrepared(document, staging: staging, recordingID: recordingID)
+        documents.insert(document, at: 0)
+        latestDocumentID = document.id
     }
 
     private func delete(_ document: RecordingGeneratedDocument) {

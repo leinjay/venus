@@ -43,19 +43,32 @@ final class ModelConfigurationTests: XCTestCase {
         XCTAssertFalse(ModelValidation.isPrivateHost("10.0.example.0.1"))
         XCTAssertFalse(ModelValidation.isPrivateHost("10..0.0.1"))
     }
-    func testBochaBodyMatchesSuppliedChatProtocolAndDoesNotPersistSecret() throws {
-        let config = try XCTUnwrap(ModelConfiguration.defaults().first { $0.baseURL == "https://api.bocha.cn/v1" })
+    func testChatCompatibleBodyDoesNotPersistSecret() throws {
+        var config = remote()
+        config.generation.stream = true
         let request = try ModelWire.request(config, key: "test-secret", system: "system text", prompt: "user text")
-        XCTAssertEqual(request.url?.absoluteString, "https://api.bocha.cn/v1/chat/completions")
+        XCTAssertEqual(request.url?.absoluteString, "https://api.example.com/v1/chat/completions")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-secret")
         let object = try body(config)
-        XCTAssertEqual(object["model"] as? String, "deepseek-v4-flash"); XCTAssertEqual(object["stream"] as? Bool, true)
+        XCTAssertEqual(object["model"] as? String, "test-model"); XCTAssertEqual(object["stream"] as? Bool, true)
         XCTAssertNil(object["max_tokens"]); XCTAssertNil(object["max_completion_tokens"])
         XCTAssertFalse(String(data: try JSONEncoder().encode(config), encoding: .utf8)!.contains("test-secret"))
         var capped = config; capped.generation.maxTokens = 100; capped.generation.tokenField = "max_completion_tokens"
         capped.generation.stream = false
         let cappedBody = try body(capped); XCTAssertEqual(cappedBody["max_completion_tokens"] as? Int, 100); XCTAssertNil(cappedBody["max_tokens"])
         XCTAssertEqual(cappedBody["stream"] as? Bool, false)
+    }
+    func testBochaMigrationRemovesOnlyLegacyProviderAndItsReferences() {
+        let retained = remote()
+        var legacy = remote()
+        legacy.baseURL = "https://api.bocha.cn/v1"
+        let purpose = ModelPurpose.dialogue
+        var settings = ModelSettingsData(configurations: [legacy, retained], bindings: [purpose.binding: legacy.id],
+            grants: [purpose.rawValue: "legacy-grant"])
+        XCTAssertEqual(settings.removeBochaConfigurations().map(\.id), [legacy.id])
+        XCTAssertEqual(settings.configurations, [retained])
+        XCTAssertNil(settings.bindings[purpose.binding])
+        XCTAssertNil(settings.grants[purpose.rawValue])
     }
     func testAnthropicAndGeminiUseDistinctAuthenticationAndShapes() throws {
         let anthropic = remote(.anthropic)

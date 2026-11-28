@@ -15,6 +15,7 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
     @Published private(set) var notificationMessage = ""
     @Published var errorMessage: String?
     @Published var notificationTaskID: UUID?
+    @Published var notificationSummaryRequested = false
     private let directory: URL
     private let dataURL: URL
     private let session = WCSession.default
@@ -70,7 +71,7 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         }
         UNUserNotificationCenter.current().delegate = self
         if WCSession.isSupported() { session.delegate = self; session.activate() }
-        refreshNotifications()
+        refreshNotifications(requestPermission: true)
     }
 
     func item(_ id: UUID) -> ReminderItem? { reminders.first { $0.id == id } }
@@ -227,11 +228,11 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func saveDraft(_ draft: TaskDraft) throws {
+    func saveDraft(_ draft: TaskDraft, keepForModelSelection: Bool = false) throws {
         guard writable else { throw TaskFailure("数据暂不可写，请保留本页内容") }
         var value = draft; value.updatedAt = Date()
         if value.base != nil { try saveConversation(value, for: value.task.id) }
-        if !value.hasPendingEdits { try discardDraft(value.key); return }
+        if !value.hasPendingEdits && !keepForModelSelection { try discardDraft(value.key); return }
         try JSONEncoder().encode(value).write(to: directory.appendingPathComponent("draft-\(value.key).json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     func loadDraft(_ key: String) -> TaskDraft? {
@@ -309,7 +310,8 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
     func refreshNotifications(requestPermission: Bool = false) {
         guard hasLoadedTasks else { return }
         let tasks = database.tasks
-        Task { let message = await notifications.reconcile(tasks, requestPermission: requestPermission)
+        let history = database.executionHistory
+        Task { let message = await notifications.reconcile(tasks, history: history, requestPermission: requestPermission)
             await MainActor.run { self.notificationMessage = message }
         }
     }
@@ -466,7 +468,15 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
     func sessionDidBecomeInactive(_ session: WCSession) {}
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        DispatchQueue.main.async { self.notificationTaskID = (response.notification.request.content.userInfo["taskID"] as? String).flatMap(UUID.init(uuidString:)); completionHandler() }
+        let info = response.notification.request.content.userInfo
+        DispatchQueue.main.async {
+            if info["kind"] as? String == TaskNotifications.summaryKind {
+                self.notificationSummaryRequested = true
+            } else {
+                self.notificationTaskID = (info["taskID"] as? String).flatMap(UUID.init(uuidString:))
+            }
+            completionHandler()
+        }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) { completionHandler([.banner, .sound]) }
 }

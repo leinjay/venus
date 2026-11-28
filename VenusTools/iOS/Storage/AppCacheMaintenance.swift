@@ -4,6 +4,7 @@ enum AppCacheMaintenance {
     private static let uploadPrefix = "VenusASR-"
     private static let recordingExportPrefix = "VenusRecordingExport-"
     private static let legacyPlaybackComparisonPrefix = "VenusPlaybackComparison-"
+    private static let chatVoicePrefix = "VenusChatVoice-"
     private static let legacyInferenceCleanupKey = "storage.legacyInferenceCacheRemoved"
 
     static func uploadDirectory(for jobID: UUID) -> URL {
@@ -14,14 +15,19 @@ enum AppCacheMaintenance {
         FileManager.default.temporaryDirectory.appendingPathComponent(recordingExportPrefix + id.uuidString, isDirectory: true)
     }
 
+    static func chatVoiceURL() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(chatVoicePrefix + UUID().uuidString + ".m4a")
+    }
+
     /// Run once per process, before recording jobs resume and before Vision can run.
     static func cleanAtLaunch() {
         let files = FileManager.default
         if let directories = try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil) {
             for directory in directories {
                 let name = directory.lastPathComponent
-                if isUploadDirectory(name) || isTemporaryDirectory(name, prefix: recordingExportPrefix) ||
-                    isTemporaryDirectory(name, prefix: legacyPlaybackComparisonPrefix) {
+                if isUploadDirectory(name) || hasTemporaryName(name, prefix: recordingExportPrefix) ||
+                    hasTemporaryName(name, prefix: legacyPlaybackComparisonPrefix) ||
+                    (directory.pathExtension == "m4a" && hasTemporaryName(directory.deletingPathExtension().lastPathComponent, prefix: chatVoicePrefix)) {
                     try? files.removeItem(at: directory)
                 }
             }
@@ -30,10 +36,10 @@ enum AppCacheMaintenance {
     }
 
     static func isUploadDirectory(_ name: String) -> Bool {
-        isTemporaryDirectory(name, prefix: uploadPrefix)
+        hasTemporaryName(name, prefix: uploadPrefix)
     }
 
-    private static func isTemporaryDirectory(_ name: String, prefix: String) -> Bool {
+    private static func hasTemporaryName(_ name: String, prefix: String) -> Bool {
         name.hasPrefix(prefix) && UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
     }
 

@@ -97,6 +97,22 @@ final class TaskRecurrenceTests: XCTestCase {
         XCTAssertTrue(TaskRules.notificationPlan([once], after: date("2026-11-07T00:00:00+08:00"), limit: 4, ledger: [once.notificationVersion.uuidString: .distantPast]).isEmpty)
     }
 
+    func testCompletedNotificationsOnlyRemoveTheFinishedTaskOrOccurrence() throws {
+        var recurring = task(.daily, start: "2026-11-10T09:00:00+08:00")
+        recurring.completedAt = recurring.schedule.instant.addingTimeInterval(60)
+        let next = try TaskRules.nextCycle(afterCompleting: recurring, now: recurring.completedAt!)
+        var records: [TaskExecutionRecord] = []
+        TaskExecutionHistory.record(recurring, status: .completed, at: recurring.completedAt!, source: "Apple Watch", into: &records)
+        var single = task(.once)
+        single.isDone = true
+        let completed = TaskNotificationOccurrence(task: recurring, date: recurring.schedule.instant).identifier
+        let upcoming = TaskNotificationOccurrence(task: next, date: next.schedule.instant).identifier
+        let once = TaskNotificationOccurrence(task: single, date: single.schedule.instant).identifier
+        let delivered = [completed, upcoming, once, "task-summary.morning", "unrelated"]
+        XCTAssertEqual(TaskRules.completedNotificationIDs(delivered, tasks: [next, single],
+                                                          history: [next.id.uuidString: records]), [completed, once])
+    }
+
     func testWatchAcknowledgementCannotReplayAnOldIntentIntoTheNextCycle() {
         var recurring = task(.daily)
         recurring.fieldVersions[TaskField.isDone.rawValue] = 5

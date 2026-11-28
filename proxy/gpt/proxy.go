@@ -1,4 +1,4 @@
-// Package gptproxy sends only OpenAI chat requests through a bundled Clash subscription.
+// Package gptproxy routes OpenAI requests through a Clash subscription.
 package gptproxy
 
 import (
@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -29,6 +30,7 @@ const (
 	openAIHost    = "api.openai.com"
 	openAIAddress = openAIHost + ":443"
 	chatURL       = "https://" + openAIHost + "/v1/chat/completions"
+	responsesURL  = "https://" + openAIHost + "/v1/responses"
 	probeURL      = "https://" + openAIHost + "/v1/models"
 	maxResponse   = 2_000_000
 	maxConfig     = 2 << 20
@@ -58,7 +60,7 @@ type ResponseSink interface {
 }
 
 type ProbeSink interface {
-	Probed(region, nodeName string, latencyMS int64, code string)
+	Probed(snapshot, code string)
 }
 
 type AllowanceSink interface {
@@ -70,26 +72,43 @@ type Call struct{ cancel context.CancelFunc }
 func (c *Call) Cancel() { c.cancel() }
 
 func Start(subscription, regions, authorization string, body []byte, timeoutMS int64, sink ResponseSink) *Call {
+	return startRequest(routeKey{subscription, regions}, http.MethodPost, chatURL, authorization, body, timeoutMS, sink)
+}
+
+func StartResponses(subscription, regions, authorization string, body []byte, timeoutMS int64, sink ResponseSink) *Call {
+	return startRequest(routeKey{subscription, regions}, http.MethodPost, responsesURL, authorization, body, timeoutMS, sink)
+}
+
+func ListModels(subscription, regions, authorization string, sink ResponseSink) *Call {
+	return startRequest(routeKey{subscription, regions}, http.MethodGet, probeURL, authorization, nil, 45000, sink)
+}
+
+func startRequest(key routeKey, method, endpoint, authorization string, body []byte, timeoutMS int64, sink ResponseSink) *Call {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMS)*time.Millisecond)
 	body = bytes.Clone(body)
 	go func() {
 		defer cancel()
-		err := sendChat(ctx, routeKey{subscription, regions}, authorization, body, sink)
+		err := sendRequest(ctx, key, method, endpoint, authorization, body, sink)
 		sink.Finished(failureCode(ctx, err))
 	}()
 	return &Call{cancel: cancel}
 }
 
-func Probe(subscription, regions string, sink ProbeSink) *Call {
+func Probe(subscription, regions string, refresh bool, sink ProbeSink) *Call {
 	ctx, cancel := context.WithTimeout(context.Background(), discoveryTime+time.Second)
 	go func() {
 		defer cancel()
-		route, err := routes.selectRoute(ctx, routeKey{subscription, regions}, true)
-		if err != nil {
-			sink.Probed("", "", 0, failureCode(ctx, err))
-			return
+		key := routeKey{subscription, regions}
+		state := routes.current(key)
+		var err error
+		if refresh || state == nil {
+			state, err = routes.inspect(ctx, key, true)
 		}
-		sink.Probed(route.best.region, route.best.name, route.best.latency.Milliseconds(), "")
+		var snapshot string
+		if state != nil {
+			snapshot = state.json()
+		}
+		sink.Probed(snapshot, failureCode(ctx, err))
 	}()
 	return &Call{cancel: cancel}
 }
@@ -135,24 +154,32 @@ func failureCode(ctx context.Context, err error) string {
 	}
 }
 
-func sendChat(ctx context.Context, key routeKey, authorization string, body []byte, sink ResponseSink) error {
-	route, err := routes.selectRoute(ctx, key, false)
+func sendRequest(ctx context.Context, key routeKey, method, endpoint, authorization string, body []byte, sink ResponseSink) error {
+	state, err := routes.inspect(ctx, key, false)
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, chatURL, bytes.NewReader(body))
-	if err != nil {
-		return err
+	if state.active == nil {
+		return errRoute
 	}
-	request.Header.Set("Authorization", authorization)
-	request.Header.Set("Content-Type", "application/json")
-	client := openAIClient(route.best.spec)
-	response, err := client.Do(request)
+	node := *state.active
+	response, retry, err := openAIRequest(ctx, node, method, endpoint, authorization, body)
 	if err != nil {
-		if ctx.Err() == nil {
-			routes.invalidate(route)
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		return err
+		next, changed := routes.failover(key, node)
+		if !retry || !changed {
+			return errRoute
+		}
+		node = next
+		response, _, err = openAIRequest(ctx, node, method, endpoint, authorization, body)
+		if err != nil {
+			if ctx.Err() == nil {
+				routes.failover(key, node)
+			}
+			return errRoute
+		}
 	}
 	defer response.Body.Close()
 	sink.Headers(response.StatusCode, response.Header.Get("Content-Type"), rateLimitHeaders(response.Header))
@@ -173,17 +200,66 @@ func sendChat(ctx context.Context, key routeKey, authorization string, body []by
 		}
 		if err != nil {
 			if ctx.Err() == nil {
-				routes.invalidate(route)
+				routes.failover(key, node)
+				return errRoute
 			}
 			return err
 		}
 	}
 }
 
+func openAIRequest(ctx context.Context, node measuredNode, method, endpoint, authorization string, body []byte) (*http.Response, bool, error) {
+	var writing sync.Once
+	wrote := make(chan struct{})
+	trace := &httptrace.ClientTrace{
+		WroteHeaders: func() { writing.Do(func() { close(wrote) }) },
+	}
+	request, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), method, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, false, err
+	}
+	request.Header.Set("Authorization", authorization)
+	if method == http.MethodPost {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := openAIClient(node.spec).Do(request)
+	if err != nil {
+		select {
+		case <-wrote:
+			return nil, method == http.MethodGet, err
+		default:
+			return nil, true, err
+		}
+	}
+	if response.StatusCode == http.StatusProxyAuthRequired || regionBlocked(response) {
+		response.Body.Close()
+		return nil, true, errRoute
+	}
+	return response, false, nil
+}
+
+func regionBlocked(response *http.Response) bool {
+	if response.StatusCode != http.StatusForbidden {
+		return false
+	}
+	// Restore the bytes for ordinary API errors that should reach the caller.
+	prefix, _ := io.ReadAll(io.LimitReader(response.Body, 8192))
+	response.Body = replayBody{Reader: io.MultiReader(bytes.NewReader(prefix), response.Body), Closer: response.Body}
+	var problem struct {
+		Error struct{ Code string }
+	}
+	return json.Unmarshal(prefix, &problem) == nil && problem.Error.Code == "unsupported_country_region_territory"
+}
+
+type replayBody struct {
+	io.Reader
+	io.Closer
+}
+
 func rateLimitHeaders(headers http.Header) string {
 	limits := make(map[string]string)
 	for _, unit := range []string{"requests", "tokens", "project-tokens"} {
-		for _, field := range []string{"limit", "remaining"} {
+		for _, field := range []string{"limit", "remaining", "reset"} {
 			name := "x-ratelimit-" + field + "-" + unit
 			if value := headers.Get(name); value != "" {
 				limits[name] = value
@@ -241,72 +317,142 @@ type routeKey struct {
 	regions      string
 }
 
-type route struct {
-	key     routeKey
-	best    measuredNode
-	expires time.Time
+type routeState struct {
+	active    *measuredNode
+	nodes     []measuredNode
+	fetchedAt time.Time
+	checkedAt time.Time
+}
+
+func (r *routeState) json() string {
+	type result struct {
+		Name      string `json:"name"`
+		Region    string `json:"region"`
+		LatencyMS *int64 `json:"latencyMS"`
+	}
+	snapshot := struct {
+		Active    string   `json:"active"`
+		Nodes     []result `json:"nodes"`
+		CheckedAt float64  `json:"checkedAt"`
+	}{Nodes: make([]result, 0, len(r.nodes)), CheckedAt: float64(r.checkedAt.UnixMilli()) / 1000}
+	if r.active != nil {
+		snapshot.Active = r.active.name
+	}
+	for _, node := range r.nodes {
+		row := result{Name: node.name, Region: node.region}
+		if node.latency > 0 {
+			ms := max(1, node.latency.Milliseconds())
+			row.LatencyMS = &ms
+		}
+		snapshot.Nodes = append(snapshot.Nodes, row)
+	}
+	data, _ := json.Marshal(snapshot)
+	return string(data)
 }
 
 type routeCache struct {
-	mu       sync.Mutex
-	selected *route
-	refresh  singleflight.Group
+	mu      sync.Mutex
+	states  map[routeKey]*routeState
+	refresh singleflight.Group
 }
 
-func (c *routeCache) cached(key routeKey) *route {
+func (c *routeCache) current(key routeKey) *routeState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r := c.selected; r != nil && r.key == key && time.Now().Before(r.expires) {
-		return r
-	}
-	return nil
+	return c.states[key]
 }
 
-func (c *routeCache) invalidate(previous *route) {
+func (c *routeCache) failover(key routeKey, failed measuredNode) (measuredNode, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.selected == previous {
-		c.selected = nil
+	current := c.states[key]
+	if current == nil {
+		return measuredNode{}, false
 	}
+	next := *current
+	next.nodes = append([]measuredNode(nil), current.nodes...)
+	for i := range next.nodes {
+		if next.nodes[i].name == failed.name {
+			next.nodes[i].latency = 0
+			break
+		}
+	}
+	if next.active == nil || next.active.name == failed.name {
+		next.active = selectedNode(next.nodes, "")
+	}
+	c.states[key] = &next
+	if next.active != nil {
+		return *next.active, true
+	}
+	return measuredNode{}, false
 }
 
-func (c *routeCache) selectRoute(ctx context.Context, key routeKey, forceProbe bool) (*route, error) {
-	if !forceProbe {
-		if selected := c.cached(key); selected != nil {
-			return selected, nil
+func (c *routeCache) inspect(ctx context.Context, key routeKey, refresh bool) (*routeState, error) {
+	if !refresh {
+		if state := c.current(key); state != nil && state.active != nil &&
+			time.Since(state.checkedAt) < 75*time.Second {
+			return state, nil
 		}
 	}
-	refresh := c.refresh.DoChan(key.subscription+"\n"+key.regions, func() (any, error) {
-		if !forceProbe {
-			if selected := c.cached(key); selected != nil {
-				return selected, nil
-			}
-		}
-		// A cancelled chat should not cancel route discovery for other waiting chats.
+	pending := c.refresh.DoChan(key.subscription+"\n"+key.regions, func() (any, error) {
+		// One cancelled caller must not interrupt probes awaited by other requests.
 		discovery, cancel := context.WithTimeout(context.Background(), discoveryTime)
 		defer cancel()
-		nodes, err := fetchNodes(discovery, key)
-		if err != nil {
-			return nil, err
+		previous := c.current(key)
+		var nodes []candidate
+		var fetchedAt time.Time
+		if previous == nil || time.Since(previous.fetchedAt) >= 5*time.Minute {
+			var err error
+			nodes, err = fetchNodes(discovery, key)
+			if err == nil {
+				fetchedAt = time.Now()
+			} else if previous == nil || errors.Is(err, errRegionNodes) || errors.Is(err, errNodes) {
+				c.mu.Lock()
+				delete(c.states, key)
+				c.mu.Unlock()
+				return nil, err
+			}
 		}
-		best := fastestNode(discovery, nodes, openAILatency)
-		if best == nil {
-			return nil, errRoute
+		if len(nodes) == 0 && previous != nil {
+			for _, node := range previous.nodes {
+				nodes = append(nodes, node.candidate)
+			}
+			fetchedAt = previous.fetchedAt
 		}
-		selected := &route{key: key, best: *best, expires: time.Now().Add(15 * time.Minute)}
+		measured := measureNodes(discovery, nodes, openAILatency)
 		c.mu.Lock()
-		c.selected = selected
-		c.mu.Unlock()
-		return selected, nil
+		defer c.mu.Unlock()
+		var activeName string
+		if last := c.states[key]; last != nil && last.active != nil {
+			activeName = last.active.name
+		}
+		state := &routeState{
+			active: selectedNode(measured, activeName), nodes: measured, fetchedAt: fetchedAt, checkedAt: time.Now(),
+		}
+		if c.states == nil {
+			c.states = make(map[routeKey]*routeState)
+		}
+		if _, exists := c.states[key]; !exists && len(c.states) >= 4 {
+			var oldestKey routeKey
+			var oldest *routeState
+			for k, cached := range c.states {
+				if oldest == nil || cached.checkedAt.Before(oldest.checkedAt) {
+					oldestKey, oldest = k, cached
+				}
+			}
+			delete(c.states, oldestKey)
+		}
+		c.states[key] = state
+		return state, nil
 	})
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case result := <-refresh:
+	case result := <-pending:
 		if result.Err != nil {
 			return nil, result.Err
 		}
-		return result.Val.(*route), nil
+		return result.Val.(*routeState), nil
 	}
 }
 
@@ -356,6 +502,7 @@ var regionPatterns = []struct {
 	{"JP", regexp.MustCompile(`(?i)🇯🇵|日本|东京|東京|大阪|Japan|Tokyo|Osaka|(?:^|[^a-z])JP(?:[^a-z]|$)`)},
 	{"US", regexp.MustCompile(`(?i)🇺🇸|美国|美國|硅谷|矽谷|洛杉矶|洛杉磯|西雅图|西雅圖|纽约|紐約|United\s+States|Los\s+Angeles|Seattle|New\s+York|(?:^|[^a-z])USA?(?:[^a-z]|$)`)},
 	{"SG", regexp.MustCompile(`(?i)🇸🇬|新加坡|狮城|獅城|Singapore|(?:^|[^a-z])SG(?:[^a-z]|$)`)},
+	{"DE", regexp.MustCompile(`(?i)🇩🇪|德国|德國|法兰克福|法蘭克福|柏林|Germany|Deutschland|Frankfurt|Berlin|(?:^|[^a-z])DE(?:[^a-z]|$)`)},
 }
 
 func nodeRegion(name string) string {
@@ -385,6 +532,7 @@ func decodeNodes(data []byte, regions []string) ([]candidate, error) {
 		}
 	}
 	var nodes []candidate
+	seen := make(map[string]bool)
 	for _, node := range config.Proxies {
 		if chain, ok := node["dialer-proxy"]; ok && chain != "" {
 			continue
@@ -397,7 +545,8 @@ func decodeNodes(data []byte, regions []string) ([]candidate, error) {
 		}
 		name, _ := node["name"].(string)
 		region := nodeRegion(name)
-		if count, allowed := counts[region]; allowed && count < 16 {
+		if count, allowed := counts[region]; allowed && count < 16 && !seen[name] {
+			seen[name] = true
 			nodes = append(nodes, candidate{spec: node, name: name, region: region})
 			counts[region]++
 		}
@@ -408,35 +557,65 @@ func decodeNodes(data []byte, regions []string) ([]candidate, error) {
 	return nodes, nil
 }
 
-func fastestNode(ctx context.Context, nodes []candidate, measure func(context.Context, nodeSpec) time.Duration) *measuredNode {
-	queue := make(chan candidate, len(nodes))
-	results := make(chan measuredNode, len(nodes))
-	for _, node := range nodes {
-		queue <- node
+func measureNodes(ctx context.Context, nodes []candidate, measure func(context.Context, nodeSpec) time.Duration) []measuredNode {
+	type measurement struct {
+		index   int
+		latency time.Duration
+	}
+	queue := make(chan int, len(nodes))
+	results := make(chan measurement, len(nodes))
+	measured := make([]measuredNode, len(nodes))
+	for i, node := range nodes {
+		queue <- i
+		measured[i].candidate = node
 	}
 	close(queue)
 	for range min(len(nodes), 12) {
 		go func() {
-			for node := range queue {
+			for i := range queue {
 				if ctx.Err() != nil {
 					return
 				}
-				results <- measuredNode{candidate: node, latency: measure(ctx, node.spec)}
+				results <- measurement{i, measure(ctx, nodes[i].spec)}
 			}
 		}()
 	}
-	var best *measuredNode
 	for range nodes {
 		select {
 		case <-ctx.Done():
-			return best
+			return measured
 		case result := <-results:
-			if result.latency > 0 && (best == nil || result.latency < best.latency) {
-				best = &result
-			}
+			measured[result.index].latency = result.latency
 		}
 	}
-	return best
+	return measured
+}
+
+func selectedNode(nodes []measuredNode, activeName string) *measuredNode {
+	var active, fastest *measuredNode
+	var total time.Duration
+	var reachable int
+	for i := range nodes {
+		node := &nodes[i]
+		if node.latency <= 0 {
+			continue
+		}
+		total += node.latency
+		reachable++
+		if node.name == activeName {
+			active = node
+		}
+		if fastest == nil || node.latency < fastest.latency {
+			fastest = node
+		}
+	}
+	if active == nil || active == fastest {
+		return fastest
+	}
+	if active.latency >= 2*((total-active.latency)/time.Duration(reachable-1)) {
+		return fastest
+	}
+	return active
 }
 
 func openAILatency(ctx context.Context, node nodeSpec) time.Duration {

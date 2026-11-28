@@ -49,6 +49,16 @@ jobs:
       - name: Build GPT proxy framework
         run: sh scripts/prepare_gpt_proxy.sh ios/arm64
 
+      - name: Archive GPT proxy framework
+        run: /usr/bin/ditto -c -k --keepParent build/gpt-proxy/VenusGPTProxy.xcframework "$RUNNER_TEMP/VenusGPTProxy.xcframework.zip"
+
+      - name: Upload GPT proxy framework
+        uses: actions/upload-artifact@v4
+        with:
+          name: VenusGPTProxy-iOS-arm64
+          path: ${{ runner.temp }}/VenusGPTProxy.xcframework.zip
+          if-no-files-found: error
+
       - name: Build iOS app and Watch companion
         env:
           GPT_PROXY_SUBSCRIPTION_URL: ${{ secrets.GPT_PROXY_SUBSCRIPTION_URL }}

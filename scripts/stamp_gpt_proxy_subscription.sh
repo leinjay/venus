@@ -13,3 +13,11 @@ elif [ -f "$source" ]; then
 else
     : > "$destination"
 fi
+
+custom_source="$SRCROOT/VenusTools/iOS/Resources/GPTCustomProxySubscription.txt"
+custom_destination="$resource_folder/GPTCustomProxySubscription.txt"
+if [ -f "$custom_source" ]; then
+    cp "$custom_source" "$custom_destination"
+else
+    : > "$custom_destination"
+fi

@@ -28,6 +28,7 @@ proxies:
   - {name: 日本 01, type: vless, server: vpn.example.org, port: 443}
   - {name: 🇺🇸 US02, type: ss, server: fallback.example.org, port: 443}
   - {name: 🇸🇬 Singapore, type: anytls, server: sg.example.org, port: 443}
+  - {name: 🇩🇪 Frankfurt, type: vmess, server: de.example.org, port: 443}
   - {name: JP chained, type: ss, dialer-proxy: bypass}
   - {name: JP US uncertain, type: ss}
 proxy-groups:
@@ -42,9 +43,9 @@ rules:
 	if len(nodes) != 2 || nodes[0].name != "日本 01" || nodes[1].region != "SG" {
 		t.Fatal("expected only supported standalone nodes from the selected regions")
 	}
-	nodes, err = decodeNodes([]byte(yaml), []string{"US"})
-	if err != nil || len(nodes) != 1 || nodes[0].name != "🇺🇸 US02" {
-		t.Fatal("expected only the US node")
+	nodes, err = decodeNodes([]byte(yaml), []string{"US", "DE"})
+	if err != nil || len(nodes) != 2 || nodes[0].region != "US" || nodes[1].region != "DE" {
+		t.Fatal("expected US and German nodes")
 	}
 }
 
@@ -54,11 +55,44 @@ func TestFastestNodeIgnoresUnreachableNodes(t *testing.T) {
 		{name: "blocked", spec: nodeSpec{"latency": time.Duration(0)}},
 		{name: "fast", spec: nodeSpec{"latency": 20 * time.Millisecond}},
 	}
-	best := fastestNode(context.Background(), nodes, func(_ context.Context, node nodeSpec) time.Duration {
+	measured := measureNodes(context.Background(), nodes, func(_ context.Context, node nodeSpec) time.Duration {
 		return node["latency"].(time.Duration)
 	})
+	best := selectedNode(measured, "")
 	if best == nil || best.name != "fast" {
 		t.Fatal("expected the reachable node with the lowest measured latency")
+	}
+	if best := selectedNode(measured, "slow"); best == nil || best.name != "fast" {
+		t.Fatal("expected the current node to switch when its latency doubles the alternatives' average")
+	}
+	measured[0].latency = 39 * time.Millisecond
+	if best := selectedNode(measured, "slow"); best == nil || best.name != "slow" {
+		t.Fatal("expected the current node to remain active below the threshold")
+	}
+}
+
+func TestFailoverSelectsFastestRemainingNode(t *testing.T) {
+	key := routeKey{"subscription", "DE,US"}
+	nodes := []measuredNode{
+		{candidate: candidate{name: "active"}, latency: 40 * time.Millisecond},
+		{candidate: candidate{name: "backup"}, latency: 35 * time.Millisecond},
+		{candidate: candidate{name: "fast"}, latency: 20 * time.Millisecond},
+	}
+	cache := routeCache{states: map[routeKey]*routeState{key: {nodes: nodes, active: &nodes[0]}}}
+	if next, ok := cache.failover(key, nodes[0]); !ok || next.name != "fast" {
+		t.Fatal("failed node was not replaced by the fastest reachable node")
+	}
+	if cache.current(key).nodes[0].latency != 0 || nodes[0].latency == 0 {
+		t.Fatal("old snapshots must stay intact when marking a node unavailable")
+	}
+}
+
+func TestRateLimitHeadersKeepZeroAndReset(t *testing.T) {
+	headers := http.Header{}
+	headers.Set("X-RateLimit-Remaining-Requests", "0")
+	headers.Set("X-RateLimit-Reset-Requests", "1m15s")
+	if got := rateLimitHeaders(headers); got != `{"x-ratelimit-remaining-requests":"0","x-ratelimit-reset-requests":"1m15s"}` {
+		t.Fatalf("unexpected rate limits: %s", got)
 	}
 }
 

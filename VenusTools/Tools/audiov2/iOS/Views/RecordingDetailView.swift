@@ -56,7 +56,7 @@ struct RecordingDetailView: View {
                     .accessibilityHidden(page != .analysis)
                     .allowsHitTesting(page == .analysis)
 
-                RecordingMeetingView(tasks: tasks, item: item, transcriptionAvailable: available,
+                RecordingMeetingView(tasks: tasks, store: store, item: item, transcriptionAvailable: available,
                                      cacheReadFailed: meetingCacheReadFailed, extraction: $meetingExtraction) { time in
                     page = .transcript
                     store.play(item, from: time)

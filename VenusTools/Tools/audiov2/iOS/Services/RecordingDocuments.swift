@@ -10,11 +10,98 @@ enum RecordingDocumentFormat: String, CaseIterable, Sendable {
 enum RecordingDocumentLayout {
     static let pageSize = CGSize(width: 595, height: 842)
     static let margin: CGFloat = 52
+    static let topMargin: CGFloat = 68
+    static let bottomMargin: CGFloat = 58
     static let contentWidth = pageSize.width - 2 * margin
+    static let maximumMapHeight: CGFloat = 570
 
-    static func maximumMapHeight(firstPart: RecordingDocumentPart?) -> CGFloat {
-        // Leave room for the document title and recording details when the map comes first.
-        firstPart == .meeting ? 500 : 580
+    enum TextStyle: String {
+        case title = "Title", metadata = "Metadata", section = "Heading1", heading = "Heading2"
+        case entry = "Entry", body = "Normal", list = "ListText"
+    }
+
+    struct Span {
+        let text: String
+        var bold = false
+        var italic = false
+    }
+
+    enum Element {
+        case paragraph([Span], TextStyle)
+        case mindMap(title: String, tree: MeetingMapTree)
+
+        static func text(_ value: String, _ style: TextStyle) -> Self {
+            .paragraph([Span(text: value)], style)
+        }
+    }
+
+    static func elements(document: RecordingGeneratedDocument, recordedAt: Date, duration: TimeInterval,
+                         sections: [RecordingDocumentSection], draft: RecordingDocumentDraft?) -> [Element] {
+        var elements: [Element] = [
+            .text(document.title, .title),
+            .text(document.recordingDescription(recordedAt: recordedAt, duration: duration), .metadata),
+            .text(document.generatedDescription, .metadata)
+        ]
+        if let draft {
+            if sections.contains(where: \.previousTranscript) {
+                elements.append(.text("资料包含上一次转写的内容", .metadata))
+            }
+            elements += markdown(draft.markdown, topLevel: .section)
+            if draft.includeMindMap { elements += sections.flatMap { mindMaps(in: $0) } }
+            return elements
+        }
+
+        for section in sections {
+            elements.append(.text(section.part.documentTitle, .section))
+            if !section.cacheDescription.isEmpty { elements.append(.text(section.cacheDescription, .metadata)) }
+            for block in section.blocks {
+                switch block {
+                case .heading(let value):
+                    elements.append(.text(value, .heading))
+                case .text(let value):
+                    elements.append(.text(value, .body))
+                case .entry(let label, let body, let isMarkdown):
+                    elements.append(.text(label, .entry))
+                    if isMarkdown { elements += markdown(body, topLevel: .heading) }
+                    else if !body.isEmpty { elements.append(.text(body, .body)) }
+                case .mindMap:
+                    break
+                }
+            }
+            elements += mindMaps(in: section)
+        }
+        return elements
+    }
+
+    private static func mindMaps(in section: RecordingDocumentSection) -> [Element] {
+        section.blocks.compactMap {
+            guard case let .mindMap(title, tree) = $0 else { return nil }
+            return .mindMap(title: title, tree: tree)
+        }
+    }
+
+    private static func markdown(_ value: String, topLevel: TextStyle) -> [Element] {
+        let parsed = ChatMarkdownDocument(value).text
+        return parsed.characters.split(whereSeparator: \.isNewline).compactMap { line in
+            guard line.contains(where: { !$0.isWhitespace }) else { return nil }
+            let text = parsed[line.startIndex..<line.endIndex]
+            let intent = text.runs.first?.presentationIntent?.components.map(\.kind) ?? []
+            let style: TextStyle
+            if let kind = intent.first(where: { if case .header = $0 { return true }; return false }),
+               case .header(let level) = kind {
+                style = level <= 2 ? topLevel : .heading
+            } else if intent.contains(where: { if case .listItem = $0 { return true }; return false }) {
+                style = .list
+            } else {
+                style = .body
+            }
+            let spans = text.runs.map { run in
+                let inline = run.inlinePresentationIntent ?? []
+                let value = String(parsed[run.range].characters).replacingOccurrences(of: "\t", with: "  |  ")
+                return Span(text: value, bold: inline.contains(.stronglyEmphasized), italic: inline.contains(.emphasized))
+            }
+            return .paragraph(spans, style)
+        }
     }
 }
 
@@ -28,10 +115,18 @@ enum RecordingDocumentPart: String, Codable, CaseIterable, Sendable {
         case .meeting: return "成果"
         }
     }
+
+    var documentTitle: String {
+        switch self {
+        case .transcript: return "录音转写"
+        case .analysis: return "录音分析"
+        case .meeting: return "会议成果"
+        }
+    }
 }
 
-struct RecordingDocumentSection: Sendable {
-    enum Block: Sendable {
+struct RecordingDocumentSection: Equatable, Sendable {
+    enum Block: Equatable, Sendable {
         case heading(String)
         case text(String)
         case entry(String, body: String, markdown: Bool = false)
@@ -143,8 +238,9 @@ struct RecordingDocumentSource: Equatable {
             let parent = meeting.steps.first { $0.id == edge?.from }
             let relation = parent.map { "所属议题  \($0.title)" }
             let time = step.atSeconds.map { "时间  \(playerTimeText($0))" }
-            let body = [relation, edge?.label, time, step.detail].compactMap { $0 }.filter { !$0.isEmpty }
-            blocks.append(.entry(step.title, body: body.joined(separator: "\n")))
+            let reference = [relation, edge?.label, time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
+            let body = [step.detail, reference].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            blocks.append(.entry(step.title, body: body))
         }
         blocks.append(.heading("建议任务"))
         if meeting.suggestions.isEmpty { blocks.append(.text("没有明确的行动项。")) }
@@ -152,14 +248,33 @@ struct RecordingDocumentSource: Equatable {
             let assignee = suggestion.assignee.flatMap { $0.isEmpty ? nil : "负责人  \($0)" }
             let due = suggestion.due.flatMap { $0.isEmpty ? nil : "会议提及的期限  \($0)" }
             let time = suggestion.atSeconds.map { "时间  \(playerTimeText($0))" }
-            let body = [suggestion.detail, assignee, due, time].compactMap { $0 }.filter { !$0.isEmpty }
-            blocks.append(.entry(suggestion.title, body: body.joined(separator: "\n")))
+            let reference = [assignee, due, time].compactMap { $0 }.joined(separator: "  ·  ")
+            let body = [suggestion.detail, reference].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            blocks.append(.entry(suggestion.title, body: body))
         }
         return .init(part: .meeting, cachedAt: meeting.savedAt, previousTranscript: previous, blocks: blocks)
     }
 
     private static func hasText(_ value: String) -> Bool {
         value.contains { !$0.isWhitespace }
+    }
+}
+
+struct RecordingDocumentSelection: Equatable, Sendable {
+    let recordingID: UUID
+    let title: String
+    let recordedAt: Date
+    let duration: TimeInterval
+    let sections: [RecordingDocumentSection]
+
+    init?(source: RecordingDocumentSource, parts: Set<RecordingDocumentPart>) {
+        let sections = source.sections(for: parts)
+        guard !sections.isEmpty else { return nil }
+        self.sections = sections
+        recordingID = source.recording.id
+        title = source.recording.title
+        recordedAt = source.recording.createdAt
+        duration = source.recording.duration
     }
 }
 
@@ -221,16 +336,18 @@ enum RecordingDocumentLibrary {
     }
 
     static func prepare(_ document: RecordingGeneratedDocument, recordedAt: Date, duration: TimeInterval,
-                        sections: [RecordingDocumentSection], staging: URL) throws {
+                        sections: [RecordingDocumentSection], draft: RecordingDocumentDraft? = nil, staging: URL) throws {
         let files = FileManager.default
         try files.createDirectory(at: staging, withIntermediateDirectories: true,
                                   attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         let file = staging.appendingPathComponent(document.fileName)
         switch document.format {
         case .pdf:
-            try RecordingDocumentPDF.write(document, recordedAt: recordedAt, duration: duration, sections: sections, to: file)
+            try RecordingDocumentPDF.write(document, recordedAt: recordedAt, duration: duration, sections: sections,
+                                           draft: draft, to: file)
         case .word:
-            try RecordingDocumentWord.write(document, recordedAt: recordedAt, duration: duration, sections: sections, to: file)
+            try RecordingDocumentWord.write(document, recordedAt: recordedAt, duration: duration, sections: sections,
+                                            draft: draft, to: file)
         }
         try JSONEncoder().encode(document).write(to: staging.appendingPathComponent("document.json"),
                                                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

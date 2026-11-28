@@ -2,14 +2,23 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>VenusSignInWithApple</key>
+    <string>$(VENUS_SIGN_IN_WITH_APPLE)</string>
+    <key>VenusPerspectiveBaseURL</key>
+    <string>$(VENUS_PERSPECTIVE_BASE_URL)</string>
     <key>NSSupportsLiveActivities</key><true/>
+    <key>LSApplicationQueriesSchemes</key>
+    <array><string>iosamap</string></array>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>
+        <string>location</string>
         <string>screen-capture</string>
     </array>
     <key>NSScreenCaptureUsageDescription</key>
     <string>用于录制手机播放的声音。Venus 仅保存音频。</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>用于在四隅显示当前位置、在导航期间提供前台和锁屏语音指引，以及在你开启记录后保存前台足迹。</string>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>UTImportedTypeDeclarations</key>

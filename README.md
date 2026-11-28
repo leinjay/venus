@@ -1,6 +1,6 @@
 # Venus Tools iOS 原型
 
-这是一个以 SwiftUI 编写的 iPhone + Apple Watch 多工具应用，当前提供任务、录音分析和设置页签；页面沿用 Venus 的视觉风格。
+这是一个以 SwiftUI 编写的 iPhone + Apple Watch 多工具应用。iPhone 底栏提供庶务、拾音、视角、四隅和设置页签。
 
 ## 需求文档
 
@@ -12,14 +12,18 @@
 
 ## 打开项目
 
-1. 在装有 Xcode 和 Go 1.26.11 或更新版本的 Mac 上，从仓库根目录运行 `sh scripts/prepare_gpt_proxy.sh`，再打开 VenusTools.xcodeproj。代理依赖更新后重新运行此命令。
-2. 选择 VenusTools scheme 和 iPhone Simulator。
+1. 从对应提交的 GitHub Actions 运行下载 `VenusGPTProxy-iOS-arm64`，将其中的 `VenusGPTProxy.xcframework.zip` 解压到 `build/gpt-proxy/`，再打开 VenusTools.xcodeproj。使用这个预编译框架时，本机只需 Xcode。也可以用 Go 1.26.11 或更新版本在仓库根目录运行 `sh scripts/prepare_gpt_proxy.sh ios/arm64` 自行生成真机框架。
+2. 选择 VenusTools scheme 和连接的 iPhone。若要使用 iPhone Simulator，在本机运行 `sh scripts/prepare_gpt_proxy.sh` 生成包含模拟器架构的框架。
 3. 点击 Run 运行 iPhone 应用。
 4. 若要预览 Apple Watch 端，在 Xcode 中选择配对的 Watch Simulator；先运行 iPhone 应用以同步演示提醒。
 
 项目使用 SwiftUI 和 WatchConnectivity，目标为 iOS 17 与 watchOS 10。构建前通过 `ALIYUN_API_KEY`、`ALIYUN_API_KEY_CSV` 或现有的百炼 CSV 配置凭据。iPhone 构建会打包百炼配置，识别模型运行在云端。真机运行需配置 Apple 开发者签名。
 
-GPT 的内置 Clash 订阅在本机构建时从私有文件 `VenusTools/iOS/Resources/GPTProxySubscription.txt` 打包，GitHub Actions 也可从仓库 Secret `GPT_PROXY_SUBSCRIPTION_URL` 读取。安装后在「设置 → GPT」可切换到自定义 HTTPS 订阅，从日本、美国、新加坡中选择候选地区，然后测试代理和 OpenAI API Key。对话中可打开「GPT 参数」，调整模型、推理程度、流式回复、输出上限和超时。设置页中的 VPN 流量和到期时间来自订阅服务；GPT API 限额来自最近一次响应，账户余额可从账单页查看。
+「设置 → 账户」支持 Apple 登录，登录状态与授权姓名保存在当前设备的钥匙串。启用时，使用支持 Sign in with Apple 的开发者团队为 Venus App ID 开通该能力，并将 VenusTools 目标的 `VENUS_SIGN_IN_WITH_APPLE` 设为 `YES` 后重新签名。该设置默认为 `NO`，供个人团队签名安装。 [Apple 签名配置](https://developer.apple.com/help/account/capabilities/about-sign-in-with-apple/)
+
+「设置 → GPT」分为「代理订阅」和「GPT」。订阅地址的构建预填值来自本机私有文件 `VenusTools/iOS/Resources/GPTCustomProxySubscription.txt` 或 GitHub Actions 的 `GPT_PROXY_SUBSCRIPTION_URL` Secret。手机上保存的地址优先，下次打开仍可编辑。日本、美国、新加坡和德国都可以作为候选。App 在前台每 30 秒检查节点延迟，当前节点失效或延迟达到其他可用节点平均值的两倍时会切换。
+
+GPT 标签管理 API Key、流式回复、输出上限、超时和测试。代理可用时，对话从该 Key 的 OpenAI 模型列表中选择可用于对话的 GPT 模型，并按型号显示推理程度。API 限额按模型显示最近一次响应报告的余量和重置时间，账户余额可从账单页查看。「设置 → 阿里云」可调整百炼请求参数并用内置 Key 测试。VPN 流量和到期时间来自订阅服务。
 
 若当前没有 Mac，也可在浏览器中直接打开 Preview/index.html 查看并交互浏览四个 iPhone 页面。
 
@@ -33,7 +37,7 @@ GPT 的内置 Clash 订阅在本机构建时从私有文件 `VenusTools/iOS/Reso
 
 ## 当前实现
 
-- 设置：任务对话、录音分析和会议流程共用对话模型选择，今日总结可独立切换；GPT 对话和连接测试通过内置代理发送，任务语音使用百炼短音频识别。
+- 设置：任务、智能查找、今日总结和录音分析各自保存对话模型与推理程度，默认每日轮换阿里云模型。GPT 对话和测试经代理发送，任务语音使用百炼短音频识别。
 - 录音：主页沿用录音、搜索、筛选和补录交互。详情提供转写、分析、会议流程三个页签。Watch 录音结束后经 WatchConnectivity 回传。
 - 任务：独立新建/编辑页（AI 对话与属性表单）、完整任务属性、本地草稿与版本、列表/网格、查找过滤、详情/依赖图、回收站、今日助手和系统通知；Watch 精简版查看待办、今日任务、最近完成及概要，支持手动同步和离线缓存。
 

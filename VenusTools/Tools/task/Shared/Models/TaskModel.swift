@@ -129,12 +129,22 @@ extension TaskSchedule {
     }
 }
 
+struct TaskMapLink: Codable, Equatable {
+    var placeID: UUID
+    var name: String
+    var address: String
+    var latitude: Double
+    var longitude: Double
+    var routeID: UUID?
+}
+
 struct ReminderItem: Identifiable, Codable, Equatable {
     var id = UUID()
     var displayID: Int?
     var title = ""
     var summary = ""
     var body = ""
+    var mapLink: TaskMapLink?
     var addedAt = Date()
     var addedAtInferred = false
     var schedule = TaskSchedule()
@@ -156,7 +166,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, displayID, title, summary, body, addedAt, addedAtInferred, schedule, tags, prerequisiteIDs
+        case id, displayID, title, summary, body, mapLink, addedAt, addedAtInferred, schedule, tags, prerequisiteIDs
         case priority, isDone, completedAt, deletedAt, revision, fieldVersions, lifecycle, notificationVersion, dueAt
     }
 
@@ -167,6 +177,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
         title = try c.decode(String.self, forKey: .title)
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        mapLink = try c.decodeIfPresent(TaskMapLink.self, forKey: .mapLink)
         addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
         addedAtInferred = try c.decodeIfPresent(Bool.self, forKey: .addedAtInferred) ?? !c.contains(.addedAt)
         schedule = try c.decodeIfPresent(TaskSchedule.self, forKey: .schedule) ?? TaskSchedule()
@@ -190,6 +201,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
         try c.encode(id, forKey: .id); try c.encode(title, forKey: .title)
         try c.encodeIfPresent(displayID, forKey: .displayID)
         try c.encode(summary, forKey: .summary); try c.encode(body, forKey: .body)
+        try c.encodeIfPresent(mapLink, forKey: .mapLink)
         try c.encode(addedAt, forKey: .addedAt); try c.encode(addedAtInferred, forKey: .addedAtInferred)
         try c.encode(schedule, forKey: .schedule); try c.encode(tags, forKey: .tags)
         try c.encode(prerequisiteIDs, forKey: .prerequisiteIDs); try c.encode(priority, forKey: .priority)
@@ -201,7 +213,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
 }
 
 enum TaskField: String, Codable, CaseIterable, Identifiable {
-    case title, summary, body, addedAt, schedule, tags, prerequisiteIDs, priority, isDone
+    case title, summary, body, addedAt, schedule, tags, prerequisiteIDs, priority, isDone, mapLink
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -214,6 +226,7 @@ enum TaskField: String, Codable, CaseIterable, Identifiable {
         case .prerequisiteIDs: return "前置任务"
         case .priority: return "重要程度"
         case .isDone: return "是否完成"
+        case .mapLink: return "地图关联"
         }
     }
     func value(_ task: ReminderItem) -> String {
@@ -233,6 +246,7 @@ enum TaskField: String, Codable, CaseIterable, Identifiable {
         case .prerequisiteIDs: return json(task.prerequisiteIDs)
         case .priority: return String(task.priority.rawValue)
         case .isDone: return String(task.isDone)
+        case .mapLink: return json(task.mapLink)
         }
     }
     private func json<T: Encodable>(_ value: T) -> String {
@@ -250,6 +264,7 @@ enum TaskField: String, Codable, CaseIterable, Identifiable {
         case .prerequisiteIDs: task.prerequisiteIDs = other.prerequisiteIDs
         case .priority: task.priority = other.priority
         case .isDone: task.isDone = other.isDone
+        case .mapLink: task.mapLink = other.mapLink
         }
     }
 }

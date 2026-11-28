@@ -1,13 +1,16 @@
+import AuthenticationServices
 import SwiftUI
 import UIKit
 
-enum SettingsRoute: Hashable { case models, gpt, storage }
+enum SettingsRoute: Hashable { case models, gpt, aliyun, storage, atlasRouting }
 
 @MainActor
 final class AppNavigation: ObservableObject {
+    static let atlasTab = 4
     @Published var selectedTab = 0
     @Published var recordingPath: [UUID] = []
     @Published private(set) var requestedTaskID: UUID?
+    @Published private(set) var requestedMapLink: TaskMapLink?
     @Published private(set) var sharedAudioRequestPending = false
 
     func openTask(_ id: UUID) {
@@ -19,6 +22,17 @@ final class AppNavigation: ObservableObject {
         defer { requestedTaskID = nil }
         return requestedTaskID
     }
+
+    func openAtlas(_ link: TaskMapLink) {
+        requestedMapLink = link
+        selectedTab = Self.atlasTab
+    }
+
+    func consumeMapRequest() -> TaskMapLink? {
+        defer { requestedMapLink = nil }
+        return requestedMapLink
+    }
+
     func showSharedRecordings() {
         recordingPath = []
         sharedAudioRequestPending = true
@@ -39,8 +53,14 @@ final class AppNavigation: ObservableObject {
     @Published private(set) var returnTab: Int?
     private var returnAction: (() -> Void)?
     func openModels(onReturn: (() -> Void)? = nil) {
+        openSettings(.models, onReturn: onReturn)
+    }
+    func openAtlasRoutingSettings(onReturn: (() -> Void)? = nil) {
+        openSettings(.atlasRouting, onReturn: onReturn)
+    }
+    private func openSettings(_ route: SettingsRoute, onReturn: (() -> Void)?) {
         if selectedTab != 3 { returnTab = selectedTab; returnAction = onReturn }
-        settingsPath = [.models]; selectedTab = 3
+        settingsPath = [route]; selectedTab = 3
     }
     func returnFromSettings() {
         let tab = returnTab, action = returnAction
@@ -51,11 +71,14 @@ final class AppNavigation: ObservableObject {
 }
 
 struct ContentView: View {
+    @State private var driveAppearance: ColorScheme?
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
     @StateObject private var navigation = AppNavigation()
     @StateObject private var reminderStore = TaskStore()
     @StateObject private var recordingStore = RecordingStore()
+    @StateObject private var appleAccount = AppleAccountStore()
+    @StateObject private var atlas = AtlasStore()
     @State private var miniPlayerPosition = UnitPoint(x: 1, y: 0.70)
     @State private var wasInBackground = false
 
@@ -63,13 +86,21 @@ struct ContentView: View {
         TabView(selection: $navigation.selectedTab) {
             TaskListView(store: reminderStore)
                 .overlay { miniPlayer }
-                .tabItem { Label("任务", systemImage: "bell") }
+                .tabItem { Label("庶务", systemImage: "bell") }
                 .tag(0)
             RecordingView(store: recordingStore, tasks: reminderStore)
                 .overlay { miniPlayer }
-                .tabItem { Label("录音", systemImage: "waveform") }
+                .tabItem { Label("拾音", systemImage: "waveform") }
                 .tag(1)
-            SettingsView()
+            PerspectiveView(isSelected: navigation.selectedTab == 2)
+                .overlay { miniPlayer }
+                .tabItem { Label("视角", systemImage: "book.closed") }
+                .tag(2)
+            AtlasView(isSelected: navigation.selectedTab == AppNavigation.atlasTab, store: atlas, tasks: reminderStore)
+                .overlay { if !atlas.isNavigating { miniPlayer } }
+                .tabItem { Label("四隅", systemImage: "map") }
+                .tag(AppNavigation.atlasTab)
+            SettingsView(appleAccount: appleAccount)
                 .overlay { miniPlayer }
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(3)
@@ -78,11 +109,23 @@ struct ContentView: View {
         .background(KeyboardOutsideTap().allowsHitTesting(false))
         .environmentObject(navigation)
         .onAppear { reminderStore.updateWatchRecordingTargets(recordingStore.watchRecordingTargets) }
+        .task(id: scenePhase) {
+            if scenePhase == .active { await ModelRegistry.shared.monitorGPTProxy() }
+        }
+        .task(id: scenePhase) {
+            if scenePhase == .active { await appleAccount.refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
+            Task { await appleAccount.refresh() }
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .background { wasInBackground = true }
+            if phase == .background {
+                wasInBackground = true
+                atlas.enterBackground()
+            }
             guard phase == .active else { return }
             // The system Now Playing panel foregrounds the app without a recording URL.
-            if wasInBackground, reminderStore.notificationTaskID == nil,
+            if wasInBackground, reminderStore.notificationTaskID == nil, !reminderStore.notificationSummaryRequested,
                !navigation.sharedAudioRequestPending, let id = recordingStore.nowPlayingRecordingID {
                 navigation.openRecording(id)
             }
@@ -99,8 +142,12 @@ struct ContentView: View {
         }
         .onChange(of: recordingStore.watchRecordingTargets) { _, targets in reminderStore.updateWatchRecordingTargets(targets) }
         .onChange(of: reminderStore.notificationTaskID) { _, id in if id != nil { navigation.selectedTab = 0 } }
+        .onChange(of: reminderStore.notificationSummaryRequested, initial: true) { _, requested in
+            if requested { navigation.selectedTab = 0 }
+        }
         .tint(AppTheme.pine)
-        .preferredColorScheme(.light)
+        .onPreferenceChange(AtlasDriveAppearance.self) { driveAppearance = $0 }
+        .preferredColorScheme(driveAppearance ?? .light)
     }
 
     @ViewBuilder private var miniPlayer: some View {

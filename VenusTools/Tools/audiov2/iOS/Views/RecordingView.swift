@@ -12,7 +12,7 @@ struct RecordingView: View {
     @FocusState private var searchFocused: Bool
     @State private var showsSmartSearch = false
     @State private var smartSearchSelection: UUID?
-    @State private var smartSearch = SmartSearchConversation()
+    @State private var smartSearch = SmartSearchConversation(scope: .recordings)
     @State private var revealedRecordingID: UUID?
     @State private var recordingToDelete: VoiceRecording?
     @State private var originFilter: RecordingOrigin?
@@ -35,7 +35,7 @@ struct RecordingView: View {
             .navigationDestination(for: UUID.self) { id in
                 RecordingDetailView(store: store, tasks: tasks, recordingID: id)
             }
-            .navigationTitle("录音")
+            .navigationTitle("拾音")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

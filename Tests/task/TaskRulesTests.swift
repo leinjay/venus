@@ -263,6 +263,28 @@ final class TaskRulesTests: XCTestCase {
         XCTAssertEqual(conflicts, [.title]); XCTAssertEqual(merged.title, "手机")
         XCTAssertTrue(merged.isDone); XCTAssertEqual(merged.summary, "新增概要")
     }
+    func testMapLinkRoundTripsAndSurvivesAnOlderDraftSaving() throws {
+        let base = try JSONDecoder().decode(ReminderItem.self, from: Data("""
+        {"id":"00000000-0000-0000-0000-000000000150","title":"外出"}
+        """.utf8))
+        XCTAssertNil(base.mapLink)
+        var latest = base
+        latest.mapLink = TaskMapLink(placeID: UUID(), name: "外滩", address: "上海市黄浦区", latitude: 31.24,
+                                     longitude: 121.49, routeID: UUID())
+        let stored = try JSONDecoder().decode(ReminderItem.self, from: JSONEncoder().encode(latest))
+        XCTAssertEqual(stored.mapLink, latest.mapLink)
+
+        var draft = base
+        draft.title = "下午外出"
+        let (merged, conflicts) = TaskRules.merge(base: base, draft: draft, latest: stored)
+        XCTAssertTrue(conflicts.isEmpty)
+        XCTAssertEqual(merged.title, draft.title)
+        XCTAssertEqual(merged.mapLink, stored.mapLink)
+
+        draft = latest
+        draft.mapLink = nil
+        XCTAssertNil(TaskRules.merge(base: latest, draft: draft, latest: latest).0.mapLink)
+    }
     func testWatchCannotRebaseConflictingOrPreDeleteOperation() {
         var task = ReminderItem(); task.fieldVersions["isDone"] = 4
         let op = CompletionOperation(taskID: task.id, lifecycle: task.lifecycle, baseRevision: 4, isDone: true)

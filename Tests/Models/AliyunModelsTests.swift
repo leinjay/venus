@@ -2,6 +2,46 @@ import XCTest
 @testable import VenusModelCore
 
 final class AliyunModelsTests: XCTestCase {
+    func testReasoningParametersFollowEachAliyunModelsWireFormat() throws {
+        func body(_ code: String, effort: ModelReasoningEffort) throws -> [String: Any] {
+            let model = try XCTUnwrap(AliyunModels.models.first { $0.code == code })
+            let config = AliyunModels.configuration(for: model, options: .init(stream: false), effort: effort)
+            let request = try ModelWire.request(config, key: "test-key", system: "系统", prompt: "问题")
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        }
+        let qwen = try body("qwen3.7-plus", effort: .low)
+        XCTAssertEqual(qwen["thinking_budget"] as? Int, 2_048)
+        XCTAssertEqual(qwen["enable_thinking"] as? Bool, true)
+        XCTAssertEqual(qwen["stream"] as? Bool, true)
+        XCTAssertNil(qwen["reasoning_effort"])
+
+        let kimi = try body("kimi-k3", effort: .max)
+        XCTAssertEqual(kimi["reasoning_effort"] as? String, "max")
+        XCTAssertNil(kimi["thinking_budget"])
+        XCTAssertThrowsError(try body("deepseek-v4.1-flash", effort: .medium))
+    }
+
+    func testConversationChoicesRoundTripIndependentlyAndDoNotChangeRotation() throws {
+        let first = ModelConversation.task(UUID()), second = ModelConversation.task(UUID())
+        let daily = ModelConversation.dailySummary("2026-11-27")
+        let gpt = ConversationModelSelection(GPTModel.id, gptModelID: "gpt-6.2-sol", reasoningEffort: .high)
+        var rotation = ConversationModelSelection()
+        rotation.rotationReasoningEffort = .low
+        var settings = ModelSettingsData(configurations: [], bindings: [:])
+        settings.installAliyunModelRotation(on: 100)
+        settings.select(gpt, for: first)
+        settings.select(rotation, for: daily)
+        var loaded = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(loaded.selection(for: first), gpt)
+        XCTAssertEqual(loaded.selection(for: daily), rotation)
+        XCTAssertNil(loaded.selection(for: daily)?.providerID)
+        XCTAssertNil(loaded.selection(for: second))
+        XCTAssertEqual(loaded.aliyunRotation?.rotatingModelID(on: 101), AliyunModels.models[1].id)
+        loaded.select(nil, for: first)
+        XCTAssertNil(loaded.selection(for: first))
+        XCTAssertEqual(loaded.selection(for: daily), rotation)
+    }
+
     func testImageMessagesEncodeJPEGPartsForSelectedModel() throws {
         let config = try XCTUnwrap(AliyunModels.configurations.first { $0.id == AliyunModels.legacyDefaultID })
         let jpeg = Data([0xff, 0xd8, 0xff, 0xd9])
@@ -81,7 +121,7 @@ final class AliyunModelsTests: XCTestCase {
 
         let rotation = AliyunModelRotation(startDay: start)
         let textPurposes = ModelPurpose.allCases.filter(AliyunModels.usesDailyRotation)
-        XCTAssertEqual(Set(textPurposes), [.dialogue, .search, .summary, .recordingSummary])
+        XCTAssertEqual(Set(textPurposes), [.dialogue, .search, .summary, .recordingSummary, .routePlanning])
         for purpose in textPurposes {
             let ids = (0...AliyunModels.models.count).map { rotation.modelID(for: purpose, on: start + $0) }
             XCTAssertEqual(ids, AliyunModels.models.map(\.id) + [AliyunModels.models[0].id])

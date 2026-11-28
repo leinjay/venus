@@ -3,35 +3,22 @@ import zlib
 
 enum RecordingDocumentWord {
     static func write(_ document: RecordingGeneratedDocument, recordedAt: Date, duration: TimeInterval,
-                      sections: [RecordingDocumentSection], to url: URL) throws {
-        var body = paragraph(document.title, style: "Title")
-        body += paragraph(document.recordingDescription(recordedAt: recordedAt, duration: duration), style: "Metadata")
-        body += paragraph(document.generatedDescription, style: "Metadata")
-        let maximumMapHeight = RecordingDocumentLayout.maximumMapHeight(firstPart: sections.first?.part)
+                      sections: [RecordingDocumentSection], draft: RecordingDocumentDraft? = nil, to url: URL) throws {
+        let elements = RecordingDocumentLayout.elements(document: document, recordedAt: recordedAt,
+                                                        duration: duration, sections: sections, draft: draft)
+        var body = ""
         var images: [Data] = []
 
-        for section in sections {
+        for element in elements {
             try Task.checkCancellation()
-            body += paragraph(section.part.title, style: "Heading1")
-            if !section.cacheDescription.isEmpty { body += paragraph(section.cacheDescription, style: "Metadata") }
-            for block in section.blocks {
-                switch block {
-                case .heading(let title):
-                    body += paragraph(title, style: "Heading2")
-                case .text(let text):
-                    body += paragraphs(text)
-                case .entry(let label, let text, let markdown):
-                    body += paragraph(label, style: "Entry")
-                    if !text.isEmpty {
-                        let content = markdown ? ChatMarkdownDocument(text).plainText.replacingOccurrences(of: "\t", with: "  |  ") : text
-                        body += paragraphs(content)
-                    }
-                case .mindMap(let title, let tree):
-                    let image = try RecordingMeetingMapImage.render(title: title, tree: tree)
-                    images.append(try image.pngData())
-                    body += paragraph("思维导图", style: "Heading2")
-                    body += drawing(image.fittedSize(maximumHeight: maximumMapHeight), title: title, index: images.count)
-                }
+            switch element {
+            case .paragraph(let spans, let style):
+                body += paragraph(spans, style: style.rawValue)
+            case .mindMap(let title, let tree):
+                let image = try RecordingMeetingMapImage.render(title: title, tree: tree)
+                images.append(try image.pngData())
+                body += paragraph([.init(text: "思维导图")], style: "Heading2")
+                body += drawing(image.fittedSize(maximumHeight: RecordingDocumentLayout.maximumMapHeight), title: title, index: images.count)
             }
         }
 
@@ -40,6 +27,8 @@ enum RecordingDocumentWord {
         try package.add("_rels/.rels", xml: rootRelationships)
         try package.add("word/document.xml", xml: documentXML(body))
         try package.add("word/styles.xml", xml: styles)
+        try package.add("word/header1.xml", xml: header)
+        try package.add("word/footer1.xml", xml: footer)
         try package.add("word/_rels/document.xml.rels", xml: documentRelationships(imageCount: images.count))
         for (index, data) in images.enumerated() {
             try package.add("word/media/mind-map-\(index + 1).png", data: data)
@@ -48,14 +37,19 @@ enum RecordingDocumentWord {
         try package.write(to: url)
     }
 
-    private static func paragraphs(_ text: String) -> String {
-        text.components(separatedBy: "\r\n").joined(separator: "\n")
-            .components(separatedBy: .newlines).map { paragraph($0) }.joined()
-    }
-
-    private static func paragraph(_ text: String, style: String? = nil) -> String {
-        let properties = style.map { "<w:pPr><w:pStyle w:val=\"\($0)\"/></w:pPr>" } ?? ""
-        return "<w:p>\(properties)<w:r><w:t xml:space=\"preserve\">\(escaped(text))</w:t></w:r></w:p>"
+    private static func paragraph(_ spans: [RecordingDocumentLayout.Span], style: String) -> String {
+        let runs = spans.map { span in
+            var properties = ""
+            if span.bold { properties += "<w:b/>" }
+            if span.italic { properties += "<w:i/>" }
+            if !properties.isEmpty { properties = "<w:rPr>\(properties)</w:rPr>" }
+            let text = span.text.replacingOccurrences(of: "\r\n", with: "\n")
+                .components(separatedBy: .newlines).map {
+                    "<w:t xml:space=\"preserve\">\(escaped($0))</w:t>"
+                }.joined(separator: "<w:br/>")
+            return "<w:r>\(properties)\(text)</w:r>"
+        }.joined()
+        return "<w:p><w:pPr><w:pStyle w:val=\"\(style)\"/></w:pPr>\(runs)</w:p>"
     }
 
     private static func escaped(_ text: String) -> String {
@@ -101,6 +95,8 @@ enum RecordingDocumentWord {
     private static func documentXML(_ body: String) -> String {
         let size = RecordingDocumentLayout.pageSize
         let margin = Int(RecordingDocumentLayout.margin * 20)
+        let top = Int(RecordingDocumentLayout.topMargin * 20)
+        let bottom = Int(RecordingDocumentLayout.bottomMargin * 20)
         return """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -109,8 +105,10 @@ enum RecordingDocumentWord {
                     xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
                     xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
           <w:body>\(body)<w:sectPr>
+            <w:headerReference w:type="default" r:id="rIdHeader"/>
+            <w:footerReference w:type="default" r:id="rIdFooter"/>
             <w:pgSz w:w="\(Int(size.width * 20))" w:h="\(Int(size.height * 20))"/>
-            <w:pgMar w:top="\(margin)" w:right="\(margin)" w:bottom="\(margin)" w:left="\(margin)" w:header="400" w:footer="400" w:gutter="0"/>
+            <w:pgMar w:top="\(top)" w:right="\(margin)" w:bottom="\(bottom)" w:left="\(margin)" w:header="540" w:footer="540" w:gutter="0"/>
           </w:sectPr></w:body>
         </w:document>
         """
@@ -124,6 +122,8 @@ enum RecordingDocumentWord {
       <Default Extension="png" ContentType="image/png"/>
       <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
       <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+      <Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
+      <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
     </Types>
     """
 
@@ -145,45 +145,77 @@ enum RecordingDocumentWord {
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
           <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+          <Relationship Id="rIdHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+          <Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
           \(images)
         </Relationships>
         """
     }
+
+    private static let header = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      \(paragraph([.init(text: "Venus  /  录音文档")], style: "RunningHeader"))
+    </w:hdr>
+    """
+
+    private static let footer = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:p><w:pPr><w:pStyle w:val="PageNumber"/></w:pPr>
+        <w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>
+      </w:p>
+    </w:ftr>
+    """
 
     private static let styles = """
     <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
       <w:docDefaults>
         <w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Microsoft YaHei" w:hint="eastAsia"/>
-          <w:color w:val="000000"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+          <w:color w:val="000000"/><w:sz w:val="23"/><w:szCs w:val="23"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>
         </w:rPr></w:rPrDefault>
-        <w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="280" w:lineRule="auto"/></w:pPr></w:pPrDefault>
+        <w:pPrDefault><w:pPr><w:widowControl/><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault>
       </w:docDefaults>
       <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>
       <w:style w:type="paragraph" w:styleId="Title">
         <w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Metadata"/><w:qFormat/>
-        <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:after="160"/></w:pPr>
-        <w:rPr><w:b/><w:sz w:val="52"/></w:rPr>
+        <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:after="240" w:line="252" w:lineRule="auto"/></w:pPr>
+        <w:rPr><w:b/><w:sz w:val="62"/><w:szCs w:val="62"/></w:rPr>
       </w:style>
       <w:style w:type="paragraph" w:styleId="Metadata">
         <w:name w:val="Metadata"/><w:basedOn w:val="Normal"/>
-        <w:pPr><w:keepNext/><w:spacing w:after="65"/></w:pPr>
+        <w:pPr><w:keepNext/><w:spacing w:after="80"/></w:pPr>
         <w:rPr><w:color w:val="595959"/><w:sz w:val="20"/></w:rPr>
       </w:style>
       <w:style w:type="paragraph" w:styleId="Heading1">
         <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
-        <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="260" w:after="80"/><w:outlineLvl w:val="0"/></w:pPr>
-        <w:rPr><w:b/><w:sz w:val="36"/></w:rPr>
+        <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="340" w:after="140"/><w:outlineLvl w:val="0"/></w:pPr>
+        <w:rPr><w:b/><w:sz w:val="38"/></w:rPr>
       </w:style>
       <w:style w:type="paragraph" w:styleId="Heading2">
         <w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
-        <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="140" w:after="85"/><w:outlineLvl w:val="1"/></w:pPr>
+        <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="180" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr>
         <w:rPr><w:b/><w:sz w:val="28"/></w:rPr>
       </w:style>
       <w:style w:type="paragraph" w:styleId="Entry">
         <w:name w:val="Entry"/><w:basedOn w:val="Normal"/>
-        <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="65" w:after="40"/></w:pPr>
-        <w:rPr><w:b/><w:sz w:val="22"/></w:rPr>
+        <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="100" w:after="60"/></w:pPr>
+        <w:rPr><w:b/><w:color w:val="305745"/><w:sz w:val="22"/></w:rPr>
+      </w:style>
+      <w:style w:type="paragraph" w:styleId="ListText">
+        <w:name w:val="List Text"/><w:basedOn w:val="Normal"/>
+        <w:pPr><w:spacing w:after="80"/><w:ind w:left="440" w:hanging="300"/></w:pPr>
+      </w:style>
+      <w:style w:type="paragraph" w:styleId="RunningHeader">
+        <w:name w:val="Running Header"/><w:basedOn w:val="Normal"/>
+        <w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="6" w:color="CCD9CF"/></w:pBdr><w:spacing w:after="0"/></w:pPr>
+        <w:rPr><w:b/><w:sz w:val="18"/></w:rPr>
+      </w:style>
+      <w:style w:type="paragraph" w:styleId="PageNumber">
+        <w:name w:val="Page Number"/><w:basedOn w:val="Normal"/>
+        <w:pPr><w:pBdr><w:top w:val="single" w:sz="6" w:space="6" w:color="CCD9CF"/></w:pBdr><w:spacing w:after="0"/><w:jc w:val="right"/></w:pPr>
+        <w:rPr><w:color w:val="595959"/><w:sz w:val="18"/></w:rPr>
       </w:style>
     </w:styles>
     """

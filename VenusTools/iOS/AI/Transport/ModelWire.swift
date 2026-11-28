@@ -7,6 +7,91 @@ enum ModelResponsePhase: String {
     case waiting, thinking, responding, validating
 }
 
+struct ModelWebReply {
+    struct Citation {
+        let title: String
+        let url: URL
+        let endIndex: Int
+    }
+
+    let text: String
+    let citations: [Citation]
+
+    var promptContext: String {
+        let references = citations.enumerated().map { index, citation in
+            ["id": String(index + 1), "title": citation.title, "url": citation.url.absoluteString]
+        }
+        let evidence: [String: Any] = ["excerpts": String(text.prefix(5000)), "sources": references]
+        guard let encoded = try? JSONSerialization.data(withJSONObject: evidence) else { return "" }
+        return String(decoding: encoded, as: UTF8.self)
+    }
+
+    func appendingSources(to text: String) -> String {
+        var used = Set<URL>()
+        let unique = citations.filter { used.insert($0.url).inserted }.prefix(6)
+        guard !unique.isEmpty else { return text + "\n\n本轮网页检索没有返回可引用来源。" }
+        let links = unique.enumerated().map { index, citation in
+            let title = citation.title.components(separatedBy: CharacterSet(charactersIn: "\\[]\n\r")).joined(separator: " ")
+            let url = citation.url.absoluteString.replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
+            return "\(index + 1). [\(title)](\(url))"
+        }
+        return text + "\n\n**网页来源**\n\n" + links.joined(separator: "\n")
+    }
+}
+
+enum TavilySearchWire {
+    private struct Response: Decodable {
+        struct Result: Decodable {
+            let title: String
+            let url: String
+            let content: String
+        }
+        let results: [Result]
+    }
+
+    static func request(query: String, key: String) throws -> URLRequest {
+        let normalized = query.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !normalized.isEmpty else { throw ModelFailure("请先输入本轮联网查询的文字") }
+        try ModelValidation.validateKey(key)
+        let endpoint = URL(string: "https://api.tavily.com/search")!
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "query": String(normalized.prefix(400)), "search_depth": "basic", "max_results": 5,
+            "include_answer": false, "include_raw_content": false
+        ])
+        return request
+    }
+
+    static func response(_ data: Data, status: Int) throws -> ModelWebReply {
+        switch status {
+        case 200: break
+        case 401, 403: throw ModelFailure("联网检索鉴权失败，请检查 Tavily API Key")
+        case 429: throw ModelFailure("网页检索请求过多，请稍后再试")
+        case 432, 433: throw ModelFailure("网页检索额度已达上限，请检查 Tavily 用量")
+        default: throw ModelFailure("网页检索暂不可用（HTTP \(status)），可重试或关闭联网")
+        }
+        guard data.count <= 512_000, let response = try? JSONDecoder().decode(Response.self, from: data) else {
+            throw ModelFailure("网页检索返回了无法读取的数据")
+        }
+        var used = Set<URL>()
+        var text = ""
+        var citations: [ModelWebReply.Citation] = []
+        for result in response.results where citations.count < 5 {
+            guard let url = ModelWire.webURL(result.url), used.insert(url).inserted else { continue }
+            let title = result.title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let label = title.isEmpty ? (url.host ?? "网页") : String(title.prefix(120))
+            let excerpt = result.content.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !text.isEmpty { text += "\n\n" }
+            text += label + "\n" + String(excerpt.prefix(700))
+            citations.append(.init(title: label, url: url, endIndex: text.unicodeScalars.count))
+        }
+        return ModelWebReply(text: text, citations: citations)
+    }
+}
+
 enum ModelWire {
     #if canImport(Darwin)
     @MainActor
@@ -29,8 +114,9 @@ enum ModelWire {
     #endif
 
     static func request(_ config: ModelConfiguration, key: String?, system: String, prompt: String,
-                        imageJPEGs: [Data] = [], deadline: TimeInterval = 60) throws -> URLRequest {
+                        imageJPEGs: [Data] = [], deadline: TimeInterval = 60, webSearch: Bool = false) throws -> URLRequest {
         try ModelValidation.validate(config, among: [])
+        if webSearch, !supportsWebSearch(config) { throw ModelFailure("请选择支持联网搜索的 GPT 模型") }
         guard config.execution != .onDevice else { throw ModelFailure("本机模型不使用网络请求") }
         guard imageJPEGs.isEmpty || config.adapter == .openAI else { throw ModelFailure("此接口不支持图片消息") }
         try ModelValidation.validateKey(key ?? "")
@@ -42,6 +128,18 @@ enum ModelWire {
         var body: [String: Any]
         var address: String
         switch config.adapter {
+        case .openAI where usesResponses(config, webSearch: webSearch):
+            address = root + "/responses"
+            var content: [[String: Any]] = [["type": "input_text", "text": prompt]]
+            content += imageJPEGs.map { ["type": "input_image", "image_url": "data:image/jpeg;base64," + $0.base64EncodedString(), "detail": "auto"] }
+            body = ["model": config.modelID, "instructions": system,
+                    "input": [["role": "user", "content": content]], "stream": g.stream, "store": false]
+            if let tokens = g.maxTokens { body["max_output_tokens"] = tokens }
+            if let effort = g.reasoningEffort { body["reasoning"] = ["effort": effort.rawValue] }
+            if webSearch {
+                body["tools"] = [["type": "web_search"]]
+                body["tool_choice"] = "required"
+            }
         case .openAI:
             address = root + "/chat/completions"
             var userMessage: [String: Any] = ["role": "user", "content": prompt]
@@ -51,12 +149,11 @@ enum ModelWire {
                 }
                 userMessage["content"] = [["type": "text", "text": prompt]] + images
             }
-            let role = config.id == GPTModel.id ? "developer" : "system"
+            let role = config.id == GPTModel.id ? GPTModel.instructionRole(for: config.modelID) : "system"
             body = ["model": config.modelID, "messages": [["role": role, "content": system], userMessage], "stream": g.stream]
-            if AliyunModels.contains(config.id) {
+            if let model = AliyunModels.model(config.id) {
                 if g.stream { body["stream_options"] = ["include_usage": true] }
-                // Qwen's hybrid models otherwise spend task latency on hidden reasoning.
-                if config.modelID.hasPrefix("qwen") { body["enable_thinking"] = false }
+                for (key, value) in model.reasoningParameters(g.reasoningEffort) { body[key] = value }
             }
             if config.id == GPTModel.id {
                 body["store"] = false
@@ -101,7 +198,7 @@ enum ModelWire {
         return request
     }
 
-    static func response(_ data: Data, config: ModelConfiguration, status: Int) throws -> String {
+    static func response(_ data: Data, config: ModelConfiguration, status: Int, webSearch: Bool = false) throws -> String {
         guard data.count <= 2_000_000 else { throw ModelFailure("响应过大，请降低输出上限") }
         guard (200...299).contains(status) else {
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -130,11 +227,70 @@ enum ModelWire {
             default: throw ModelFailure("服务拒绝请求（\(status)），请核对模型、协议和参数")
             }
         }
-        if config.generation.stream { return try stream(data, config: config) }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["error"] == nil else { throw ModelFailure("服务未返回有效模型 JSON 响应") }
-        let text = try content(object, adapter: config.adapter)
+        if config.generation.stream { return try stream(data, config: config, webSearch: webSearch) }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["error"] == nil || object["error"] is NSNull else { throw ModelFailure("服务未返回有效模型 JSON 响应") }
+        let text = try usesResponses(config, webSearch: webSearch) ? responsesContent(object) : content(object, adapter: config.adapter)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ModelFailure("模型返回了空结果或不兼容格式") }
         return text
+    }
+
+    static func usesResponses(_ config: ModelConfiguration, webSearch: Bool = false) -> Bool {
+        config.id == GPTModel.id && (webSearch || GPTModel.usesResponses(config.modelID))
+    }
+
+    static func supportsWebSearch(_ config: ModelConfiguration) -> Bool {
+        guard config.id == GPTModel.id, config.adapter == .openAI, !config.modelID.hasPrefix("ft:") else { return false }
+        let parts = config.modelID.split(separator: "-")
+        return !parts.contains("chat") && !parts.contains("codex")
+    }
+
+    fileprivate static func responsesContent(_ object: [String: Any]) throws -> String {
+        guard object["status"] as? String == "completed" else {
+            if (object["incomplete_details"] as? [String: Any])?["reason"] as? String == "max_output_tokens" {
+                throw ModelFailure("输出被截断，请增加输出上限或缩短输入")
+            }
+            throw ModelFailure("OpenAI 响应未完整结束")
+        }
+        return responseTextBlocks(object).compactMap { $0["text"] as? String }.joined()
+    }
+
+    private static func responseTextBlocks(_ object: [String: Any]) -> [[String: Any]] {
+        let items = object["output"] as? [[String: Any]] ?? []
+        return items.filter { $0["type"] as? String == "message" && $0["role"] as? String == "assistant" }
+            .flatMap { $0["content"] as? [[String: Any]] ?? [] }.filter { $0["type"] as? String == "output_text" }
+    }
+
+    static func webReply(_ object: [String: Any]) throws -> ModelWebReply {
+        let items = object["output"] as? [[String: Any]] ?? []
+        guard object["status"] as? String == "completed", items.contains(where: {
+            $0["type"] as? String == "web_search_call" && $0["status"] as? String == "completed"
+        }) else { throw ModelFailure("模型未完成联网搜索，请重试") }
+
+        var text = ""
+        var offset = 0
+        var citations: [ModelWebReply.Citation] = []
+        for block in responseTextBlocks(object) {
+            guard let value = block["text"] as? String else { continue }
+            let count = value.unicodeScalars.count
+            for annotation in block["annotations"] as? [[String: Any]] ?? [] {
+                guard annotation["type"] as? String == "url_citation", let address = annotation["url"] as? String,
+                      let url = webURL(address), let host = url.host else { continue }
+                let end = annotation["end_index"] as? Int ?? count
+                let title = (annotation["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? host
+                citations.append(.init(title: String(title.prefix(180)), url: url, endIndex: offset + min(max(0, end), count)))
+            }
+            text += value
+            offset += count
+        }
+        return ModelWebReply(text: text, citations: citations.sorted { $0.endIndex < $1.endIndex })
+    }
+
+    static func webURL(_ address: String) -> URL? {
+        guard address.count <= 2048, let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil else { return nil }
+        return url
     }
 
     static func content(_ object: [String: Any], adapter: ModelAdapter) throws -> String {
@@ -159,8 +315,8 @@ enum ModelWire {
         case .mlx, .transcription: return ""
         }
     }
-    private static func stream(_ data: Data, config: ModelConfiguration) throws -> String {
-        var decoder = ModelStreamDecoder(adapter: config.adapter)
+    private static func stream(_ data: Data, config: ModelConfiguration, webSearch: Bool) throws -> String {
+        var decoder = ModelStreamDecoder(adapter: config.adapter, responses: usesResponses(config, webSearch: webSearch), webSearch: webSearch)
         for byte in data { _ = try decoder.append(byte) }
         return try decoder.finish()
     }
@@ -169,13 +325,20 @@ enum ModelWire {
 /// Bytes may split UTF-8 characters or SSE lines. Only decoded content reaches callers.
 struct ModelStreamDecoder {
     let adapter: ModelAdapter
-    init(adapter: ModelAdapter) { self.adapter = adapter }
+    let responses: Bool
+    let webSearch: Bool
+    init(adapter: ModelAdapter, responses: Bool = false, webSearch: Bool = false) {
+        self.adapter = adapter
+        self.responses = responses
+        self.webSearch = webSearch
+    }
     private var line = Data()
     private var dataLines: [String] = []
     private var byteCount = 0
     private(set) var text = ""
     private(set) var packets = 0
     private(set) var usage: ModelTokenUsage?
+    private(set) var webReply: ModelWebReply?
     private(set) var phase = ModelResponsePhase.waiting
     private var terminated = false
 
@@ -197,8 +360,10 @@ struct ModelStreamDecoder {
         guard !dataLines.isEmpty else { return false }
         let value = dataLines.joined(separator: "\n"); dataLines.removeAll(keepingCapacity: true)
         guard !terminated else { return false }
-        if value == "[DONE]", adapter == .openAI { terminated = true; return true }
-        guard let bytes = value.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any], object["error"] == nil else { throw ModelFailure("流式响应包含错误或无效片段") }
+        if value == "[DONE]", adapter == .openAI, !responses { terminated = true; return true }
+        guard let bytes = value.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              object["error"] == nil || object["error"] is NSNull else { throw ModelFailure("流式响应包含错误或无效片段") }
+        if responses { return try dispatchResponse(object) }
         if let value = ModelTokenUsage.decode(object) { usage = value }
         let content = try ModelWire.content(object, adapter: adapter)
         if !content.isEmpty { phase = .responding }
@@ -211,6 +376,29 @@ struct ModelStreamDecoder {
         text += content; packets += 1
         if adapter == .gemini, let candidates = object["candidates"] as? [[String: Any]], candidates.first?["finishReason"] as? String == "STOP" { terminated = true }
         if adapter == .anthropic, object["type"] as? String == "message_stop" { terminated = true }
+        return true
+    }
+
+    private mutating func dispatchResponse(_ object: [String: Any]) throws -> Bool {
+        switch object["type"] as? String {
+        case "response.output_text.delta":
+            text += object["delta"] as? String ?? ""
+            phase = .responding
+        case "response.output_item.added":
+            if text.isEmpty, (object["item"] as? [String: Any])?["type"] as? String == "reasoning" { phase = .thinking }
+        case "response.web_search_call.in_progress":
+            if webSearch, text.isEmpty { phase = .thinking }
+        case "response.completed", "response.incomplete", "response.failed":
+            guard let response = object["response"] as? [String: Any] else { throw ModelFailure("OpenAI 流式响应缺少结束数据") }
+            usage = ModelTokenUsage.decode(response)
+            text = try ModelWire.responsesContent(response)
+            if webSearch { webReply = try ModelWire.webReply(response) }
+            terminated = true
+        case "error":
+            throw ModelFailure("OpenAI 流式响应中断")
+        default: return false
+        }
+        packets += 1
         return true
     }
     mutating func finish() throws -> String {

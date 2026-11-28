@@ -45,10 +45,14 @@ enum TaskAI {
     """
 
     @MainActor
-    static func propose(input: String, imageJPEGs: [Data], draft: ReminderItem, candidates: [ReminderItem], dialogue: [TaskMessage] = [], onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil, onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> TaskAIProposal {
+    static func propose(input: String, imageJPEGs: [Data], draft: ReminderItem, candidates: [ReminderItem], dialogue: [TaskMessage] = [],
+                        conversation: ModelConversation, webContext: ModelWebReply? = nil,
+                        onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil,
+                        onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> TaskAIProposal {
         guard input.count <= 2000 else { throw TaskFailure("本轮文字最多 2,000 字，请选择相关部分或分次输入") }
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         var context = draft
+        context.mapLink = nil
         if context.body.count > 2000 { context.body = "[长正文未传入，请只提出本轮明确涉及的修改；不可整体重写]" }
         let json = String(data: try encoder.encode(context), encoding: .utf8)!
         let transcript = TaskConversationMemory.context(dialogue)
@@ -57,7 +61,9 @@ enum TaskAI {
         let candidateText = available.map { "\($0.id.uuidString):\($0.title)" }.joined(separator: "\n")
         let now = ISO8601DateFormatter().string(from: Date())
         let prompt = "当前时间：\(now)，设备时区：\(TimeZone.current.identifier)，本地日历日：\(TaskSchedule.dayString(Date()))\n最新草稿（属性以此为准）：\(json)\n最近对话（仅供理解本轮意图，不重放旧修改）：\(transcript)\n依赖候选：\(candidateText)\n本轮用户输入：\(input)"
-        let output = try await ConfiguredModelService.shared.respond(purpose: .dialogue, system: singleSystem, prompt: prompt, imageJPEGs: imageJPEGs, onActivity: onActivity, onProgress: { text in
+        let output = try await ConfiguredModelService.shared.respond(purpose: .dialogue, system: singleSystem, prompt: prompt,
+                                                                     imageJPEGs: imageJPEGs, conversation: conversation, webContext: webContext,
+                                                                     onActivity: onActivity, onProgress: { text in
             onProgress?(ModelReplyPreview.message(in: text))
         })
         let object = try parseObject(output)
@@ -69,7 +75,7 @@ enum TaskAI {
 
     @MainActor
     static func proposeBatch(input: String, imageJPEGs: [Data], drafts: [ReminderItem], selectedID: UUID,
-                             candidates: [ReminderItem], dialogue: [TaskMessage],
+                             candidates: [ReminderItem], dialogue: [TaskMessage], conversation: ModelConversation, webContext: ModelWebReply? = nil,
                              onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil,
                              onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> TaskAIBatchProposal {
         guard input.count <= 2000 else { throw TaskFailure("本轮文字最多 2,000 字，请选择相关部分或分次输入") }
@@ -77,6 +83,7 @@ enum TaskAI {
         encoder.dateEncodingStrategy = .iso8601
         let context = drafts.map { task in
             var value = task
+            value.mapLink = nil
             if value.body.count > 2000 { value.body = "[长正文未传入，请只提出本轮明确涉及的修改；不可整体重写]" }
             return value
         }
@@ -96,8 +103,8 @@ enum TaskAI {
         依赖候选：\(candidateText)
         本轮用户输入：\(input)
         """
-        let (object, lookedUpIDs) = try await batchResponse(prompt: prompt, imageJPEGs: imageJPEGs, candidates: candidates, now: now,
-                                                           onActivity: onActivity, onProgress: onProgress)
+        let (object, lookedUpIDs) = try await batchResponse(prompt: prompt, imageJPEGs: imageJPEGs, candidates: candidates, now: now, conversation: conversation,
+                                                           webContext: webContext, onActivity: onActivity, onProgress: onProgress)
         let directIDs = Set(directCandidates.map(\.id))
         let available = directCandidates + candidates.filter { lookedUpIDs.contains($0.id) && !directIDs.contains($0.id) }
         guard let edits = object["tasks"] as? [[String: Any]],
@@ -144,11 +151,13 @@ enum TaskAI {
     }
 
     @MainActor
-    private static func batchResponse(prompt: String, imageJPEGs: [Data], candidates: [ReminderItem], now: Date,
-                                      onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)?,
+    private static func batchResponse(prompt: String, imageJPEGs: [Data], candidates: [ReminderItem], now: Date, conversation: ModelConversation,
+                                      webContext: ModelWebReply?, onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)?,
                                       onProgress: (@MainActor @Sendable (String) -> Void)?) async throws -> ([String: Any], Set<UUID>) {
         let registry = ModelRegistry.shared
         let epoch = registry.callEpoch
+        let modelDay = AliyunModelRotation.localDay(at: now)
+        let model = try registry.resolve(.dialogue, on: modelDay, conversation: conversation)
         let maxQueries = 5
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -159,7 +168,9 @@ enum TaskAI {
             guard registry.callEpoch == epoch else { throw CancellationError() }
             let instructions = count < maxQueries ? lookupInstructions : "本轮任务查询次数已用完。请根据现有结果回复，说明显示范围，不再发起查询。"
             let output = try await ConfiguredModelService.shared.respond(purpose: .dialogue, system: batchSystem + "\n" + instructions,
-                                                                         prompt: context, imageJPEGs: imageJPEGs, onActivity: onActivity, onProgress: { text in
+                                                                         prompt: context, imageJPEGs: imageJPEGs, modelDay: modelDay, conversation: conversation,
+                                                                         expectedFingerprint: model.fingerprint, webContext: webContext,
+                                                                         onActivity: onActivity, onProgress: { text in
                 let preview = ModelReplyPreview.message(in: text)
                 if !preview.isEmpty { onProgress?(preview) }
             })
@@ -191,7 +202,8 @@ enum TaskAI {
 
     private static func applyChanges(_ changes: [String: Any], input: String, to draft: ReminderItem,
                                      available: [ReminderItem]) throws -> (ReminderItem, [TaskField]) {
-        guard Set(changes.keys).isSubset(of: Set(TaskField.allCases.map(\.rawValue) + ["bodyAppend", "removeTagKeys"])) else {
+        let fieldsForAI = TaskField.allCases.filter { $0 != .mapLink }.map(\.rawValue)
+        guard Set(changes.keys).isSubset(of: Set(fieldsForAI + ["bodyAppend", "removeTagKeys"])) else {
             throw TaskFailure("模型返回了不支持的属性，请重试或手动编辑")
         }
         var result = draft
@@ -256,6 +268,8 @@ enum TaskAI {
             case .isDone:
                 guard input.contains("完成") || input.contains("做完") || input.lowercased().contains("done") else { continue }
                 guard let done = value as? Bool else { throw TaskFailure("完成状态格式不正确") }; result.isDone = done
+            case .mapLink:
+                throw TaskFailure("请在四隅中更新地图关联")
             }
             if field.value(result) != field.value(draft) { fields.append(field) }
         }

@@ -181,8 +181,11 @@ struct ChatIntroduction<Details: View>: View {
 
 struct ChatComposer<Header: View, Actions: View, Input: View>: View {
     let purpose: ModelPurpose
+    let conversation: ModelConversation
     @Binding var draftText: String
+    var online: Binding<Bool>?
     var didImport: () -> Void = {}
+    var onModelChanged: () -> Void = {}
     private var inputCount: Int { draftText.count }
     let generating: Bool
     let canSend: Bool
@@ -196,13 +199,26 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            ConversationModelControl(purpose: purpose, conversation: conversation, onModelChanged: onModelChanged)
+                .disabled(generating || optionsDisabled)
             header()
             HStack(alignment: .bottom, spacing: 4) {
-                ConversationModelControl(purpose: purpose, compact: true, modelEnabled: !generating) {
+                Menu {
                     actions()
                     ChatFileImportButton(choosing: $choosingFile).disabled(generating)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 23)).foregroundStyle(AppTheme.pine)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("对话选项")
                 .disabled(optionsDisabled)
+                if let online {
+                    ChatWebSearchButton(enabled: online, purpose: purpose, conversation: conversation)
+                        .disabled(generating || optionsDisabled)
+                }
                 input()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if showsSend {
@@ -232,14 +248,102 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
     }
 }
 
+struct ChatWebSearchButton: View {
+    @Binding var enabled: Bool
+    let purpose: ModelPurpose
+    let conversation: ModelConversation
+    @ObservedObject private var registry = ModelRegistry.shared
+    @State private var showingSettings = false
+    @State private var enableAfterSetup = false
+    @State private var confirmingSharedGPT = false
+
+    private var provider: ModelWebSearchProvider? {
+        registry.webSearchProvider(for: registry.selected(purpose, conversation: conversation))
+    }
+
+    private var searchHint: String {
+        switch provider {
+        case .tavily: return "开启后将本轮检索文字发给 Tavily"
+        case .gpt(_, shared: true): return "由 GPT 检索本轮问题，再由当前对话模型回答"
+        case .gpt: return "开启后由当前 GPT 模型检索本轮问题"
+        case nil: return "打开联网搜索设置"
+        }
+    }
+
+    var body: some View {
+        Button {
+            if enabled { enabled = false }
+            else if provider != nil { enableSearch() }
+            else {
+                enableAfterSetup = true
+                showingSettings = true
+            }
+        } label: {
+            Image(systemName: "globe")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(enabled ? .white : AppTheme.pine)
+                .frame(width: 34, height: 34)
+                .background(enabled ? AppTheme.pine : AppTheme.sage, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("联网搜索")
+        .accessibilityValue(enabled ? "已开启" : "已关闭")
+        .accessibilityHint(searchHint)
+        .contextMenu { Button("联网搜索设置", systemImage: "gearshape") { showingSettings = true } }
+        .onChange(of: provider) { old, new in
+            if new == nil || (new?.usesSharedGPT == true && old?.usesSharedGPT != true) { enabled = false }
+        }
+        .sheet(isPresented: $showingSettings, onDismiss: {
+            if enableAfterSetup { enableSearch() }
+            enableAfterSetup = false
+        }) { WebSearchSettingsSheet() }
+        .alert("用 GPT 检索网页？", isPresented: $confirmingSharedGPT) {
+            Button("开启联网") { enabled = provider != nil }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("联网时，本轮搜索问题会发给 GPT。当前对话模型会根据检索结果继续回答。")
+        }
+    }
+
+    private func enableSearch() {
+        guard let provider else { return }
+        if provider.usesSharedGPT { confirmingSharedGPT = true }
+        else { enabled = true }
+    }
+}
+
+private struct WebSearchSettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            WebSearchSettingsView()
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
+
 struct ChatComposerField: View {
     let placeholder: String
     @Binding var text: String
     let focused: FocusState<Bool>.Binding
+    var maximumLines = 5
+    var voiceEnabled = true
+    var usesSharedVoice = true
 
     var body: some View {
+        if usesSharedVoice {
+            ChatVoiceInput(text: $text, focused: focused, available: voiceEnabled) { field }
+        } else {
+            field
+        }
+    }
+
+    private var field: some View {
         TextField(placeholder, text: $text, axis: .vertical)
-            .lineLimit(1...5)
+            .lineLimit(1...maximumLines)
             .focused(focused)
             .padding(.vertical, 9)
             .frame(minHeight: 44)
@@ -255,9 +359,9 @@ extension View {
             .overlay(alignment: .top) { Rectangle().fill(AppTheme.line).frame(height: 1) }
     }
 
-    func chatInputSurface() -> some View {
+    func chatInputSurface(verticalPadding: CGFloat = 10) -> some View {
         padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, verticalPadding)
             .frame(minHeight: 46)
             .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 14))
     }
