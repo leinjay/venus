@@ -15,8 +15,8 @@ private final class Harness {
 
     init(_ responses: [String]) { self.responses = responses }
 
-    func run() async throws -> String {
-        let engine = AssistantEngine(model: { phase, _, prompt in
+    var engine: AssistantEngine {
+        AssistantEngine(model: { phase, _, prompt in
             self.prompts.append(prompt)
             if phase == .answering { return "结论" }
             guard !self.responses.isEmpty else { throw AssistantError.incomplete }
@@ -38,7 +38,10 @@ private final class Harness {
             case .answering: self.log.append("结论")
             }
         })
-        return try await engine.run(question: "本轮问题", history: "上轮回复")
+    }
+
+    func run() async throws -> String {
+        try await engine.run(question: "本轮问题", history: "上轮回复")
     }
 }
 
@@ -152,5 +155,101 @@ final class AssistantEngineTests: XCTestCase {
         let (request, plan) = try AssistantDecision.parse("<think>private</think>\n```json\n" + write + "\n```")
         XCTAssertEqual(request?.action, .create)
         XCTAssertEqual(plan, [.create])
+    }
+
+    @MainActor func testDraftPlanningRejectsWritesBeforeConfirmation() async {
+        for scope in [AssistantScope.taskDraft(batch: true), .taskDraft(batch: false), .daily, .document, .meeting, .atlas] {
+            let h = Harness([write])
+            do {
+                _ = try await h.engine.prepare(question: "请先起草", history: "", scope: scope)
+                XCTFail("A scoped planner should reject writes")
+            } catch { XCTAssertTrue(error is AssistantError) }
+            XCTAssertTrue(h.operations.isEmpty)
+            XCTAssertTrue(h.approved.isEmpty)
+        }
+    }
+
+    @MainActor func testNativeLookupDoesNotStartAnAdditionalModelOrToolLoop() async throws {
+        let h = Harness([write])
+        let context = try await h.engine.prepare(question: "本机筛选", history: "", scope: .lookup)
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertTrue(context.evidence.isEmpty)
+        XCTAssertFalse(context.denied)
+    }
+
+    @MainActor func testRecordingPlannerSeesBoundedPageMaterialSeparatelyFromRequest() async throws {
+        let h = Harness([write, finish])
+        let transcript = "周报会议\n" + String(repeating: "中", count: 5000) + "\n周五提交周报"
+        let context = try await h.engine.prepare(question: "把提到的事加进任务", history: "", scope: .recording,
+                                                 pageContext: transcript)
+        let prompt = try XCTUnwrap(h.prompts.first)
+        XCTAssertTrue(prompt.contains("周报会议"))
+        XCTAssertTrue(prompt.contains("周五提交周报"))
+        XCTAssertFalse(prompt.contains(String(repeating: "中", count: 4001)))
+        XCTAssertTrue(prompt.contains("本轮用户问题：把提到的事加进任务"))
+        XCTAssertEqual(h.operations, h.approved)
+        XCTAssertEqual(h.operations.map(\.action), [.create])
+        XCTAssertFalse(context.evidence.contains("周报会议"))
+    }
+
+    @MainActor func testOnlyToolRecordsReachNativeResponder() async throws {
+        let h = Harness([#"{"plan":["find_tasks","create_task"],"tool":"find_tasks"}"#, finish])
+        let context = try await h.engine.prepare(question: "查周报", history: "历史私密内容", scope: .document)
+        XCTAssertTrue(context.evidence.contains("find_tasks 的真实结果"))
+        XCTAssertFalse(context.evidence.contains("历史私密内容"))
+        XCTAssertFalse(context.evidence.contains("查周报"))
+        XCTAssertEqual(h.log, ["查询庶务", "查询庶务", "完成", "结论"])
+        XCTAssertEqual(h.prompts.count, 2)
+        XCTAssertFalse(context.denied)
+    }
+
+    @MainActor func testDenialCanStopNativeAndWebTools() async throws {
+        let h = Harness([#"{"tool":"find_recordings"}"#, finish])
+        h.permits = false
+        let context = try await h.engine.prepare(question: "查录音", history: "", scope: .taskDraft(batch: false))
+        XCTAssertTrue(context.denied)
+        XCTAssertTrue(h.operations.isEmpty)
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
+    func testToolScopesRespectNativeOperations() {
+        XCTAssertEqual(AssistantScope.assistant.tools, AssistantAction.allCases)
+        XCTAssertFalse(AssistantScope.taskDraft(batch: true).tools.contains(.tasks))
+        XCTAssertTrue(AssistantScope.taskDraft(batch: false).tools.contains(.tasks))
+        XCTAssertTrue(AssistantScope.recording.tools.contains(.create))
+        XCTAssertFalse(AssistantScope.recording.tools.contains(.record))
+        XCTAssertFalse(AssistantScope.atlas.tools.contains(.route))
+        XCTAssertTrue(AssistantScope.atlas.tools.contains(.saved))
+    }
+
+    func testPublicHistoryRoundTripsWithoutPlansOrTransientState() throws {
+        let start = Date(timeIntervalSince1970: 120)
+        var trace = AssistantTrace(model: "model", started: start)
+        trace.move(to: .waiting, plan: ["未执行步骤"])
+        XCTAssertNil(trace.archived)
+        trace.record("查询庶务", "2 项")
+        trace.finish(.complete, basis: "今天有两项任务", now: start.addingTimeInterval(5))
+        trace.record("过期回调", "应该忽略")
+        trace.move(to: .working)
+        let data = try XCTUnwrap(trace.archived)
+        let loaded = try XCTUnwrap(AssistantTrace.restore(data))
+        XCTAssertEqual(loaded.steps, trace.steps)
+        XCTAssertEqual(loaded.steps.count, 1)
+        XCTAssertEqual(loaded.basis, "今天有两项任务")
+        XCTAssertEqual(loaded.status, "1 步 · 5 秒")
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("未执行步骤"))
+        XCTAssertNil(AssistantTrace.restore(nil))
+        XCTAssertNil(AssistantTrace.restore(Data("invalid".utf8)))
+    }
+
+    func testStoppedRunCannotTurnIntoCompletedResult() {
+        var trace = AssistantTrace(model: "model")
+        trace.move(to: .waiting, plan: ["确认"])
+        trace.finish(.stopped, basis: "不能出现")
+        trace.finish(.complete, basis: "迟到的答复")
+        XCTAssertTrue(trace.basis.isEmpty)
+        XCTAssertEqual(trace.state, .stopped)
+        XCTAssertEqual(trace.steps.last?.summary, "已取消确认，未执行")
+        XCTAssertTrue(trace.plan.isEmpty)
     }
 }

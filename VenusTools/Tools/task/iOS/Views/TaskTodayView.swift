@@ -9,8 +9,8 @@ struct TaskTodayView: View {
     @State private var input = ""
     @State private var webSearchEnabled = false
     @State private var generating = false
-    @State private var responsePhase = ModelResponsePhase.waiting
-    @State private var completedResponseID: UUID?
+    @State private var agent: ConversationRun?
+    @Environment(\.assistantWorkspace) private var workspace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var request: Task<Void, Never>?
     @State private var token = UUID()
@@ -43,11 +43,9 @@ struct TaskTodayView: View {
                             Text(source).font(.caption).foregroundStyle(AppTheme.secondary)
                             if let memoryError { Text(memoryError).font(.caption).foregroundStyle(AppTheme.terracotta) }
                             ForEach(messages) { message in
-                                ChatMessageCard(text: message.text, isUser: message.isUser, generating: message.state == .receiving,
-                                                animate: !message.isUser && message.state == .complete && message.id == messages.last?.id,
-                                                activity: responsePhase, completed: message.id == completedResponseID) {
-                                    if message.state == .stopped { Text("已停止").font(.caption).foregroundStyle(AppTheme.secondary) }
-                                    if message.state == .failed { Text("未获得 AI 回答").font(.caption).foregroundStyle(AppTheme.terracotta) }
+                                ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
+                                                trace: message.state == .receiving ? agent?.trace : AssistantTrace.restore(message.analysisData)) {
+                                    EmptyView()
                                 }
                                 .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: message.state)
                                 .id(message.id)
@@ -104,24 +102,19 @@ struct TaskTodayView: View {
                         }
                     }
                 }
-                VStack(spacing: 10) {
-                    ConversationModelControl(purpose: .summary, conversation: modelConversation).disabled(generating)
-                    HStack(alignment: .bottom, spacing: 8) {
-                        ChatFileImportMenu(input: $input, limit: 2000).disabled(generating)
-                        ChatWebSearchButton(enabled: $webSearchEnabled, purpose: .summary, conversation: modelConversation)
-                            .disabled(generating)
-                        ChatComposerField(placeholder: "问问今天的安排…", text: $input, focused: $focused,
-                                          maximumLines: 3, voiceEnabled: !generating)
-                            .id(modelConversation.storageKey)
-                            .chatInputSurface(verticalPadding: 0)
-                        ChatSendButton(generating: generating) {
-                            if generating { cancel() } else { generate(question: input) }
-                        }
-                        .disabled(!generating && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }.chatComposerSurface()
+                ChatComposer(purpose: .summary, conversation: modelConversation, draftText: $input, online: $webSearchEnabled,
+                             generating: generating, canSend: generating || (input.count <= 2000 && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
+                             optionsDisabled: generating, onSend: {
+                    if generating { cancel() } else { generate(question: input) }
+                }) { EmptyView() } actions: { EmptyView() } input: {
+                    ChatComposerField(placeholder: "问问今天的安排…", text: $input, focused: $focused,
+                                      maximumLines: 3, voiceEnabled: !generating)
+                        .id(modelConversation.storageKey)
+                }
+                .conversationControls(agent)
             }
             .background(AppTheme.canvas.ignoresSafeArea())
+            .tint(AppTheme.pine)
             .navigationTitle("今日任务概览").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("刷新") { generate() }.disabled(generating) }
@@ -159,7 +152,11 @@ struct TaskTodayView: View {
     private func cancel() {
         if generating { source = "回复已停止" }
         token = UUID(); request?.cancel(); request = nil; generating = false
-        for index in messages.indices where messages[index].state == .receiving { messages[index].state = .stopped }
+        for index in messages.indices where messages[index].state == .receiving {
+            messages[index].state = .stopped
+            messages[index].analysisData = agent?.finish(.stopped).archived
+        }
+        agent = nil
         persistConversation()
     }
 
@@ -167,7 +164,7 @@ struct TaskTodayView: View {
         let day = TaskSchedule.dayString(now)
         guard day != conversationDay else { return }
         conversationDay = day; conversationWritable = true; memoryError = nil
-        messages = []; input = ""; completedResponseID = nil
+        messages = []; input = ""
         do {
             if let saved = try store.dailyConversation(day) {
                 messages = saved.messages; input = saved.input
@@ -192,7 +189,6 @@ struct TaskTodayView: View {
         guard question.count <= 2000 else { return }
         cancel(); now = Date(); fallback = false; focused = false; followReply = true
         restoreConversation()
-        responsePhase = .waiting; completedResponseID = nil
         failureReason = nil; failedQuestion = nil; source = "正在连接 AI"
         let snapshot = overview, current = token, revision = store.revision
         let conversation = modelConversation
@@ -203,28 +199,20 @@ struct TaskTodayView: View {
         let assistant = TaskMessage(isUser: false, text: "", state: .receiving)
         messages.append(assistant); generating = true
         persistConversation()
+        let run = ConversationRun(.summary, conversation)
+        agent = run
         request = Task {
             do {
-                let modelDay = AliyunModelRotation.localDay()
-                let modelName = registry.selected(.summary, on: modelDay, conversation: conversation)?.modelID ?? "今日总结模型"
-                let activity: @MainActor @Sendable (ModelResponsePhase) -> Void = { phase in
-                    guard current == token, generating else { return }
-                    responsePhase = phase
-                }
-                let webContext = searchWeb ? try await ConfiguredModelService.shared.research(
-                    query: question, purpose: .summary, conversation: conversation, onActivity: activity) : nil
-                let output = try await ConfiguredModelService.shared.respond(
-                    purpose: .summary,
+                try await run.prepare(.daily, question: question, history: context, pageContext: snapshot.context,
+                                      workspace: workspace, online: searchWeb)
+                run.record("汇总今日任务", "待办 \(snapshot.pending.count) 项，逾期 \(snapshot.overdue.count) 项，已完成 \(snapshot.completed.count) 项")
+                let output = try await run.respond(
                     system: TaskOverviewReply.instructions + "\n前文是今天这段对话的记忆，请承接用户明确说过的偏好与问题；本轮最新任务统计优先于历史回答，不重复执行旧请求。",
                     prompt: snapshot.context + "\n最近对话（仅用于理解问题）：\n" + context + "\n用户问题：" + (question.isEmpty ? "分析今天的任务情况，简短说明先做什么。" : question),
-                    modelDay: modelDay,
-                    conversation: conversation,
-                    webContext: webContext,
-                    onActivity: activity,
                     onProgress: { partial in
                         guard current == token, generating, revision == store.revision,
                               let index = messages.firstIndex(where: { $0.id == assistant.id }) else { return }
-                        messages[index].text = ModelReplyPreview.summaryText(in: partial)
+                        messages[index].text = partial
                         if Date().timeIntervalSince(lastProgressSaved) >= 0.5 { lastProgressSaved = Date(); persistConversation() }
                     }
                 )
@@ -233,17 +221,24 @@ struct TaskTodayView: View {
                 guard current == token, revision == store.revision,
                       let index = messages.firstIndex(where: { $0.id == assistant.id }) else { return }
                 let concise = String(message.prefix(1900))
-                messages[index].text = webContext?.appendingSources(to: concise) ?? concise
+                messages[index].text = run.web?.appendingSources(to: concise) ?? concise
                 messages[index].state = .complete; generating = false
-                completedResponseID = assistant.id
-                source = "AI · \(modelName)"
+                messages[index].analysisData = run.finish(.complete).archived
+                source = "AI · \(run.trace.model)"
                 persistConversation()
             } catch {
                 guard !Task.isCancelled, current == token, revision == store.revision,
                       let index = messages.firstIndex(where: { $0.id == assistant.id }) else { return }
+                if error is CancellationError {
+                    if input.isEmpty { input = question }
+                    cancel()
+                    return
+                }
                 failureReason = error.localizedDescription
                 let localReply = TaskOverviewReply.failure(question: question, reason: error.localizedDescription, overview: snapshot)
                 messages[index].text = localReply
+                if question.isEmpty { run.record("生成本机摘要", "模型不可用，使用本机任务统计") }
+                messages[index].analysisData = run.finish(question.isEmpty ? .local : .failed).archived
                 messages[index].state = question.isEmpty ? .complete : .failed
                 generating = false; fallback = question.isEmpty
                 source = question.isEmpty ? "固定摘要 · AI 暂不可用" : "AI 调用失败"

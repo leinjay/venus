@@ -285,6 +285,7 @@ struct TaskMessage: Codable, Identifiable, Equatable {
     var date: Date? = Date()
     var state: TaskMessageState?
     var images: [TaskImage]?
+    var analysisData: Data?
 }
 
 struct TaskConversation: Codable, Identifiable {

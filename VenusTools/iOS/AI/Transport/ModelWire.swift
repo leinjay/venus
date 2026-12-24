@@ -483,6 +483,19 @@ struct ModelStreamDecoder {
 
 /// Extract only a top-level JSON message; never show raw attributes, protocol or reasoning.
 enum ModelReplyPreview {
+    /// Plain Markdown responses (recording analysis and web-only search).
+    /// Streaming prefixes must not expose a partial thinking block.
+    static func publicText(in output: String) -> String {
+        var body = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        while !body.isEmpty {
+            if "<think>".hasPrefix(body) { return "" }
+            guard body.hasPrefix("<think>") else { return body }
+            guard let end = body.range(of: "</think>") else { return "" }
+            body = String(body[end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
+    }
+
     /// Summary chat may return ordinary prose even when JSON was requested.
     /// Keep task-editing proposals on the strict JSON path in TaskAI.
     static func summaryText(in output: String) -> String {

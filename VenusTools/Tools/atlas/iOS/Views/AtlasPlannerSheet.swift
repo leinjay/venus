@@ -11,6 +11,7 @@ struct AtlasPlannerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var focused: Bool
+    @Environment(\.assistantWorkspace) private var workspace
     @State private var follow = true
     @State private var includesLocation = false
 
@@ -21,12 +22,9 @@ struct AtlasPlannerSheet: View {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         if planner.messages.isEmpty { introduction }
                         ForEach(planner.messages) { message in
-                            ChatMessageCard(text: message.text, isUser: message.isUser, generating: message.state == .receiving,
-                                            activity: planner.phase) {
+                            ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
+                                            trace: message.state == .receiving ? planner.agent?.trace : message.trace) {
                                 if let web = message.web { AtlasWebSources(reply: web) }
-                                if message.state == .receiving, let query = planner.mapQuery {
-                                    Label(query, systemImage: "map").font(.footnote).foregroundStyle(AppTheme.pine)
-                                }
                                 if !message.places.isEmpty { placeMatches(message.places) }
                                 if let route = message.route { routeCard(route) }
                             }
@@ -39,6 +37,9 @@ struct AtlasPlannerSheet: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(DragGesture().onChanged { _ in follow = false })
+                .onPreferenceChange(ChatStreamHeightKey.self) { _ in
+                    if follow, planner.isGenerating, let id = planner.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
+                }
                 .onChange(of: planner.messages.last?.id, initial: true) { _, id in
                     if follow, let id { proxy.scrollTo(id, anchor: .bottom) }
                 }
@@ -50,7 +51,7 @@ struct AtlasPlannerSheet: View {
                         ChatJumpToLatestButton { follow = true; proxy.scrollTo(id, anchor: .top) }
                     }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+                .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(planner.agent) }
             }
             .background(AppTheme.canvas.ignoresSafeArea())
             .navigationTitle("AI 地图助手")
@@ -103,32 +104,19 @@ struct AtlasPlannerSheet: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ConversationModelControl(purpose: .routePlanning, conversation: planner.conversation)
-                .disabled(planner.isGenerating)
+        let text = planner.input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ChatComposer(purpose: .routePlanning, conversation: planner.conversation, draftText: $planner.input,
+                            online: $planner.webEnabled, generating: planner.isGenerating,
+                            canSend: planner.isGenerating || (!text.isEmpty && planner.input.count <= 2000 && !(includesLocation && store.isLocating)),
+                            optionsDisabled: planner.isGenerating, onSend: sendOrStop) {
             locationControl
-            HStack(alignment: .bottom, spacing: 5) {
-                ChatWebSearchButton(enabled: $planner.webEnabled, purpose: .routePlanning, conversation: planner.conversation)
-                    .disabled(planner.isGenerating)
-                ChatComposerField(placeholder: "找地点、问地址，或规划路线…", text: $planner.input, focused: $focused)
-                    .disabled(planner.isGenerating)
-                ChatSendButton(generating: planner.isGenerating, compact: true, action: sendOrStop)
-                    .disabled(!planner.isGenerating && (planner.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                                                       planner.input.count > 2000 || (includesLocation && store.isLocating)))
-            }
-            .padding(3)
-            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 25))
-            .overlay { RoundedRectangle(cornerRadius: 25).strokeBorder(AppTheme.line).allowsHitTesting(false) }
-            if planner.webEnabled || planner.input.count > 2000 {
-                Text(planner.input.count > 2000 ? "每条消息最多 2,000 字" : "联网已开启 · 本轮会查询网页")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(AppTheme.pineDark)
-                    .padding(.horizontal, 8)
-            }
+        } actions: { EmptyView() } input: {
+            ChatComposerField(placeholder: "找地点、问地址，或规划路线…", text: $planner.input, focused: $focused,
+                              voiceEnabled: !planner.isGenerating)
+                .disabled(planner.isGenerating)
         }
         .frame(maxWidth: 680)
         .frame(maxWidth: .infinity)
-        .chatComposerSurface()
     }
 
     private var locationControl: some View {
@@ -166,7 +154,7 @@ struct AtlasPlannerSheet: View {
             follow = true
             focused = false
             planner.send(context: AtlasPlannerContext(selected: place, current: currentLocation,
-                                                      viewport: mapCenter))
+                                                      viewport: mapCenter), workspace: workspace)
         }
     }
 

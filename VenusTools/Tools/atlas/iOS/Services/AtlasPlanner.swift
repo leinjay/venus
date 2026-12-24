@@ -42,6 +42,7 @@ final class AtlasPlanner: ObservableObject {
         var route: AtlasRoute?
         var web: ModelWebReply?
         var places: [Match] = []
+        var trace: AssistantTrace?
     }
 
     private struct Plan: Decodable {
@@ -97,8 +98,7 @@ final class AtlasPlanner: ObservableObject {
     @Published var input = ""
     @Published var webEnabled = false
     @Published private(set) var messages: [Message] = []
-    @Published private(set) var phase = ModelResponsePhase.waiting
-    @Published private(set) var mapQuery: String?
+    @Published private(set) var agent: ConversationRun?
     private var request: Task<Void, Never>?
     private var questionInFlight = ""
     private var nextPlaceNumber = 1
@@ -115,11 +115,10 @@ final class AtlasPlanner: ObservableObject {
     func stop() {
         request?.cancel()
         request = nil
-        mapQuery = nil
         fail("已停止规划。", state: .stopped)
     }
 
-    func send(context: AtlasPlannerContext) {
+    func send(context: AtlasPlannerContext, workspace: AssistantWorkspace?) {
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isGenerating, !question.isEmpty, question.count <= 2000 else { return }
         let retry = messages.count >= 2 && messages.last?.state != .complete && messages[messages.count - 2].text == question
@@ -147,38 +146,30 @@ final class AtlasPlanner: ObservableObject {
 
         questionInFlight = question
         input = ""
-        phase = .waiting
+        let run = ConversationRun(.routePlanning, conversation)
+        agent = run
         messages.append(Message(isUser: true, text: question))
         let assistant = Message(isUser: false, text: "", state: .receiving)
         messages.append(assistant)
 
         request = Task { [weak self] in
             guard let self else { return }
-            let activity: @MainActor @Sendable (ModelResponsePhase) -> Void = { [weak self] phase in
-                guard let self, self.isCurrent(assistant.id) else { return }
-                self.phase = phase
-            }
             do {
-                let model = try ModelRegistry.shared.resolve(.routePlanning, on: AliyunModelRotation.localDay(),
-                                                              conversation: conversation)
-                let service = ConfiguredModelService.shared
-                var webContext: ModelWebReply?
-                if research {
-                    webContext = try await service.research(query: question, purpose: .routePlanning, conversation: conversation,
-                                                           expectedFingerprint: model.fingerprint, onActivity: activity)
-                    guard isCurrent(assistant.id), let index = messages.indices.last else { return }
-                    messages[index].web = webContext
-                }
-                try Task.checkCancellation()
+                try await run.prepare(.atlas, question: question, history: prior,
+                                      pageContext: lastRoute == nil ? "" : "上次实际站点 \(previousRoute)",
+                                      workspace: workspace, online: research)
+                guard isCurrent(assistant.id), let index = messages.indices.last else { return }
+                messages[index].web = run.web
+                run.record("核对地图范围", context.current == nil ? "未附加设备定位" : "本轮已附加当前位置")
                 var hits = recent
-                let (proposal, found) = try await reply(prompt: prompt, context: context, hits: &hits, web: webContext,
-                                                        fingerprint: model.fingerprint, assistantID: assistant.id, activity: activity)
+                let (proposal, found) = try await reply(prompt: prompt, context: context, hits: &hits,
+                                                        assistantID: assistant.id, run: run)
                 let text = String((proposal.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(1800))
                 guard !text.isEmpty else { throw ModelFailure("模型没有返回路线说明，请重试。") }
                 var route: AtlasRoute?
                 if let plan = proposal.plan {
-                    activity(.validating)
-                    route = try await Self.resolve(plan, context: context, hits: hits)
+                    route = try await Self.resolve(plan, context: context, hits: hits, run: run)
+                    if let route { run.record("规划路线", route.metrics) }
                     route?.note = text
                 }
                 try Task.checkCancellation()
@@ -190,11 +181,11 @@ final class AtlasPlanner: ObservableObject {
                 messages[index].places = Array(ids.compactMap { id in
                     added.insert(id).inserted ? hits.first { $0.id == id } : nil
                 }.prefix(6))
+                messages[index].trace = run.finish(.complete)
                 messages[index].state = .complete
                 request = nil
             } catch {
                 guard isCurrent(assistant.id) else { return }
-                mapQuery = nil
                 if error is CancellationError {
                     fail("已停止规划。", state: .stopped)
                 } else if error is DecodingError {
@@ -207,24 +198,19 @@ final class AtlasPlanner: ObservableObject {
         }
     }
 
-    private func reply(prompt: String, context: AtlasPlannerContext, hits: inout [Match], web: ModelWebReply?,
-                       fingerprint: String, assistantID: UUID,
-                       activity: @escaping @MainActor @Sendable (ModelResponsePhase) -> Void) async throws -> (Proposal, [String]) {
+    private func reply(prompt: String, context: AtlasPlannerContext, hits: inout [Match],
+                       assistantID: UUID, run: ConversationRun) async throws -> (Proposal, [String]) {
         let limit = 3
         var log: [String] = []
         var found: [String] = []
         var usedQueries = Set<String>()
         for turn in 0...limit {
             let suffix = turn == limit ? "\n地图工具调用已达上限。请根据已有结果完成回答。" : ""
-            let output = try await ConfiguredModelService.shared.respond(
-                purpose: .routePlanning, system: Self.instructions + suffix,
-                prompt: prompt + log.joined(), conversation: conversation,
-                expectedFingerprint: fingerprint, webContext: web, onActivity: activity,
-                onProgress: { [weak self] text in
-                    let visible = ModelReplyPreview.message(in: text)
-                    guard !visible.isEmpty, let self, self.isCurrent(assistantID), let index = self.messages.indices.last else { return }
-                    self.messages[index].text = visible
-                })
+            let output = try await run.respond(system: Self.instructions + suffix, prompt: prompt + log.joined(),
+                                               onProgress: { [weak self] visible in
+                guard let self, self.isCurrent(assistantID), let index = self.messages.indices.last else { return }
+                self.messages[index].text = visible
+            })
             try Task.checkCancellation()
             let object = try TaskAI.parseObject(output)
             let proposal = try JSONDecoder().decode(Proposal.self, from: JSONSerialization.data(withJSONObject: object))
@@ -237,7 +223,11 @@ final class AtlasPlanner: ObservableObject {
             if query.count > 160 || !usedQueries.insert(signature).inserted {
                 result = "查询过长或已执行过。请调整查询或使用已有结果。"
             } else if let anchor = context.place(for: lookup.anchor) {
-                mapQuery = query.isEmpty ? "正在查询地址" : "正在搜索「\(query)」"
+                let title = query.isEmpty ? "查询地址" : "搜索地图"
+                let area = lookup.anchor == .current ? "当前位置" : anchor.name
+                let detail = query.isEmpty ? "查询\(area)的地址" : "在\(area)周边搜索「\(query)」"
+                try await run.require(title: title, symbol: "map",
+                                      detail: "\(detail)\n使用 Apple 地图，将候选地点、地址和坐标发给所选模型。")
                 do {
                     let places: [AtlasPlace]
                     if query.isEmpty {
@@ -261,13 +251,14 @@ final class AtlasPlanner: ObservableObject {
                         if let index = hits.firstIndex(where: { $0.id == match.id }) { hits[index] = match }
                         else { hits.append(match) }
                     }
+                    run.record(title, "\(detail)，找到 \(matches.count) 个结果")
                     found.append(contentsOf: matches.map(\.id))
                     result = matches.isEmpty ? "地图没有匹配结果。" : Self.json(matches.map(PlaceData.init))
                 } catch {
                     try Task.checkCancellation()
+                    run.record(title, "地图服务暂不可用", failed: true)
                     result = "地图服务此时无法返回该查询，请依据已有结果。"
                 }
-                mapQuery = nil
             } else {
                 result = lookup.anchor == .current ? "设备当前位置未分享。请提示用户点「使用当前位置」。" : "当前没有独立地图选点，可查询地图视野中心。"
             }
@@ -286,11 +277,12 @@ final class AtlasPlanner: ObservableObject {
     private func fail(_ text: String, state: TaskMessageState) {
         guard isGenerating, let index = messages.indices.last else { return }
         messages[index].text = text
+        messages[index].trace = agent?.finish(state == .stopped ? .stopped : .failed)
         messages[index].state = state
         if input.isEmpty { input = questionInFlight }
     }
 
-    private static func resolve(_ plan: Plan, context: AtlasPlannerContext, hits: [Match]) async throws -> AtlasRoute {
+    private static func resolve(_ plan: Plan, context: AtlasPlannerContext, hits: [Match], run: ConversationRun) async throws -> AtlasRoute {
         let title = String(plan.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
         let queries = plan.stops.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !title.isEmpty, (2...6).contains(queries.count), queries.allSatisfy({ !$0.isEmpty && $0.count <= 160 }) else {
@@ -301,6 +293,9 @@ final class AtlasPlanner: ObservableObject {
         resolved["@selected"] = context.selected
         resolved["@current"] = context.place(for: .current)
         resolved["@viewport"] = context.place(for: .viewport)
+        let names = queries.map { resolved[$0]?.name ?? $0 }.joined(separator: " → ")
+        try await run.require(title: "规划路线", symbol: "map",
+                              detail: "\(plan.mode.label) · \(names)\n将通过地图服务查找站点并计算路线。不会自动开始导航。")
         for query in queries {
             try Task.checkCancellation()
             let place: AtlasPlace
@@ -330,6 +325,7 @@ final class AtlasPlanner: ObservableObject {
             }
             stops.append(place)
         }
+        try run.check()
         return try await AtlasMaps.route(title: title, mode: plan.mode, stops: stops, startsAtUser: queries.first == "@current")
     }
 }

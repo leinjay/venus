@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import AIElementsUI
 
 struct ChatStreamHeightKey: PreferenceKey {
     static var defaultValue: CGFloat { 0 }
@@ -43,90 +44,223 @@ struct ChatJumpToLatestButton: View {
     }
 }
 
-private struct ChatMessageContent: View {
+struct ChatMessageCard<Footer: View>: View {
     let text: String
-    var isUser = false
-    var generating = false
-    var animate = false
-    var activity = ModelResponsePhase.waiting
-    var completed = false
-    var completionTitle = "回复已完成"
-    @State private var copiedText: String?
+    let isUser: Bool
+    var state: TaskMessageState? = nil
+    var trace: AssistantTrace?
+    var links: [Int: [AssistantDestination]] = [:]
+    var open: ((AssistantDestination) -> Void)?
+    @ViewBuilder var footer: () -> Footer
+    @State private var disclosure: Bool?
+    @State private var copied = false
+
+    private var generating: Bool { trace?.active ?? (state == .receiving) }
+    private var interrupted: Bool {
+        state == .stopped || state == .failed || trace?.state == .stopped || trace?.state == .failed
+    }
+    private var expanded: Bool { disclosure ?? (generating || interrupted) }
 
     var body: some View {
-        VStack(alignment: isUser ? .trailing : .leading, spacing: 7) {
-            if generating || completed {
-                AIResponseActivity(phase: activity, complete: completed, completionTitle: completionTitle)
-            }
+        Group {
             if isUser {
-                ChatMarkdownText(text: text, compact: true)
-            } else if !text.isEmpty || generating {
-                AIReplyText(text: text, generating: generating, animate: animate, markdown: true)
-            }
-            if !text.isEmpty && !generating {
-                Button {
-                    UIPasteboard.general.string = ChatMarkdownDocument(text).plainText
-                    copiedText = text
-                } label: {
-                    Label(copiedText == text ? "已复制" : "复制", systemImage: copiedText == text ? "checkmark" : "doc.on.doc")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.ink.opacity(0.72))
-                        .padding(.vertical, 5)
-                        .contentShape(Rectangle())
+                VStack(alignment: .trailing, spacing: 7) {
+                    if !text.isEmpty {
+                        ChatMarkdownText(text: text, compact: true).textSelection(.enabled)
+                    }
+                    footer()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("复制消息纯文本")
-                .frame(maxWidth: isUser ? nil : .infinity, alignment: .trailing)
+                .foregroundStyle(AppTheme.ink)
+                .padding(.horizontal, 15).padding(.vertical, 11)
+                .background(AppTheme.sage, in: RoundedRectangle(cornerRadius: 18))
+                .padding(.leading, 32)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .contextMenu { if !text.isEmpty { Button("复制", systemImage: "doc.on.doc", action: copy) } }
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let trace {
+                        analysis(trace)
+                    } else if generating {
+                        ProgressView("正在规划").font(.subheadline)
+                    } else if interrupted {
+                        Label(state == .stopped ? "已停止" : "未完成", systemImage: "exclamationmark.circle")
+                            .font(.subheadline).foregroundStyle(AppTheme.terracotta)
+                    }
+                    if !text.isEmpty {
+                        if !interrupted {
+                            Label(trace?.state == .local ? "本机摘要" : "结论", systemImage: "sparkles")
+                                .font(.headline).foregroundStyle(AppTheme.pine)
+                        }
+                        // AIResponse does not lay out tables; preserve the native column renderer.
+                        if text.contains("|") && text.contains("---") {
+                            ChatMarkdownText(text: text, streaming: generating)
+                        } else {
+                            AIResponse(text)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if !expanded { destinations(shortcuts) }
+                    }
+                    footer()
+                    if !text.isEmpty && !generating {
+                        HStack {
+                            if let trace, trace.state != .local { Text(trace.model).lineLimit(1) }
+                            Spacer()
+                            Button(action: copy) {
+                                Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+                                    .frame(minHeight: 32)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("复制消息纯文本")
+                            .task(id: copied) {
+                                guard copied else { return }
+                                try? await Task.sleep(for: .seconds(2))
+                                copied = false
+                            }
+                        }
+                        .font(.caption).foregroundStyle(AppTheme.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GeometryReader { geo in
+                    Color.clear.preference(key: ChatStreamHeightKey.self, value: generating ? geo.size.height : 0)
+                })
             }
         }
-        .frame(maxWidth: isUser ? nil : .infinity, alignment: .leading)
-        .background {
-            GeometryReader { geometry in
-                Color.clear.preference(key: ChatStreamHeightKey.self, value: generating ? geometry.size.height : 0)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(isUser ? "你" : "助手")
+    }
+
+    private func copy() {
+        UIPasteboard.general.string = ChatMarkdownDocument(text).plainText
+        copied = true
+    }
+
+    private func analysis(_ trace: AssistantTrace) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Button { disclosure = !expanded } label: {
+                HStack(spacing: 8) {
+                    if generating && trace.state != .waiting {
+                        ProgressView().controlSize(.small).tint(AppTheme.pine).frame(width: 20)
+                    } else {
+                        Image(systemName: "list.bullet.clipboard").frame(width: 20)
+                    }
+                    Text("分析").fontWeight(.semibold)
+                    Text(trace.status).font(.subheadline).foregroundStyle(AppTheme.secondary)
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.weight(.medium))
+                }
+                .foregroundStyle(AppTheme.pine)
+                .frame(minHeight: 32).contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "已展开" : "已折叠")
+            if expanded {
+                VStack(alignment: .leading, spacing: 13) {
+                    ForEach(Array(trace.steps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: step.failed ? "exclamationmark.circle" : "checkmark.circle.fill")
+                                .foregroundStyle(step.failed ? AppTheme.terracotta : AppTheme.pine).frame(width: 18)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(step.title).fontWeight(.medium).foregroundStyle(AppTheme.ink)
+                                if !step.summary.isEmpty { Text(step.summary) }
+                                destinations(links[index] ?? [])
+                            }
+                        }
+                    }
+                    ForEach(Array(trace.plan.enumerated()), id: \.offset) { index, title in
+                        Label(title, systemImage: index == 0 ? "circle.dotted" : "circle")
+                            .foregroundStyle(index == 0 ? AppTheme.pine : AppTheme.secondary)
+                    }
+                    if trace.steps.isEmpty && trace.plan.isEmpty {
+                        Text(generating ? (trace.state == .planning ? "正在判断需要哪些资料…" : "根据本轮问题整理答复。") : "本轮没有已完成的工具操作。")
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.secondary)
+                .padding(.leading, 18)
+                .overlay(alignment: .leading) { Rectangle().fill(AppTheme.line).frame(width: 1) }
+                .padding(.leading, 9)
+            }
+            if !trace.basis.isEmpty {
+                Text(trace.basis).font(.subheadline).lineSpacing(3).foregroundStyle(AppTheme.ink.opacity(0.75))
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private var shortcuts: [AssistantDestination] {
+        var seen = Set<UUID>()
+        return Array(links.keys.sorted(by: >).flatMap { links[$0] ?? [] }.filter { seen.insert($0.id).inserted }.prefix(3))
+    }
+
+    @ViewBuilder private func destinations(_ links: [AssistantDestination]) -> some View {
+        if !links.isEmpty, let open {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(Array(links.enumerated()), id: \.offset) { _, link in
+                        Button { open(link) } label: {
+                            Label(link.title, systemImage: link.symbol)
+                                .font(.footnote.weight(.medium)).lineLimit(1).frame(maxWidth: 200)
+                                .foregroundStyle(AppTheme.pine).padding(.horizontal, 12).padding(.vertical, 9)
+                                .background(AppTheme.surface, in: Capsule())
+                                .overlay { Capsule().strokeBorder(AppTheme.line) }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(generating)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .scrollIndicators(.hidden)
         }
     }
 }
 
-struct ChatMessageCard<Footer: View>: View {
-    let text: String
-    let isUser: Bool
-    var generating = false
-    var animate = false
-    var activity = ModelResponsePhase.waiting
-    var completed = false
-    var completionTitle = "回复已完成"
-    @ViewBuilder var footer: () -> Footer
+private struct ConversationApprovalCard: View {
+    let run: ConversationRun
+    let item: ConversationRun.Approval
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if isUser {
-                Spacer(minLength: 44)
-            } else {
-                Image(systemName: "sparkles")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.pine)
-                    .frame(width: 28, height: 28)
-                    .background(AppTheme.sage, in: Circle())
-                    .padding(.top, 4)
-                    .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 12) {
+            Label(item.title, systemImage: item.symbol)
+                .font(.headline).foregroundStyle(AppTheme.pine)
+            ViewThatFits(in: .vertical) {
+                Text(item.detail).fixedSize(horizontal: false, vertical: true)
+                ScrollView { Text(item.detail).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(height: 110)
             }
-            VStack(alignment: isUser ? .trailing : .leading, spacing: 8) {
-                if !text.isEmpty || generating || completed {
-                    ChatMessageContent(text: text, isUser: isUser, generating: generating, animate: animate,
-                                       activity: activity, completed: completed, completionTitle: completionTitle)
+            .font(.subheadline).foregroundStyle(AppTheme.ink).lineSpacing(3)
+            .frame(maxHeight: 120, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                Button { run.resolve(false, id: item.id) } label: {
+                    Text("拒绝").frame(maxWidth: .infinity)
                 }
-                footer()
+                .buttonStyle(.bordered)
+                Button { run.resolve(true, id: item.id) } label: {
+                    Text(item.writes ? "确认执行" : "允许一次").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .frame(maxWidth: isUser ? nil : .infinity, alignment: .leading)
-            .padding(12)
-            .background(isUser ? AppTheme.sage : AppTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(AppTheme.line, lineWidth: 1).allowsHitTesting(false) }
-            .overlay { AIResponseHalo(active: generating && !isUser) }
+            .controlSize(.large)
         }
-        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(isUser ? "你" : "助手")
+        .padding(16)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(AppTheme.line) }
+        .padding(.horizontal, 12).padding(.bottom, 6)
+        .tint(AppTheme.pine)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func conversationControls(_ run: ConversationRun?) -> some View {
+        if let run, let item = run.approval {
+            ConversationApprovalCard(run: run, item: item).id(item.id)
+        } else {
+            self
+        }
     }
 }
 
@@ -168,10 +302,10 @@ struct ChatIntroduction<Details: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "bubble.left.and.bubble.right")
+            Image(systemName: "sparkles")
                 .font(.system(size: 30)).foregroundStyle(AppTheme.pine)
                 .accessibilityHidden(true)
-            Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            Text(title).font(.title2.bold()).foregroundStyle(AppTheme.ink).accessibilityAddTraits(.isHeader)
             details()
         }
         .padding(.top, 24)

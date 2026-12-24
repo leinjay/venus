@@ -2,6 +2,14 @@ import XCTest
 @testable import VenusTaskCore
 
 final class TaskConversationTests: XCTestCase {
+    func testRestoresPublicAnalysisSeparatelyFromConversationText() throws {
+        let details = Data("工具结果摘要".utf8)
+        let message = TaskMessage(isUser: false, text: "一条答复", state: .complete, analysisData: details)
+        let decoded = try JSONDecoder().decode(TaskMessage.self, from: JSONEncoder().encode(message))
+        XCTAssertEqual(decoded.analysisData, details)
+        XCTAssertFalse(TaskConversationMemory.context([decoded]).contains("工具结果摘要"))
+    }
+
     func testArchivedMessageKeepsItsImagesAndLoadsOlderMessages() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

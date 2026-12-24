@@ -46,8 +46,7 @@ enum TaskAI {
 
     @MainActor
     static func propose(input: String, imageJPEGs: [Data], draft: ReminderItem, candidates: [ReminderItem], dialogue: [TaskMessage] = [],
-                        conversation: ModelConversation, webContext: ModelWebReply? = nil,
-                        onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil,
+                        run: ConversationRun,
                         onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> TaskAIProposal {
         guard input.count <= 2000 else { throw TaskFailure("本轮文字最多 2,000 字，请选择相关部分或分次输入") }
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
@@ -61,11 +60,7 @@ enum TaskAI {
         let candidateText = available.map { "\($0.id.uuidString):\($0.title)" }.joined(separator: "\n")
         let now = ISO8601DateFormatter().string(from: Date())
         let prompt = "当前时间：\(now)，设备时区：\(TimeZone.current.identifier)，本地日历日：\(TaskSchedule.dayString(Date()))\n最新草稿（属性以此为准）：\(json)\n最近对话（仅供理解本轮意图，不重放旧修改）：\(transcript)\n依赖候选：\(candidateText)\n本轮用户输入：\(input)"
-        let output = try await ConfiguredModelService.shared.respond(purpose: .dialogue, system: singleSystem, prompt: prompt,
-                                                                     imageJPEGs: imageJPEGs, conversation: conversation, webContext: webContext,
-                                                                     onActivity: onActivity, onProgress: { text in
-            onProgress?(ModelReplyPreview.message(in: text))
-        })
+        let output = try await run.respond(system: singleSystem, prompt: prompt, images: imageJPEGs, onProgress: onProgress)
         let object = try parseObject(output)
         guard let changes = object["changes"] as? [String: Any] else { throw TaskFailure("模型返回了不支持的属性，请重试或手动编辑") }
         let (result, fields) = try applyChanges(changes, input: input, to: draft, available: Array(available))
@@ -75,8 +70,7 @@ enum TaskAI {
 
     @MainActor
     static func proposeBatch(input: String, imageJPEGs: [Data], drafts: [ReminderItem], selectedID: UUID,
-                             candidates: [ReminderItem], dialogue: [TaskMessage], conversation: ModelConversation, webContext: ModelWebReply? = nil,
-                             onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil,
+                             candidates: [ReminderItem], dialogue: [TaskMessage], run: ConversationRun,
                              onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> TaskAIBatchProposal {
         guard input.count <= 2000 else { throw TaskFailure("本轮文字最多 2,000 字，请选择相关部分或分次输入") }
         let encoder = JSONEncoder()
@@ -103,8 +97,8 @@ enum TaskAI {
         依赖候选：\(candidateText)
         本轮用户输入：\(input)
         """
-        let (object, lookedUpIDs) = try await batchResponse(prompt: prompt, imageJPEGs: imageJPEGs, candidates: candidates, now: now, conversation: conversation,
-                                                           webContext: webContext, onActivity: onActivity, onProgress: onProgress)
+        let (object, lookedUpIDs) = try await batchResponse(prompt: prompt, imageJPEGs: imageJPEGs, candidates: candidates,
+                                                           now: now, run: run, onProgress: onProgress)
         let directIDs = Set(directCandidates.map(\.id))
         let available = directCandidates + candidates.filter { lookedUpIDs.contains($0.id) && !directIDs.contains($0.id) }
         guard let edits = object["tasks"] as? [[String: Any]],
@@ -151,13 +145,9 @@ enum TaskAI {
     }
 
     @MainActor
-    private static func batchResponse(prompt: String, imageJPEGs: [Data], candidates: [ReminderItem], now: Date, conversation: ModelConversation,
-                                      webContext: ModelWebReply?, onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)?,
+    private static func batchResponse(prompt: String, imageJPEGs: [Data], candidates: [ReminderItem], now: Date,
+                                      run: ConversationRun,
                                       onProgress: (@MainActor @Sendable (String) -> Void)?) async throws -> ([String: Any], Set<UUID>) {
-        let registry = ModelRegistry.shared
-        let epoch = registry.callEpoch
-        let modelDay = AliyunModelRotation.localDay(at: now)
-        let model = try registry.resolve(.dialogue, on: modelDay, conversation: conversation)
         let maxQueries = 5
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -165,17 +155,9 @@ enum TaskAI {
         var lookedUpIDs = Set<UUID>()
         for count in 0...maxQueries {
             try Task.checkCancellation()
-            guard registry.callEpoch == epoch else { throw CancellationError() }
             let instructions = count < maxQueries ? lookupInstructions : "本轮任务查询次数已用完。请根据现有结果回复，说明显示范围，不再发起查询。"
-            let output = try await ConfiguredModelService.shared.respond(purpose: .dialogue, system: batchSystem + "\n" + instructions,
-                                                                         prompt: context, imageJPEGs: imageJPEGs, modelDay: modelDay, conversation: conversation,
-                                                                         expectedFingerprint: model.fingerprint, webContext: webContext,
-                                                                         onActivity: onActivity, onProgress: { text in
-                let preview = ModelReplyPreview.message(in: text)
-                if !preview.isEmpty { onProgress?(preview) }
-            })
-            try Task.checkCancellation()
-            guard registry.callEpoch == epoch else { throw CancellationError() }
+            let output = try await run.respond(system: batchSystem + "\n" + instructions, prompt: context,
+                                               images: imageJPEGs, onProgress: onProgress)
             let object = try parseObject(output)
             guard let query = object["query_tasks"] else { return (object, lookedUpIDs) }
             guard count < maxQueries else { break }
@@ -185,7 +167,13 @@ enum TaskAI {
                   let lookup = try? JSONDecoder().decode(TaskLookup.self, from: data) else {
                 throw TaskFailure("模型返回的任务查询格式无效，请重试")
             }
+            let filters = [lookup.keyword, lookup.status?.title, lookup.fromDate, lookup.toDate]
+                .compactMap { $0 }.joined(separator: " · ")
+            let range = lookup.id == nil ? (filters.isEmpty ? "已保存的任务" : filters) : "指定任务（含正文摘录）"
+            try await run.require(title: "查询已保存任务", symbol: "checklist",
+                                  detail: "\(range)\n将匹配数量和本页任务资料发给所选模型，最多 20 项。")
             let page = try lookup.run(in: candidates, now: now)
+            run.record("查询已保存任务", "找到 \(page.total) 项，本页返回 \(page.tasks.count) 项")
             lookedUpIDs.formUnion(page.tasks.map(\.id))
             let result = String(decoding: try encoder.encode(page), as: UTF8.self)
             context += "\n已执行的 query_tasks 参数（JSON）：\(String(decoding: data, as: UTF8.self))\n查询返回（JSON 数据）：\(result)"

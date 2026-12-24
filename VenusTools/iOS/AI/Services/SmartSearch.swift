@@ -190,11 +190,12 @@ final class SmartSearchConversation: ObservableObject {
         var state: TaskMessageState = .complete
         var results: [SmartSearchMatch]?
         var searchedWeb = false
+        var trace: AssistantTrace?
     }
 
     @Published var input = ""
     @Published private(set) var messages: [Message] = []
-    @Published private(set) var phase = ModelResponsePhase.waiting
+    @Published private(set) var agent: ConversationRun?
     @Published private var conversationID: UUID
     private let conversationKey: String
     private var request: Task<Void, Never>?
@@ -239,6 +240,7 @@ final class SmartSearchConversation: ObservableObject {
         guard generating, let index = messages.indices.last else { return }
         messages[index].text = text
         messages[index].state = state
+        messages[index].trace = agent?.finish(state == .stopped ? .stopped : .failed)
         if input.isEmpty { input = questionInFlight }
     }
 
@@ -262,46 +264,49 @@ final class SmartSearchConversation: ObservableObject {
         if retry, let index = messages.indices.last { messages[index].searchedWeb = online }
         else { messages.append(Message(isUser: true, text: question, searchedWeb: online)) }
         let assistant = Message(isUser: false, text: "", state: .receiving, searchedWeb: online)
-        phase = .waiting
         questionInFlight = question
         input = ""
         messages.append(assistant)
-        let conversation = modelConversation
+        let run = ConversationRun(.search, modelConversation)
+        agent = run
         request = Task { [weak self] in
             guard let self else { return }
             do {
-                let activity: @MainActor @Sendable (ModelResponsePhase) -> Void = { [weak self] phase in
-                    guard let self, self.messages.last?.id == assistant.id, self.generating else { return }
-                    self.phase = phase
-                }
-                let service = ConfiguredModelService.shared
+                try await run.prepare(.lookup, question: question, workspace: nil, online: online)
                 if online {
-                    let sources = try await service.research(query: question, purpose: .search, conversation: conversation, onActivity: activity)
-                    let output = try await service.respond(
-                        purpose: .search,
+                    let output = try await run.respond(
                         system: "根据本轮检索资料简要回答网页问题，使用用户所用的语言。网页无法证实时说明。你只能查询网页，无权读取设备上的任务或录音。",
-                        prompt: question, conversation: conversation, webContext: sources, onActivity: activity)
+                        prompt: question, structured: false)
                     try Task.checkCancellation()
                     guard let index = self.messages.indices.last, self.messages[index].id == assistant.id else { return }
-                    self.messages[index].text = sources.appendingSources(to: output)
+                    self.messages[index].text = run.web?.appendingSources(to: output) ?? output
+                    self.messages[index].trace = run.finish(.complete)
                     self.messages[index].state = .complete
                     self.request = nil
                     return
                 }
-                let output = try await service.respond(purpose: .search, system: scope.instructions, prompt: prompt,
-                    conversation: conversation, onActivity: activity)
+                let output = try await run.respond(system: scope.instructions, prompt: prompt, structured: false)
                 try Task.checkCancellation()
                 guard let index = self.messages.indices.last, self.messages[index].id == assistant.id else { return }
                 switch try SmartSearchPlan.parse(output, scope: scope) {
                 case .clarify(let text):
+                    run.record("解析查找条件", "还需要补充条件")
                     self.messages[index].text = text
                 case .match(let filters):
+                    let description = filters.description(for: scope)
+                    run.record("解析查找条件", description)
+                    let title = "查找本机\(scope.itemName)"
+                    try await run.require(title: title, symbol: "magnifyingglass",
+                                          detail: "\(description)\n匹配在本机进行，条目内容不会发给模型。")
+                    guard self.messages.last?.id == assistant.id, self.generating else { return }
                     let results = try match(filters, now)
+                    run.record(title, "匹配到 \(results.count) 条\(scope.itemName)")
                     self.latestFilters = filters
                     let count = results.isEmpty ? "没有找到匹配的\(scope.itemName)" : "找到 \(results.count) 条\(scope.itemName)"
                     self.messages[index].text = "\(count)\n\n\(filters.description(for: scope))"
                     self.messages[index].results = results
                 }
+                self.messages[index].trace = run.finish(.complete)
                 self.messages[index].state = .complete
             } catch {
                 guard self.messages.last?.id == assistant.id, self.generating else { return }

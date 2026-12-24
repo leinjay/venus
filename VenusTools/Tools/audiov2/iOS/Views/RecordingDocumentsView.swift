@@ -325,10 +325,14 @@ struct RecordingDocumentsView: View {
                                          example: "写一份可以发给参会人的简明纪要，单列决定和后续行动。",
                                          applyTitle: "导出此版本 · \(format.title)",
                                          modelConversation: .recordingDocument(recordingID), dialogue: $dialogue,
-                                         generate: { guidance, progress in
+                                         planningMaterial: {
+                                             try validate(selection)
+                                             return "\(selection.title)\n\(selection.modelMaterials)"
+                                         },
+                                         generate: { guidance, run in
                                              try validate(selection)
                                              let reply = try await RecordingDocumentDraft.generate(for: selection, guidance: guidance,
-                                                                                                    onActivity: progress)
+                                                                                                    run: run)
                                              try validate(selection)
                                              return reply
                                          }, onApply: { draft in

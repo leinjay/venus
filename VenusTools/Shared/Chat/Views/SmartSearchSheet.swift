@@ -62,8 +62,9 @@ struct SmartSearchSheet: View {
                         LazyVStack(alignment: .leading, spacing: 18) {
                             if conversation.messages.isEmpty { introduction }
                             ForEach(conversation.messages) { message in
-                                ChatMessageCard(text: message.text, isUser: message.isUser, generating: message.state == .receiving,
-                                                activity: conversation.phase) {
+                                ChatMessageCard(text: message.state == .receiving && message.searchedWeb ? (conversation.agent?.preview ?? "") : message.text,
+                                                isUser: message.isUser, state: message.state,
+                                                trace: message.state == .receiving ? conversation.agent?.trace : message.trace) {
                                     if let results = message.results, !results.isEmpty {
                                         SmartSearchResultList(results: results, onOpen: onOpen)
                                     }
@@ -81,6 +82,9 @@ struct SmartSearchSheet: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
+                .onPreferenceChange(ChatStreamHeightKey.self) { _ in
+                    if followReply && conversation.generating { proxy.scrollTo("smart-search-bottom", anchor: .bottom) }
+                }
                 .onChange(of: conversation.messages.last?.id) { _, _ in
                     if followReply { proxy.scrollTo("smart-search-bottom", anchor: .bottom) }
                 }
@@ -95,7 +99,7 @@ struct SmartSearchSheet: View {
                         }
                     }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+                .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(conversation.agent) }
             }
             .background(AppTheme.canvas.ignoresSafeArea())
             .navigationTitle(scope.title)

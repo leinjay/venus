@@ -2,6 +2,14 @@ import XCTest
 @testable import VenusModelCore
 
 final class ModelConversationTests: XCTestCase {
+    func testPlainChatStreamingHidesThinkingAndRetainsMarkdown() {
+        for value in ["<", "<thi", "<think>", "<think>隐藏", "<think>隐藏</think><th"] {
+            XCTAssertEqual(ModelReplyPreview.publicText(in: value), "")
+        }
+        XCTAssertEqual(ModelReplyPreview.publicText(in: "<think>隐藏</think>\n**结论**"), "**结论**")
+        XCTAssertEqual(ModelReplyPreview.publicText(in: "**加粗**\n\n- 一"), "**加粗**\n\n- 一")
+    }
+
     func testSummaryAcceptsProseAndJSONWithoutShowingReasoningOrAttributes() throws {
         XCTAssertEqual(ModelReplyPreview.summaryText(in: "先休息一会儿，"), "先休息一会儿，")
         XCTAssertEqual(try ModelReplyPreview.finishedSummary(in: "  先休息一会儿，再处理出门的事。  "), "先休息一会儿，再处理出门的事。")

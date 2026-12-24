@@ -66,7 +66,8 @@ struct TaskEditorView: View {
     @State private var analysis: Task<Void, Never>?
     @State private var requestID = UUID()
     @State private var processing = false
-    @State private var responsePhase = ModelResponsePhase.waiting
+    @State private var agent: ConversationRun?
+    @Environment(\.assistantWorkspace) private var workspace
     @State private var completedResponseID: UUID?
     @State private var appliedFields: [TaskField] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -157,7 +158,16 @@ struct TaskEditorView: View {
 
     private var editorContent: some View {
         VStack(spacing: 0) {
-            if processing && draft.tab == 1 { HStack { ProgressView(); Text("正在回复，可继续编辑属性"); Spacer(); Button("停止", action: cancelAnalysis) }.font(.caption).padding(.horizontal).padding(.bottom, 8) }
+            if processing && draft.tab == 1 {
+                HStack {
+                    ProgressView()
+                    Text("正在回复，可继续编辑属性")
+                    Spacer()
+                    Button("停止", action: cancelAnalysis)
+                }
+                .font(.caption).padding(.horizontal).padding(.bottom, 8)
+                .conversationControls(agent)
+            }
             if draft.tab == 0 { conversation } else { form }
         }
         .background(AppTheme.canvas.ignoresSafeArea())
@@ -403,15 +413,13 @@ struct TaskEditorView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer.background { GeometryReader { geometry in Color.clear.preference(key: TaskPageSwipeExclusions.self, value: [geometry.frame(in: .global)]) } } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(agent).background { GeometryReader { geometry in Color.clear.preference(key: TaskPageSwipeExclusions.self, value: [geometry.frame(in: .global)]) } } }
         }
     }
 
     private func messageRow(_ message: TaskMessage) -> some View {
-        ChatMessageCard(text: message.text, isUser: message.isUser, generating: message.state == .receiving,
-                        animate: !message.isUser && message.state == .complete && message.id == draft.messages.last?.id,
-                        activity: responsePhase, completed: message.id == completedResponseID,
-                        completionTitle: appliedFields.isEmpty ? "已整理好" : "已同步到任务草稿") {
+        ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
+                        trace: message.state == .receiving ? agent?.trace : AssistantTrace.restore(message.analysisData)) {
             if let images = message.images, !images.isEmpty { imageThumbnails(images) }
             if message.id == completedResponseID && !appliedFields.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -922,7 +930,11 @@ struct TaskEditorView: View {
     }
     private func cancelAnalysis() {
         requestID = UUID(); analysis?.cancel(); analysis = nil
-        if processing, let id = assistantID, let index = draft.messages.firstIndex(where: { $0.id == id }) { draft.messages[index].state = .stopped }
+        if processing, let id = assistantID, let index = draft.messages.firstIndex(where: { $0.id == id }) {
+            draft.messages[index].state = .stopped
+            draft.messages[index].analysisData = agent?.finish(.stopped).archived
+        }
+        agent = nil
         restoreSentMessage()
         processing = false; assistantID = nil; sentMessage = nil
     }
@@ -1095,7 +1107,7 @@ struct TaskEditorView: View {
         do { imageJPEGs = try images.map { try Data(contentsOf: store.imageURL($0), options: .mappedIfSafe) } }
         catch { self.error = "无法读取待发送的图片，请重新选择。"; return }
         cancelAnalysis(); inputFocused = false; processing = true; followReply = true
-        responsePhase = .waiting; completedResponseID = nil; appliedFields = []
+        completedResponseID = nil; appliedFields = []
         let originalDraft = draft
         let conversation = modelConversation
         let searchWeb = webSearchEnabled && !input.isEmpty
@@ -1111,32 +1123,32 @@ struct TaskEditorView: View {
             processing = false; assistantID = nil; sentMessage = nil
             return
         }
+        let run = ConversationRun(.dialogue, conversation)
+        agent = run
         analysis = Task {
             do {
-                let activity: @MainActor @Sendable (ModelResponsePhase) -> Void = { phase in
-                    guard token == requestID, processing else { return }
-                    responsePhase = phase
-                }
                 let progress: @MainActor @Sendable (String) -> Void = { text in
                     guard token == requestID, processing, let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) else { return }
                     draft.messages[index].text = text
                     if Date().timeIntervalSince(lastProgressSaved) >= 0.5 { lastProgressSaved = Date(); persistDraft() }
                 }
-                let webContext = searchWeb ? try await ConfiguredModelService.shared.research(
-                    query: input, purpose: .dialogue, conversation: conversation, onActivity: activity) : nil
+                try await run.prepare(.taskDraft(batch: batch != nil), question: input,
+                                      history: TaskConversationMemory.context(dialogue),
+                                      pageContext: [base.title, base.summary].joined(separator: "\n"),
+                                      workspace: workspace, online: searchWeb, images: imageJPEGs)
+                run.record("读取任务草稿", "本轮有 \(batch?.count ?? 1) 条草稿、\(images.count) 张图片")
                 let message: String
                 if let batch {
                     let proposal = try await TaskAI.proposeBatch(input: input, imageJPEGs: imageJPEGs, drafts: batch, selectedID: base.id,
-                                                                 candidates: store.reminders, dialogue: dialogue, conversation: conversation,
-                                                                 webContext: webContext, onActivity: activity, onProgress: progress)
+                                                                 candidates: store.reminders, dialogue: dialogue,
+                                                                 run: run, onProgress: progress)
                     try Task.checkCancellation()
                     guard token == requestID else { return }
                     let keptEdits = draft.mergeTasks(proposal.tasks, from: batch)
                     message = proposal.message + (keptEdits ? "\n已保留你在等待回复时对草稿的编辑。" : "")
                 } else {
                     let proposal = try await TaskAI.propose(input: input, imageJPEGs: imageJPEGs, draft: base, candidates: store.reminders,
-                                                            dialogue: dialogue, conversation: conversation, webContext: webContext,
-                                                            onActivity: activity, onProgress: progress)
+                                                            dialogue: dialogue, run: run, onProgress: progress)
                     try Task.checkCancellation()
                     guard token == requestID else { return }
                     var changed = draft.task; conflicts = []; conflictingTask = proposal.task
@@ -1148,9 +1160,16 @@ struct TaskEditorView: View {
                     appliedFields = TaskField.allCases.filter { proposal.fields.contains($0) && !conflicts.contains($0) && $0.value(base) != $0.value(changed) }
                     message = proposal.message + (conflicts.isEmpty ? "" : "\n有些属性同时被修改，我保留了你的值，请在下方核对建议。")
                 }
+                if let batch {
+                    let changed = batch != draft.tasks
+                    run.record("核对草稿", changed ? "当前有 \(draft.tasks.count) 条草稿，等待手动保存" : "草稿没有变化")
+                } else {
+                    run.record("核对任务属性", "已更新 \(appliedFields.count) 项草稿属性，\(conflicts.count) 项冲突")
+                }
                 completedResponseID = assistant.id
                 if let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) {
-                    draft.messages[index].text = webContext?.appendingSources(to: message) ?? message
+                    draft.messages[index].text = run.web?.appendingSources(to: message) ?? message
+                    draft.messages[index].analysisData = run.finish(.complete).archived
                     draft.messages[index].state = .complete
                 }
                 processing = false; assistantID = nil; sentMessage = nil; persistDraft()
@@ -1158,6 +1177,7 @@ struct TaskEditorView: View {
                 guard token == requestID else { return }; processing = false
                 if let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) {
                     draft.messages[index].state = error is CancellationError ? .stopped : .failed
+                    draft.messages[index].analysisData = run.finish(error is CancellationError ? .stopped : .failed).archived
                     let prefix = draft.messages[index].text.isEmpty ? "" : draft.messages[index].text + "\n\n"
                     draft.messages[index].text = prefix + (error is CancellationError ? "本轮已停止。" : error.localizedDescription)
                 }

@@ -10,6 +10,7 @@ struct RecordingAnalysisMessage: Codable, Equatable, Identifiable {
     var role: RecordingAnalysisRole
     var text: String
     var createdAt: Date = .now
+    var analysisData: Data?
 }
 
 struct RecordingAnalysisArchive: Codable, Equatable, Identifiable {

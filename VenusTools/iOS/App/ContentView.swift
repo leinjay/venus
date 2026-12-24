@@ -117,6 +117,7 @@ struct ContentView: View {
                 .presentationDragIndicator(.visible)
         }
         .environmentObject(navigation)
+        .environment(\.assistantWorkspace, AssistantWorkspace(tasks: reminderStore, recordings: recordingStore, atlas: atlas))
         .onAppear { reminderStore.updateWatchRecordingTargets(recordingStore.watchRecordingTargets) }
         .task(id: scenePhase) {
             if scenePhase == .active { await ModelRegistry.shared.monitorGPTProxy() }

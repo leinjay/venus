@@ -247,19 +247,24 @@ struct RecordingMeetingView: View {
         .accessibilityHint("打开会议成果生成对话")
     }
 
+    private func dialogueSource() throws -> VoiceRecording {
+        guard let live = store.recording(item.id), store.canUseTranscription(for: live),
+              dialogueSourceDigest == MeetingExtraction.digest(live.analysisContext) else {
+            throw ModelFailure("录音转写已更新，请重新打开成果对话。")
+        }
+        return live
+    }
+
     private var generationDrawer: some View {
         RecordingGenerationDrawer(title: "成果对话",
                                   sourceDescription: "用当前录音的转写整理议题、结论和任务。可以先看草稿，再应用到成果页。",
                                   example: "聚焦已经确认的结论，按议题整理，并单列下一步。",
                                   applyTitle: "应用到成果",
                                   modelConversation: .meeting(item.id), dialogue: $dialogue,
-                                  generate: { guidance, progress in
-                                      guard let live = store.recording(item.id), store.canUseTranscription(for: live),
-                                            dialogueSourceDigest == MeetingExtraction.digest(live.analysisContext) else {
-                                          throw ModelFailure("录音转写已更新，请重新打开成果对话。")
-                                      }
-                                      return try await MeetingExtraction.generate(for: live, replacing: extraction,
-                                                                                  guidance: guidance, onActivity: progress)
+                                  planningMaterial: { try dialogueSource().analysisContext },
+                                  generate: { guidance, run in
+                                      try await MeetingExtraction.generate(for: dialogueSource(), replacing: extraction,
+                                                                           guidance: guidance, run: run)
                                   }, onApply: { draft in try save(draft) }) { draft in
             VStack(alignment: .leading, spacing: 8) {
                 if let topic = draft.topic { Text(topic).font(.headline) }

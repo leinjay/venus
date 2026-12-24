@@ -161,8 +161,10 @@
 		C64000000000000000000014 /* PerspectiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000004 /* PerspectiveView.swift */; };
 		C64000000000000000000015 /* PerspectiveReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000005 /* PerspectiveReaderView.swift */; };
 		988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24431F5072A08720616871E5 /* AssistantEngine.swift */; };
+		CB762B02BC9E40DD99A82755 /* AssistantTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */; };
 		E304A2DC0DAEB25B6F79FA64 /* AssistantTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */; };
 		D296B75C65239F41DA87BB6D /* AssistantSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */; };
+		79BA71C46FC24BCEAF92A344 /* ConversationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669978FA5A7642549F7E1F7F /* ConversationRun.swift */; };
 		9D4AEEB8CD28023703901FBD /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFF22EF40E37A106A20AD5EF /* AssistantView.swift */; };
 		14F8A167A60FDE23DA34565A /* VenusAssistant-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */; };
 		097CF6B30AF3F39D4333B2FB /* AIElementsUI in Frameworks */ = {isa = PBXBuildFile; productRef = 470D79337FF4FB5D23B7896A /* AIElementsUI */; };
@@ -365,8 +367,10 @@
 		C64000000000000000000005 /* PerspectiveReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveReaderView.swift; path = iOS/Views/PerspectiveReaderView.swift; sourceTree = "<group>"; };
 		C64000000000000000000006 /* requirements.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = requirements.md; sourceTree = "<group>"; };
 		24431F5072A08720616871E5 /* AssistantEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantEngine.swift; sourceTree = SOURCE_ROOT; };
+		F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantTrace.swift; sourceTree = SOURCE_ROOT; };
 		C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantTools.swift; sourceTree = SOURCE_ROOT; };
 		CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantSession.swift; sourceTree = SOURCE_ROOT; };
+		669978FA5A7642549F7E1F7F /* ConversationRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/ConversationRun.swift; sourceTree = SOURCE_ROOT; };
 		CFF22EF40E37A106A20AD5EF /* AssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantView.swift; sourceTree = SOURCE_ROOT; };
 		5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "VenusAssistant-LICENSE.txt"; path = "VenusTools/Tools/assistant/VenusAssistant-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -995,8 +999,10 @@
 			isa = PBXGroup;
 			children = (
 				24431F5072A08720616871E5 /* AssistantEngine.swift */,
+				F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */,
 				C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */,
 				CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */,
+				669978FA5A7642549F7E1F7F /* ConversationRun.swift */,
 				CFF22EF40E37A106A20AD5EF /* AssistantView.swift */,
 				5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */,
 			);
@@ -1211,8 +1217,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */,
+				CB762B02BC9E40DD99A82755 /* AssistantTrace.swift in Sources */,
 				E304A2DC0DAEB25B6F79FA64 /* AssistantTools.swift in Sources */,
 				D296B75C65239F41DA87BB6D /* AssistantSession.swift in Sources */,
+				79BA71C46FC24BCEAF92A344 /* ConversationRun.swift in Sources */,
 				9D4AEEB8CD28023703901FBD /* AssistantView.swift in Sources */,
 				1E1C78911282AA8F60B76FD1 /* TaskConversationMemory.swift in Sources */,
 				F23902A00F6D69DA9451BEBD /* TaskConversationArchive.swift in Sources */,
