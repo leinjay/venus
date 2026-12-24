@@ -205,6 +205,9 @@ struct WebSearchSettingsView: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink { AliyunSettingsView() } label: {
+                    LabeledContent("百炼原生联网", value: registry.hasAliyunWebSearch ? "已配置" : registry.hasAliyunKey ? "当前地址不支持" : "待配置")
+                }
                 LabeledContent("Tavily", value: registry.hasWebSearchKey ? "API Key 已保存" : "可选")
                 NavigationLink { GPTSettingsView() } label: {
                     LabeledContent("GPT 联网", value: registry.gptWebSearchConfiguration() == nil ? "待配置" : "可用")
@@ -219,7 +222,7 @@ struct WebSearchSettingsView: View {
                     Button("移除 API Key", role: .destructive) { removing = true }
                 }
             } footer: {
-                Text("开启联网后，应用会优先用 Tavily 检索网页。未配置 Tavily 时，可用已配置的 GPT 检索。检索服务只接收本轮搜索文字，答复仍由当前选中的对话模型生成。")
+                Text("选择支持原生联网的百炼模型后，应用优先用百炼检索。其他情况优先用 Tavily，再用已配置的 GPT。检索服务只接收本轮搜索文字，答复由当前对话模型生成。")
             }
             Section {
                 Link("获取 Tavily API Key", destination: URL(string: "https://app.tavily.com/")!)

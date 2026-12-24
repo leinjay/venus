@@ -69,7 +69,10 @@ struct AtlasPlannerSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .onDisappear { planner.stop() }
+        .onDisappear {
+            planner.stop()
+            planner.webEnabled = false
+        }
         .onChange(of: scenePhase) { _, phase in if phase == .background { planner.stop() } }
     }
 

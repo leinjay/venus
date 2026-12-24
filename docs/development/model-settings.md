@@ -19,7 +19,8 @@
 
 - 「设置 → GPT → 代理订阅」管理地址、地区、各节点延迟和 VPN 额度。手动保存的地址写入 Keychain；安装包预填值来自私有构建资源。前台每 30 秒测速，当前节点失效或达到其他可用节点平均延迟的两倍时切到最快可用节点。
 - 「设置 → GPT → GPT」管理 OpenAI Key、通用请求参数、固定短消息测试及 API 限流。请求数、响应 Token 与项目 Token 分别保存响应头的上限、余量和重置时间，按发起请求的模型保留最近一次采集值。账户余额从 OpenAI 平台查看。
-- 「设置 → 阿里云」使用内置凭据，提供请求参数、固定短消息测试和用量。对话按会话保存模型和推理程度，默认每日轮换阿里云模型。代理可用时由 OpenAI 的模型列表填充 GPT 对话候选。
+- 「设置 → 阿里云」只需填写百炼北京地域的 API Key。页面另提供请求参数、固定短消息测试和用量。对话按会话保存模型和推理程度，默认每日轮换阿里云模型。代理可用时由 OpenAI 的模型列表填充 GPT 对话候选。
+- 对话的地球按钮默认关闭。选中 Qwen4-Max、Qwen3.8-Max 或 Qwen3.8-Flash 且百炼检索可用时，开启后用当前模型检索。其他情况优先使用已配置的 Tavily，其次使用可联网的 GPT。检索只发送本轮搜索文字，当前模型根据网页材料继续回答。切换检索服务时需重新开启联网。「设置 → 联网搜索」显示检索服务的可用状态。 [百炼联网搜索](https://help.aliyun.com/zh/model-studio/web-search)
 - 旧博查配置、引用及专属凭据在升级时清理。
 
 ## 代码位置
@@ -53,7 +54,7 @@
 
 任务新建/编辑的文字对话、智能查找、今日概览及今日总结问答改用阿里云百炼。任务新建/编辑和智能查找从输入栏左侧的圆点菜单选择模型或查看用量，今日概览在输入栏上方提供这两个入口。对话与总结独立绑定，查找跟随对话。新安装及首次升级默认 Qwen3.8-Flash；只迁移一次，此后保留分别选择的模型，不修改录音工具绑定或旧配置凭据。
 
-候选按用户提供图片顺序展示，均使用 CSV 中 `openAiCompatible` 的业务空间地址及同一个内置 API Key：
+以下候选模型共用「设置 → 阿里云」保存的密钥。
 
 | 显示名称 | API 模型 ID |
 | --- | --- |
@@ -66,15 +67,17 @@
 | Qwen3.7-Flash | `qwen3.7-flash` |
 | DeepSeek（阿里直供） | `deepseek-v4.1-flash` |
 
-以上 ID 已使用所供 API Key 调用 `/models` 核对。文字请求使用流式回复和 `stream_options.include_usage`，Qwen 关闭额外思考以降低任务延迟；云端总超时 120 秒。内置配置只读，不显示密钥编辑页，凭据只能用于匹配的内置配置及地址。
+以上 ID 已使用所供 API Key 调用 `/models` 核对。文字请求默认使用流式回复和 `stream_options.include_usage`，Qwen 默认关闭额外思考以降低任务延迟，云端总超时 120 秒。
 
-每次 iPhone 构建运行 `scripts/prepare_aliyun_models.py`：优先读取 `ALIYUN_API_KEY` / `ALIYUN_BASE_URL`，否则使用 `ALIYUN_API_KEY_CSV` 指定文件或相邻 `../aliyunModel/aliyun-apikey.csv`、`~/aliyunModel/aliyun-apikey.csv`。当前实际来源为 `/Users/mulinzi/code/aliyunModel/aliyun-apikey.csv`。生成的 `AliyunCredentials.plist` 随 iPhone 安装包内置，手机无需另行导入；该私人文件被 Git 忽略，密钥不写入日志、配置 JSON 或 Watch 资源。没有源 CSV 时可复用已生成的本地文件；明确指定的文件缺失时会失败，避免误用旧凭据。
+旧版将 `../aliyunModel/aliyun-apikey.csv` 中的配置写入 `VenusTools/iOS/Resources/AliyunCredentials.plist`。现在本地和 GitHub Actions 构建都不读取旧文件或注入百炼密钥。从该版本升级时，只需在手机上保存一次原 CSV 的 `apiKey`。
 
-GitHub Actions 使用仓库 Secret `ALIYUN_API_KEY` 启用阿里云模型，可选 `ALIYUN_BASE_URL` 用于指定同地域的业务空间地址。未提供地址时使用官方北京地域兼容入口。没有配置密钥时，Actions 仍可打包，包中的阿里云模型处于未配置状态；正常的本机构建仍要求有效配置。
+首次保存或更换密钥时，应用自动使用北京地域的 `https://dashscope.aliyuncs.com/compatible-mode/v1`，语音转写使用同一主机的 `/api/v1`。[阿里云接入地址说明](https://help.aliyun.com/zh/model-studio/base-url)列出了地域和计费方案的限制。已在手机上保存的业务空间地址和密钥继续配对使用，重复保存同一密钥不会更改其绑定。
+
+百炼对话、联网搜索、短语音输入和录音转写共用设备钥匙串中的密钥。百炼账户在 `models-v1.json` 中只保存接口地址和凭据标识。更换或移除密钥会使旧的对话请求和连接测试失效，保留模型选择和请求参数。语音转写在每次请求前后检查凭据标识，一旦变更就停止后续请求并丢弃过期响应。未配置时，调用会提示前往「设置 → 阿里云」。
 
 余量卡片明确显示“需在阿里云控制台查看”，详情打开北京地域免费额度页面，不虚构百分比或总额度。[官方鉴权文档](https://help.aliyun.com/zh/model-studio/cli/installation)说明 `usage free` 需要控制台登录，普通 API Key 不能直接查询账户免费余量。卡片另显示此设备从模型响应 `usage` 实际累计的输入、输出和总 Token；该值按业务空间及模型区分、跨启动保存，不代表账户余额，中断或未返回 usage 的请求可能漏计。免费额度及有效期以[控制台](https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota)为准。
 
-新增回归覆盖候选及稳定 ID、两个用途的一次性迁移与独立持久化、凭据目标校验、SSE 尾部 usage 包和缺失/异常计数、CSV 打包及错误输入不泄露密钥。
+回归测试覆盖候选及稳定 ID、旧配置兼容、密钥与地址校验、替换密钥后拒绝旧配置、SSE 尾部 usage 包和缺失或异常计数。打包检查会拒绝含旧版凭据文件的 App。
 
 ### 流式动效
 

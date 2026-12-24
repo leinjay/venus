@@ -243,6 +243,9 @@ private struct GPTParametersSection: View {
 
 struct AliyunSettingsView: View {
     @ObservedObject private var registry = ModelRegistry.shared
+    @State private var keyInput = ""
+    @State private var keyError: String?
+    @State private var removingKey = false
     @State private var draft = ModelRegistry.shared.aliyunRequestOptions
     @State private var usageModelID: UUID?
     @State private var result: ModelTestResult?
@@ -252,12 +255,28 @@ struct AliyunSettingsView: View {
     private var defaultModel: ModelConfiguration { registry.dailyAliyunConfiguration() }
 
     var body: some View {
+        let hasKey = registry.hasAliyunKey
         Form {
-            Section("阿里云百炼") {
-                LabeledContent("API Key", value: registry.hasBundledAliyunKey ? "使用内置密钥" : "安装包未包含密钥")
-                LabeledContent("今日默认模型", value: defaultModel.modelID)
+            Section {
+                LabeledContent("密钥", value: hasKey ? "已保存" : "未设置")
+                SecureField(hasKey ? "输入新的 API Key" : "输入 API Key", text: $keyInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("保存 API Key") { updateKey(remove: false) }
+                    .disabled(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if hasKey {
+                    Button("移除 API Key", role: .destructive) { removingKey = true }
+                }
+                if let keyError { Text(keyError).foregroundStyle(.red) }
+            } header: {
+                Text("阿里云百炼 API Key")
+            } footer: {
+                Text("请使用百炼北京地域的 API Key。密钥保存在本机钥匙串，供对话、联网搜索和语音转写共用。")
             }
+            .disabled(testTask != nil)
+            .onChange(of: keyInput) { _, _ in keyError = nil; result = nil }
             Section("请求参数") {
+                LabeledContent("今日默认模型", value: defaultModel.modelID)
                 RequestParameterFields(stream: $draft.stream, maxTokens: $draft.maxTokens, timeout: $draft.timeoutSeconds)
                     .disabled(testTask != nil)
                 Button("保存参数", action: save).disabled(draft == registry.aliyunRequestOptions || testTask != nil)
@@ -272,9 +291,11 @@ struct AliyunSettingsView: View {
                         Button("取消") { testTask.cancel() }.buttonStyle(.borderless)
                     }
                 } else {
-                    Button("测试阿里云", action: test).disabled(!registry.hasBundledAliyunKey)
+                    Button("测试阿里云", action: test).disabled(!hasKey || !keyInput.isEmpty)
                 }
                 if let result { ModelConnectionResult(result: result) }
+            } footer: {
+                Text("使用已保存的 API Key，向今日默认模型发送一条固定测试消息。")
             }
             Section("模型用量") {
                 Picker("模型", selection: $usageModelID) {
@@ -284,10 +305,27 @@ struct AliyunSettingsView: View {
                 AliyunUsageCard(configuration: registry.configuration(usageModelID) ?? defaultModel)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("阿里云")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("移除阿里云 API Key？", isPresented: $removingKey, titleVisibility: .visible) {
+            Button("移除", role: .destructive) { updateKey(remove: true) }
+        } message: {
+            Text("重新配置前，百炼对话、联网搜索和语音转写将不可用。")
+        }
         .onChange(of: draft) { _, _ in result = nil; error = nil }
+        .onChange(of: defaultModel.fingerprint) { _, _ in testTask?.cancel(); result = nil }
         .onDisappear { testTask?.cancel() }
+    }
+
+    private func updateKey(remove: Bool) {
+        do {
+            if remove { try registry.removeAliyunKey() }
+            else { try registry.saveAliyunKey(keyInput) }
+            keyInput = ""
+            keyError = nil
+            result = nil
+        } catch { keyError = error.localizedDescription }
     }
 
     private func save() {
@@ -298,9 +336,8 @@ struct AliyunSettingsView: View {
     }
 
     private func test() {
-        guard let model = AliyunModels.model(defaultModel.id) else { return }
         result = nil
-        let snapshot = AliyunModels.configuration(for: model, options: draft)
+        let snapshot = registry.dailyAliyunConfiguration(options: draft)
         testTask = Task {
             defer { testTask = nil }
             let status = await ModelConnectionResult.test(snapshot)

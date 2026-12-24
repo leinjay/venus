@@ -62,6 +62,7 @@ enum AtlasRoutingSettings {
 }
 
 enum ModelWebSearchProvider: Equatable {
+    case aliyun(ModelConfiguration)
     case tavily
     case gpt(ModelConfiguration, shared: Bool)
 
@@ -124,7 +125,7 @@ final class ModelRegistry: ObservableObject {
     private let file: URL
     private var writable = true
     var configurations: [ModelConfiguration] {
-        AliyunModels.models.map { AliyunModels.configuration(for: $0, options: aliyunRequestOptions) } + [gptConfiguration]
+        aliyunConfigurations + [gptConfiguration]
             + data.configurations.filter { $0.id != GPTModel.id && !AliyunModels.contains($0.id) && $0.execution != .onDevice && $0.textCapable && $0.modelID.lowercased().contains("deepseek") }.sorted { $0.createdAt < $1.createdAt }
     }
     var gptConfiguration: ModelConfiguration {
@@ -146,7 +147,15 @@ final class ModelRegistry: ObservableObject {
     var hasGPTKey: Bool { (try? credential(gptConfiguration))?.key.isEmpty == false }
     var availableGPTModels: [String] { gptProxySnapshot?.activeNode == nil ? [] : gptModels }
     var aliyunRequestOptions: AliyunRequestOptions { data.aliyunRequestOptions ?? AliyunRequestOptions() }
-    var hasBundledAliyunKey: Bool { (try? AliyunModels.bundledKey()) != nil }
+    var aliyunBaseURL: String { data.aliyunAccount?.baseURL ?? AliyunModels.defaultBaseURL }
+    var aliyunCredentialID: UUID? { data.aliyunAccount?.credentialID }
+    var hasAliyunKey: Bool { (try? aliyunCredentials()) != nil }
+    private var aliyunConfigurations: [ModelConfiguration] {
+        AliyunModels.models.map { AliyunModels.configuration(for: $0, options: aliyunRequestOptions, account: data.aliyunAccount) }
+    }
+    var hasAliyunWebSearch: Bool {
+        hasAliyunKey && aliyunConfigurations.contains(where: ModelWire.supportsAliyunWebSearch)
+    }
 
     private init() {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Settings", isDirectory: true)
@@ -215,10 +224,11 @@ final class ModelRegistry: ObservableObject {
     func manualTextModel(_ purpose: ModelPurpose) -> UUID? {
         data.manualTextModelID(for: purpose, on: modelDay)
     }
-    func dailyAliyunConfiguration(on day: Int? = nil, effort: ModelReasoningEffort? = nil) -> ModelConfiguration {
+    func dailyAliyunConfiguration(on day: Int? = nil, effort: ModelReasoningEffort? = nil,
+                                  options: AliyunRequestOptions? = nil) -> ModelConfiguration {
         let model = data.aliyunRotation.map { $0.rotatingModelID(on: day ?? modelDay) }.flatMap(AliyunModels.model) ?? AliyunModels.models[0]
         let supportedEffort = effort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
-        return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: supportedEffort)
+        return AliyunModels.configuration(for: model, options: options ?? aliyunRequestOptions, effort: supportedEffort, account: data.aliyunAccount)
     }
 
     func savedModel(for conversation: ModelConversation?) -> ConversationModelSelection? {
@@ -268,7 +278,7 @@ final class ModelRegistry: ObservableObject {
     private func configuration(for selection: ConversationModelSelection) -> ModelConfiguration {
         if let model = selection.providerID.flatMap(AliyunModels.model) {
             let effort = selection.reasoningEffort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
-            return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: effort)
+            return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: effort, account: data.aliyunAccount)
         }
         let model = availableGPTModel(for: selection.gptModelID) ?? GPTModel.testModelID
         return gptConfiguration(for: model, effort: selection.reasoningEffort)
@@ -289,6 +299,7 @@ final class ModelRegistry: ObservableObject {
     }
 
     func webSearchProvider(for selected: ModelConfiguration?) -> ModelWebSearchProvider? {
+        if let selected, ModelWire.supportsAliyunWebSearch(selected), hasAliyunKey { return .aliyun(selected) }
         if hasWebSearchKey { return .tavily }
         guard let selected, selected.textCapable,
               let config = gptWebSearchConfiguration(preferred: selected) else { return nil }
@@ -322,7 +333,7 @@ final class ModelRegistry: ObservableObject {
             config.execution = .thirdParty
             config.adapter = .transcription
             config.modelID = purpose == .transcription ? AliyunRecordingTranscription.shortModel : AliyunRecordingTranscription.model
-            config.baseURL = AliyunModels.baseURL
+            config.baseURL = aliyunBaseURL
             config.textCapable = false
             return config
         }
@@ -339,9 +350,44 @@ final class ModelRegistry: ObservableObject {
         return config
     }
 
+    func aliyunCredentials() throws -> (baseURL: URL, key: String, id: UUID) {
+        guard let account = data.aliyunAccount, let url = AliyunModels.compatibleURL(account.baseURL),
+              let credential = try ModelKeychain.read(account.keychainReference), !credential.key.isEmpty else {
+            throw ModelFailure("请在「设置 → 阿里云」中保存百炼 API Key")
+        }
+        return (url, credential.key, account.credentialID)
+    }
+
+    func saveAliyunKey(_ input: String) throws {
+        let key = try AliyunModels.validatedKey(input)
+        if let saved = data.aliyunAccount, try ModelKeychain.read(saved.keychainReference)?.key == key { return }
+        let account = AliyunModels.Account()
+        try ModelKeychain.write(ModelCredential(key: key), reference: account.keychainReference)
+        do { try updateAliyunAccount(account) }
+        catch {
+            ModelKeychain.delete(account.keychainReference)
+            throw error
+        }
+    }
+
+    func removeAliyunKey() throws {
+        try updateAliyunAccount(nil)
+    }
+
+    private func updateAliyunAccount(_ account: AliyunModels.Account?) throws {
+        let previous = data.aliyunAccount
+        guard previous != account else { return }
+        var next = data
+        next.aliyunAccount = account
+        try write(next)
+        data = next
+        callEpoch += 1
+        if let previous { ModelKeychain.delete(previous.keychainReference) }
+    }
+
     func saveAliyunOptions(_ options: AliyunRequestOptions) throws {
         guard options != aliyunRequestOptions else { return }
-        try ModelValidation.validate(AliyunModels.configuration(for: AliyunModels.models[0], options: options), among: [])
+        try ModelValidation.validate(dailyAliyunConfiguration(options: options), among: [])
         var next = data
         next.aliyunRequestOptions = options
         try write(next)
@@ -500,15 +546,21 @@ final class ModelRegistry: ObservableObject {
         }
     }
     func credential(_ configuration: ModelConfiguration) throws -> ModelCredential? {
-        if let key = try AliyunModels.key(for: configuration) { return ModelCredential(key: key) }
+        if AliyunModels.contains(configuration.id) {
+            try AliyunModels.validateDestination(configuration, account: data.aliyunAccount)
+            return try ModelCredential(key: aliyunCredentials().key)
+        }
+        if configuration.credentialRef?.hasPrefix("aliyun.") == true {
+            throw ModelFailure("百炼密钥仅供阿里云内置模型使用")
+        }
         return try ModelKeychain.read(configuration.credentialRef)
     }
     func references(_ id: UUID) -> [ModelPurpose] { ModelPurpose.allCases.filter { data.bindings[$0.binding] == id } }
     func status(_ config: ModelConfiguration) -> String {
         if !config.enabled { return config.execution == .onDevice && !config.textCapable ? "尚未接入运行能力" : "已禁用" }
         if config.execution == .onDevice { return "本机模型已停用" }
+        if AliyunModels.contains(config.id) { return hasAliyunKey ? "阿里云 API Key 已保存" : "请在「设置 → 阿里云」中填写 API Key" }
         if config.requiresKey, (try? credential(config))?.key.isEmpty != false { return "请填写或导入密钥" }
-        if AliyunModels.contains(config.id) { return "已内置密钥 · 可直接使用" }
         guard let test = config.validTest else { return "未测试" }
         return test.success ? (config.adapter == .transcription ? "音频转写测试成功" : "文字测试成功") : "测试失败"
     }

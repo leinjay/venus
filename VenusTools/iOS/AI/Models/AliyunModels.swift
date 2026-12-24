@@ -47,20 +47,45 @@ enum AliyunModels {
     static let legacyDefaultID = models[2].id
     static let consoleURL = URL(string: "https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota")!
 
-    private struct BundledSettings: Decodable {
-        var apiKey: String
-        var baseURL: String
+    static let defaultBaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+    /// The settings file stores only the endpoint and a new identifier for each saved key.
+    struct Account: Codable, Equatable {
+        let baseURL: String
+        let credentialID: UUID
+
+        // Decoded accounts retain their existing Keychain binding. Newly saved keys use the shared Beijing endpoint.
+        init() {
+            baseURL = defaultBaseURL
+            credentialID = UUID()
+        }
+
+        // Bind the Keychain item to the saved host even if the settings file is edited.
+        var keychainReference: String { "aliyun.\(credentialID.uuidString).\(baseURL)" }
     }
-    private static let settings: BundledSettings? = {
-        guard let url = Bundle.main.url(forResource: "AliyunCredentials", withExtension: "plist"),
-              let bytes = try? Data(contentsOf: url) else { return nil }
-        return try? PropertyListDecoder().decode(BundledSettings.self, from: bytes)
-    }()
-    static var baseURL: String { settings?.baseURL ?? "https://dashscope.aliyuncs.com/compatible-mode/v1" }
+
+    static func compatibleURL(_ address: String) -> URL? {
+        guard let url = URLComponents(string: address), url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.port == nil || url.port == 443,
+              ["/compatible-mode/v1", "/compatible-mode/v1/"].contains(url.percentEncodedPath),
+              let host = url.host?.lowercased(),
+              host.wholeMatch(of: #/(?:dashscope(?:-[a-z0-9-]+)?|[a-z0-9-]+\.[a-z0-9-]+\.maas)\.aliyuncs\.com/#) != nil else { return nil }
+        return URL(string: "https://\(host)/compatible-mode/v1")
+    }
+
+    static func validatedKey(_ input: String) throws -> String {
+        let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, !key.contains(where: \.isWhitespace) else { throw ModelFailure("请填写有效的阿里云 API Key") }
+        try ModelValidation.validateKey(key)
+        return key
+    }
+
     static var configurations: [ModelConfiguration] {
         models.map { configuration(for: $0) }
     }
-    static func configuration(for model: Model, options: AliyunRequestOptions = .init(), effort: ModelReasoningEffort? = nil) -> ModelConfiguration {
+    static func configuration(for model: Model, options: AliyunRequestOptions = .init(), effort: ModelReasoningEffort? = nil,
+                              account: Account? = nil) -> ModelConfiguration {
         var config = ModelConfiguration()
         config.id = model.id
         config.name = "阿里云 · " + model.title
@@ -68,7 +93,8 @@ enum AliyunModels {
         config.adapter = .openAI
         config.provider = "阿里云百炼"
         config.modelID = model.code
-        config.baseURL = baseURL
+        config.baseURL = account?.baseURL ?? defaultBaseURL
+        config.credentialRef = account?.credentialID.uuidString
         config.requiresKey = true
         config.timeoutSeconds = options.timeoutSeconds
         config.generation.stream = options.stream || (model.code.hasPrefix("qwen") && effort != nil && effort != ModelReasoningEffort.none)
@@ -88,22 +114,14 @@ enum AliyunModels {
     static func rotationBinding(for purpose: ModelPurpose) -> String {
         (purpose == .recordingSummary ? ModelPurpose.dialogue : purpose).binding
     }
-    static func key(for config: ModelConfiguration) throws -> String? {
-        guard let model = model(config.id) else { return nil }
-        // Never forward a bundled credential to a user-edited destination.
+    static func validateDestination(_ config: ModelConfiguration, account: Account?) throws {
+        guard let model = model(config.id) else { throw ModelFailure("请选择阿里云内置模型") }
         let options = AliyunRequestOptions(stream: config.generation.stream, maxTokens: config.generation.maxTokens,
                                           timeoutSeconds: config.timeoutSeconds)
-        let expected = configuration(for: model, options: options, effort: config.generation.reasoningEffort)
+        let expected = configuration(for: model, options: options, effort: config.generation.reasoningEffort, account: account)
         guard expected.fingerprint == config.fingerprint else {
             throw ModelFailure("阿里云内置模型配置不匹配，请重新选择模型")
         }
-        return try bundledKey()
-    }
-    static func bundledKey() throws -> String {
-        guard let key = settings?.apiKey, !key.isEmpty else {
-            throw ModelFailure("安装包未包含阿里云密钥，请重新构建安装包")
-        }
-        return key
     }
 }
 
@@ -198,6 +216,7 @@ struct ModelSettingsData: Codable {
     var aliyunTaskModelsVersion: Int?
     var aliyunRotation: AliyunModelRotation?
     var gptProxy: GPTProxySettings?
+    var aliyunAccount: AliyunModels.Account?
     var aliyunRequestOptions: AliyunRequestOptions?
     var conversationModels: [String: ConversationModelSelection]?
 

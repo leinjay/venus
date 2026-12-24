@@ -17,13 +17,15 @@
 3. 点击 Run 运行 iPhone 应用。
 4. 若要预览 Apple Watch 端，在 Xcode 中选择配对的 Watch Simulator；先运行 iPhone 应用以同步演示提醒。
 
-项目使用 SwiftUI 和 WatchConnectivity，目标为 iOS 17 与 watchOS 10。构建前通过 `ALIYUN_API_KEY`、`ALIYUN_API_KEY_CSV` 或现有的百炼 CSV 配置凭据。iPhone 构建会打包百炼配置，识别模型运行在云端。真机运行需配置 Apple 开发者签名。
+项目使用 SwiftUI 和 WatchConnectivity，目标为 iOS 17 与 watchOS 10。构建无需配置百炼密钥，真机运行需配置 Apple 开发者签名。
+
+打开「设置 → 阿里云」，只需输入百炼北京地域的 API Key 并点「保存 API Key」。可点「测试阿里云」检查连接。应用自动使用[北京地域的 DashScope 通用接口](https://help.aliyun.com/zh/model-studio/base-url)。从内置密钥的旧版升级时，只需填写原 CSV 的 `apiKey`。密钥保存在本机钥匙串，供百炼对话、联网搜索、语音输入和录音转写共用。可在同一页更换或移除密钥、调整请求参数和查看用量。
 
 「设置 → 账户」支持 Apple 登录，登录状态与授权姓名保存在当前设备的钥匙串。启用时，使用支持 Sign in with Apple 的开发者团队为 Venus App ID 开通该能力，并将 VenusTools 目标的 `VENUS_SIGN_IN_WITH_APPLE` 设为 `YES` 后重新签名。该设置默认为 `NO`，供个人团队签名安装。 [Apple 签名配置](https://developer.apple.com/help/account/capabilities/about-sign-in-with-apple/)
 
 「设置 → GPT」分为「代理订阅」和「GPT」。订阅地址的构建预填值来自本机私有文件 `VenusTools/iOS/Resources/GPTCustomProxySubscription.txt` 或 GitHub Actions 的 `GPT_PROXY_SUBSCRIPTION_URL` Secret。手机上保存的地址优先，下次打开仍可编辑。日本、美国、新加坡和德国都可以作为候选。App 在前台每 30 秒检查节点延迟，当前节点失效或延迟达到其他可用节点平均值的两倍时会切换。
 
-GPT 标签管理 API Key、流式回复、输出上限、超时和测试。代理可用时，对话从该 Key 的 OpenAI 模型列表中选择可用于对话的 GPT 模型，并按型号显示推理程度。API 限额按模型显示最近一次响应报告的余量和重置时间，账户余额可从账单页查看。「设置 → 阿里云」可调整百炼请求参数并用内置 Key 测试。VPN 流量和到期时间来自订阅服务。
+GPT 标签管理 API Key、流式回复、输出上限、超时和测试。代理可用时，对话从该 Key 的 OpenAI 模型列表中选择可用于对话的 GPT 模型，并按型号显示推理程度。API 限额按模型显示最近一次响应报告的余量和重置时间，账户余额可从账单页查看。VPN 流量和到期时间来自订阅服务。
 
 若当前没有 Mac，也可在浏览器中直接打开 Preview/index.html 查看并交互浏览四个 iPhone 页面。
 

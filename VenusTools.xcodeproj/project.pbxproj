@@ -32,7 +32,6 @@
 		F10000000000000000000003 /* AudioShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000011 /* AudioShareViewController.swift */; };
 		F10000000000000000000004 /* AudioShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F10000000000000000000012 /* AudioShare.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		BF2000000000000000000001 /* AliyunModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000001 /* AliyunModels.swift */; };
-		BF2000000000000000000002 /* Resources/AliyunCredentials.plist in Resources */ = {isa = PBXBuildFile; fileRef = AF2000000000000000000002 /* AliyunCredentials.plist */; };
 		BFE100000000000000000001 /* ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFE100000000000000000002 /* ChatMarkdown.swift */; };
 		F81B00110000000000000001 /* ChatFileText.swift in Sources */ = {isa = PBXBuildFile; fileRef = F81B00110000000000000002 /* ChatFileText.swift */; };
 		B10000000000000000000001 /* VenusToolsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* VenusToolsApp.swift */; };
@@ -241,7 +240,6 @@
 		F10000000000000000000013 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F10000000000000000000014 /* VenusAudioGroup.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VenusAudioGroup.entitlements; sourceTree = "<group>"; };
 		AF2000000000000000000001 /* AliyunModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/AI/Models/AliyunModels.swift; sourceTree = SOURCE_ROOT; };
-		AF2000000000000000000002 /* AliyunCredentials.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = VenusTools/iOS/Resources/AliyunCredentials.plist; sourceTree = SOURCE_ROOT; };
 		BFE100000000000000000002 /* ChatMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Core/ChatMarkdown.swift; sourceTree = SOURCE_ROOT; };
 		F81B00110000000000000002 /* ChatFileText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Core/ChatFileText.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000001 /* VenusToolsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/App/VenusToolsApp.swift; sourceTree = SOURCE_ROOT; };
@@ -904,7 +902,6 @@
 		4E97ED358CAC4BAD83522FF4 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				AF2000000000000000000002 /* AliyunCredentials.plist */,
 				A93000000000000000000001 /* Assets.xcassets */,
 				F706ED5607A2CB6E13A6E868 /* README.md */,
 				A92000000000000000000001 /* transcription-probe.wav */,
@@ -986,7 +983,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = D10000000000000000000002 /* Build configuration list for PBXNativeTarget "VenusTools" */;
 			buildPhases = (
-				EF2000000000000000000001 /* Prepare Aliyun Settings */,
 				E10000000000000000000001 /* Sources */,
 				E10000000000000000000002 /* Frameworks */,
 				E10000000000000000000003 /* Resources */,
@@ -1118,7 +1114,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				BF2000000000000000000002 /* Resources/AliyunCredentials.plist in Resources */,
 				C65000000000000000000024 /* eviltransform-LICENSE.txt in Resources */,
 				C65000000000000000000023 /* Ferrostar-LICENSE.txt in Resources */,
 				C65600000000000000000008 /* AtlasLanes.sqlite in Resources */,
@@ -1145,26 +1140,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		EF2000000000000000000001 /* Prepare Aliyun Settings */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = ();
-			inputPaths = (
-				"$(SRCROOT)/scripts/prepare_aliyun_models.py",
-				"$(SRCROOT)/../aliyunModel/aliyun-apikey.csv",
-				"$(HOME)/aliyunModel/aliyun-apikey.csv",
-				"$(ALIYUN_API_KEY_CSV)",
-			);
-			name = "Prepare Aliyun Settings";
-			outputPaths = (
-				"$(SRCROOT)/VenusTools/iOS/Resources/AliyunCredentials.plist",
-				"$(SRCROOT)/VenusTools/iOS/Resources/AliyunCredentials.tmp",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "python3 \"$SRCROOT/scripts/prepare_aliyun_models.py\"";
-		};
 		ED3500000000000000000001 /* Bundle GPT Proxy Subscription */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

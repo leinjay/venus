@@ -142,15 +142,14 @@ struct AliyunRecordingTranscription {
 
     private let base: URL
     private let key: String
+    private let credentialID: UUID
     private let session: URLSession
 
     @MainActor init() throws {
-        guard let compatible = URL(string: AliyunModels.baseURL), compatible.scheme == "https",
-              compatible.host?.hasSuffix(".aliyuncs.com") == true else {
-            throw ModelFailure("百炼语音服务配置不可用。")
-        }
-        base = compatible.deletingLastPathComponent().deletingLastPathComponent().appending(path: "api/v1")
-        key = try AliyunModels.bundledKey()
+        let credentials = try ModelRegistry.shared.aliyunCredentials()
+        base = credentials.baseURL.deletingLastPathComponent().deletingLastPathComponent().appending(path: "api/v1")
+        key = credentials.key
+        credentialID = credentials.id
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 600
@@ -159,6 +158,14 @@ struct AliyunRecordingTranscription {
     }
 
     func close() { session.finishTasksAndInvalidate() }
+
+    // A long transcription can span a key change while preparing audio or polling the cloud job.
+    @MainActor private func checkAccount() throws {
+        try Task.checkCancellation()
+        guard ModelRegistry.shared.aliyunCredentialID == credentialID else {
+            throw ModelFailure("阿里云密钥已更改，请重新转写。")
+        }
+    }
 
     func submit(audio: URL, stage: @escaping @Sendable (RecordingCloudStage) -> Void) async throws -> String {
         stage(.uploading(-1))
@@ -282,7 +289,9 @@ struct AliyunRecordingTranscription {
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         let progress = UploadProgress(stage: stage)
+        try await checkAccount()
         let (responseData, response) = try await session.upload(for: request, fromFile: body, delegate: progress)
+        try await checkAccount()
         try validate(response, data: responseData, action: "上传录音")
         return "oss://" + object
     }
@@ -320,7 +329,9 @@ struct AliyunRecordingTranscription {
     }
 
     private func data(for request: URLRequest) async throws -> Data {
+        try await checkAccount()
         let (data, response) = try await session.data(for: request)
+        try await checkAccount()
         try validate(response, data: data, action: "百炼语音请求")
         return data
     }

@@ -96,7 +96,7 @@ final class ConfiguredModelService {
             }
             onActivity?(.thinking)
             return try await searchTavily(query: query, key: key)
-        case .gpt(let config, _):
+        case .aliyun(let config), .gpt(let config, _):
             var webReply: ModelWebReply?
             _ = try await respond(using: config, system: """
                 查询与本轮用户问题相关的网页。优先选择权威或官方网站，简要归纳可核对的事实并返回网页引用。
@@ -167,6 +167,7 @@ final class ConfiguredModelService {
         if !(credential?.headers.isEmpty ?? true), request.url?.scheme != "https" { throw ModelFailure("携带敏感请求头的服务必须使用 HTTPS") }
         for (name, value) in credential?.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
         let deadline = Date().addingTimeInterval(request.timeoutInterval)
+        let aliyunWebSearch = webSearch != nil && ModelWire.supportsAliyunWebSearch(config)
 
         // Advance concrete iterators at the call sites for the iOS 17 iterator API.
         @MainActor
@@ -174,7 +175,7 @@ final class ConfiguredModelService {
             if (300...399).contains(status) { return try ModelWire.response(Data(), config: config, status: status) }
             var result = Data()
             var decoder = ModelStreamDecoder(adapter: config.adapter, responses: ModelWire.usesResponses(config, webSearch: webSearch != nil),
-                                             webSearch: webSearch != nil)
+                                             webSearch: webSearch != nil, aliyunWebSearch: aliyunWebSearch)
             var responseUsage: ModelTokenUsage?
             var object: [String: Any]?
             defer { ModelRegistry.shared.recordUsage(decoder.usage ?? responseUsage, for: config) }
@@ -208,7 +209,7 @@ final class ConfiguredModelService {
             var responseConfig = config
             responseConfig.generation.stream = false
             let output = try ModelWire.response(result, config: responseConfig, status: status, webSearch: webSearch != nil)
-            if let webSearch, let object { webSearch(try ModelWire.webReply(object)) }
+            if let webSearch, let object { webSearch(try ModelWire.webReply(object, aliyun: aliyunWebSearch)) }
             onActivity?(.responding)
             onProgress?(output)
             onActivity?(.validating)

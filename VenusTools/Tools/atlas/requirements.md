@@ -32,6 +32,6 @@
 
 ## AI 联网
 
-四隅地图助手、任务对话、今日总结、录音分析、录音成果生成和智能查找都有默认关闭的联网开关。在「设置 → 联网搜索」配置 Tavily API Key 后，可用文字模型优先共享 Tavily。也可以用已配置且支持联网的 GPT 检索，由当前对话模型根据网页摘要和来源回答。网页检索服务接收本轮搜索文字。 [Tavily 检索接口](https://docs.tavily.com/documentation/api-reference/endpoint/search) [OpenAI 联网搜索](https://developers.openai.com/api/docs/guides/tools-web-search)
+四隅地图助手、任务对话、今日总结、录音分析、录音成果生成和智能查找都有默认关闭的联网开关。选择支持原生联网的百炼模型且百炼检索可用时，优先由当前模型检索。其他情况优先使用已配置的 Tavily，其次使用可联网的 GPT。网页检索服务接收本轮搜索文字，当前对话模型根据网页摘要和来源回答。 [百炼联网搜索](https://help.aliyun.com/zh/model-studio/web-search) [Tavily 检索接口](https://docs.tavily.com/documentation/api-reference/endpoint/search) [OpenAI 联网搜索](https://developers.openai.com/api/docs/guides/tools-web-search)
 
 四隅的地点搜索使用 Apple 地图。智能查找的默认模式会查询设备内的任务和录音，开启联网时查网页。

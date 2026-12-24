@@ -21,6 +21,99 @@ final class AliyunModelsTests: XCTestCase {
         XCTAssertThrowsError(try body("deepseek-v4.1-flash", effort: .medium))
     }
 
+    func testBailianWebSearchUsesResponsesForTheSelectedBuiltInModel() throws {
+        let codes = ["qwen4-max", "qwen3.8-max", "qwen3.8-flash"]
+        for code in codes {
+            let model = try XCTUnwrap(AliyunModels.models.first { $0.code == code })
+            var config = AliyunModels.configuration(for: model, options: .init(maxTokens: 750), effort: .low)
+            config.baseURL = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+            XCTAssertTrue(ModelWire.supportsAliyunWebSearch(config))
+            XCTAssertFalse(ModelWire.supportsWebSearch(config))
+            let request = try ModelWire.request(config, key: "test-key", system: "搜索规则", prompt: "查询文字", webSearch: true)
+            XCTAssertEqual(request.url?.absoluteString, config.baseURL + "/responses")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(body["model"] as? String, code)
+            XCTAssertEqual(body["tools"] as? [[String: String]], [["type": "web_search"]])
+            XCTAssertEqual(body["tool_choice"] as? String, "required")
+            XCTAssertEqual(body["store"] as? Bool, false)
+            XCTAssertEqual(body["reasoning"] as? [String: String], ["effort": "low"])
+            XCTAssertEqual(body["max_output_tokens"] as? Int, 750)
+            XCTAssertNil(body["reasoning_effort"])
+            XCTAssertNil(body["enable_search"])
+            XCTAssertNil(body["messages"])
+            let messages = try XCTUnwrap(body["input"] as? [[String: Any]])
+            XCTAssertEqual(messages.first?["content"] as? [[String: String]], [["type": "input_text", "text": "查询文字"]])
+
+            let ordinary = try ModelWire.request(config, key: "test-key", system: "系统", prompt: "文字")
+            let ordinaryBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(ordinary.httpBody)) as? [String: Any])
+            XCTAssertEqual(ordinary.url?.absoluteString, config.baseURL + "/chat/completions")
+            XCTAssertNil(ordinaryBody["tools"])
+            XCTAssertNil(ordinaryBody["enable_search"])
+        }
+    }
+
+    func testBailianWebSearchRequiresADocumentedModelAndEndpoint() throws {
+        let config = try XCTUnwrap(AliyunModels.configurations.first { $0.modelID == "qwen4-max" })
+        var unavailable = config
+        for address in [
+            "https://dashscope.aliyuncs.com.evil.test/compatible-mode/v1",
+            "https://workspace.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+            "https://workspace.cn-beijing.maas.aliyuncs.com/v1",
+            "https://workspace.cn-beijing.maas.aliyuncs.com:8443/compatible-mode/v1",
+            "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1?extra=1"
+        ] {
+            unavailable.baseURL = address
+            XCTAssertFalse(ModelWire.supportsAliyunWebSearch(unavailable), address)
+        }
+        unavailable = config
+        unavailable.id = UUID()
+        XCTAssertFalse(ModelWire.supportsAliyunWebSearch(unavailable))
+        unavailable = config
+        unavailable.modelID = "qwen3.8-max"
+        XCTAssertFalse(ModelWire.supportsAliyunWebSearch(unavailable))
+        let kimi = try XCTUnwrap(AliyunModels.configurations.first { $0.modelID == "kimi-k3" })
+        XCTAssertThrowsError(try ModelWire.request(kimi, key: "test-key", system: "系统", prompt: "文字", webSearch: true))
+    }
+
+    func testBailianWebReplyUsesOnlyValidToolSources() throws {
+        let searchCall: [String: Any] = [
+            "type": "web_search_call", "status": "completed",
+            "action": ["type": "search", "sources": [
+                ["type": "url", "url": "https://example.com/article"],
+                ["type": "url", "url": "https://example.com/article"],
+                ["type": "url", "url": "https://another.example/news", "title": " 新闻　报道 "],
+                ["type": "url", "url": "file:///private"],
+                ["type": "url", "url": "https://user:password@example.com"]
+            ]]
+        ]
+        let message: [String: Any] = ["type": "message", "role": "assistant", "content": [[
+            "type": "output_text", "text": "网页摘要",
+            "annotations": [["type": "url_citation", "url": "https://annotation.example"]]
+        ]]]
+        let reply = try ModelWire.webReply(["status": "completed", "output": [searchCall, message]], aliyun: true)
+        XCTAssertEqual(reply.text, "网页摘要")
+        XCTAssertEqual(reply.citations.map(\.url.absoluteString), ["https://example.com/article", "https://another.example/news"])
+        XCTAssertEqual(reply.citations.map(\.title), ["example.com", "新闻 报道"])
+        let emptyCall = ["type": "web_search_call", "status": "completed"]
+        XCTAssertThrowsError(try ModelWire.webReply(["status": "completed", "output": [emptyCall, message]], aliyun: true))
+        XCTAssertThrowsError(try ModelWire.webReply(["status": "incomplete", "output": [searchCall, message]], aliyun: true))
+    }
+
+    func testBailianStreamSurvivesSparseTerminalResponse() throws {
+        let items = [
+            #"{"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"type":"search","sources":[{"type":"url","url":"https://example.com/news"}]}}}"#,
+            #"{"type":"response.output_text.delta","delta":"搜索摘要"}"#,
+            #"{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":45,"output_tokens":5,"total_tokens":50}}}"#
+        ]
+        var decoder = ModelStreamDecoder(adapter: .openAI, responses: true, webSearch: true, aliyunWebSearch: true)
+        for byte in items.map({ "data: " + $0 + "\n\n" }).joined().utf8 { _ = try decoder.append(byte) }
+        XCTAssertEqual(try decoder.finish(), "搜索摘要")
+        XCTAssertEqual(decoder.webReply?.text, "搜索摘要")
+        XCTAssertEqual(decoder.webReply?.citations.map(\.url.absoluteString), ["https://example.com/news"])
+        XCTAssertEqual(decoder.usage, ModelTokenUsage(input: 45, output: 5, total: 50))
+    }
+
     func testConversationChoicesRoundTripIndependentlyAndDoNotChangeRotation() throws {
         let first = ModelConversation.task(UUID()), second = ModelConversation.task(UUID())
         let daily = ModelConversation.dailySummary("2026-11-27")
@@ -155,17 +248,83 @@ final class AliyunModelsTests: XCTestCase {
         XCTAssertEqual(rotation.modelID(for: .recordingSummary, on: day + 1), models[1].id)
     }
 
+    func testAliyunKeyAndEndpointValidation() throws {
+        XCTAssertEqual(try AliyunModels.validatedKey("  test-key\n"), "test-key")
+        for key in ["", " \n", "two keys", "bad\nheader", "bad\u{0}key", String(repeating: "x", count: 4097)] {
+            XCTAssertThrowsError(try AliyunModels.validatedKey(key))
+        }
+        let address = "https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+        XCTAssertEqual(AliyunModels.compatibleURL(address + "/")?.absoluteString, address)
+        for invalid in [
+            "", "http://dashscope.aliyuncs.com/compatible-mode/v1",
+            "https://dashscope.aliyuncs.com.evil.test/compatible-mode/v1",
+            "https://unrelated.aliyuncs.com/compatible-mode/v1",
+            "https://user:pass@dashscope.aliyuncs.com/compatible-mode/v1",
+            "https://dashscope.aliyuncs.com:8443/compatible-mode/v1",
+            address + "?key=secret", address + "#fragment", address + "/chat/completions"
+        ] {
+            XCTAssertNil(AliyunModels.compatibleURL(invalid), invalid)
+        }
+    }
+
+    func testKeyOnlyAccountUsesSharedBeijingEndpointAndKeepsExistingWorkspaceBindings() throws {
+        let account = AliyunModels.Account()
+        let model = AliyunModels.models[0]
+        let config = AliyunModels.configuration(for: model, account: account)
+        let base = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        XCTAssertEqual(config.baseURL, base)
+        let chat = try ModelWire.request(config, key: "test-key", system: "规则", prompt: "问题")
+        let search = try ModelWire.request(config, key: "test-key", system: "规则", prompt: "问题", webSearch: true)
+        XCTAssertEqual(chat.url?.absoluteString, base + "/chat/completions")
+        XCTAssertEqual(search.url?.absoluteString, base + "/responses")
+
+        let workspace = "https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+        let oldID = UUID()
+        let previous = try JSONEncoder().encode(["baseURL": workspace, "credentialID": oldID.uuidString])
+        let restored = try JSONDecoder().decode(AliyunModels.Account.self, from: previous)
+        XCTAssertEqual(restored.keychainReference, "aliyun.\(oldID.uuidString).\(workspace)")
+        XCTAssertEqual(AliyunModels.configuration(for: model, account: restored).baseURL, workspace)
+        XCTAssertThrowsError(try AliyunModels.validateDestination(config, account: restored))
+    }
+
+    func testAliyunAccountRoundTripAndKeyReplacementPreserveModelSelection() throws {
+        let model = AliyunModels.models[0]
+        let conversation = ModelConversation.task(UUID())
+        var settings = ModelSettingsData(configurations: [], bindings: [:])
+        settings.select(ConversationModelSelection(model.id), for: conversation)
+        let legacy = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
+        XCTAssertNil(legacy.aliyunAccount)
+        let account = AliyunModels.Account()
+        settings.aliyunAccount = account
+        let bytes = try JSONEncoder().encode(settings)
+        let restored = try JSONDecoder().decode(ModelSettingsData.self, from: bytes)
+        XCTAssertEqual(restored.aliyunAccount, account)
+        XCTAssertEqual(restored.selection(for: conversation), legacy.selection(for: conversation))
+        let config = AliyunModels.configuration(for: model, account: restored.aliyunAccount)
+        XCTAssertEqual(config.baseURL, AliyunModels.defaultBaseURL)
+        XCTAssertEqual(config.credentialRef, account.credentialID.uuidString)
+        try AliyunModels.validateDestination(config, account: account)
+        let replacement = AliyunModels.Account()
+        XCTAssertNotEqual(replacement.keychainReference, account.keychainReference)
+        XCTAssertNotEqual(config.fingerprint, AliyunModels.configuration(for: model, account: replacement).fingerprint)
+        XCTAssertThrowsError(try AliyunModels.validateDestination(config, account: replacement))
+        XCTAssertThrowsError(try AliyunModels.validateDestination(config, account: nil))
+    }
+
     func testBuiltinKeyRejectsChangedDestinationAndModelBeforeReadingCredential() {
-        var config = AliyunModels.configurations[0]
-        config.baseURL = "https://example.com/v1"
-        XCTAssertThrowsError(try AliyunModels.key(for: config)) { error in
+        let account = AliyunModels.Account()
+        let original = AliyunModels.configuration(for: AliyunModels.models[0], account: account)
+        var config = original
+        config.baseURL = "https://other.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+        XCTAssertThrowsError(try AliyunModels.validateDestination(config, account: account)) { error in
             XCTAssertEqual(error.localizedDescription, "阿里云内置模型配置不匹配，请重新选择模型")
         }
-        config = AliyunModels.configurations[0]
+        config = original
         config.modelID = "another-model"
-        XCTAssertThrowsError(try AliyunModels.key(for: config))
+        XCTAssertThrowsError(try AliyunModels.validateDestination(config, account: account))
+        config = original
         config.id = UUID()
-        XCTAssertNil(try AliyunModels.key(for: config))
+        XCTAssertThrowsError(try AliyunModels.validateDestination(config, account: account))
     }
 
     func testUsagePacketWithNoChoicesDoesNotPolluteStreamedReply() throws {

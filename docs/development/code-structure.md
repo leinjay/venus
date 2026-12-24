@@ -25,7 +25,7 @@ VenusTools/
       Services/                在线调用、本地推理和后台下载
     Media/                     通用音频读取与音量计算
     Settings/Views/            设置与模型管理
-    Resources/                 手机资源与百炼配置
+    Resources/                 手机图标、图片与转写测试样本
   Watch/
     App/                       手表启动与任务、录音页面组装
     Resources/                 手表图标

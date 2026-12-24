@@ -17,8 +17,6 @@ jobs:
   build:
     name: Build unsigned iOS app
     runs-on: xcode-27
-    env:
-      ALIYUN_ALLOW_MISSING: '1'
 
     steps:
       - name: Check out source
@@ -29,12 +27,6 @@ jobs:
 
       - name: Test iPhone-only packaging
         run: python3 -m unittest discover -s Tests/Packaging -v
-
-      - name: Prepare bundled Aliyun models
-        env:
-          ALIYUN_API_KEY: ${{ secrets.ALIYUN_API_KEY }}
-          ALIYUN_BASE_URL: ${{ secrets.ALIYUN_BASE_URL }}
-        run: python3 scripts/prepare_aliyun_models.py
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -70,7 +62,6 @@ jobs:
           -configuration Release
           -destination 'generic/platform=iOS'
           -derivedDataPath "$RUNNER_TEMP/DerivedData"
-          ALIYUN_ALLOW_MISSING="$ALIYUN_ALLOW_MISSING"
           CODE_SIGNING_ALLOWED=NO
           build
 
@@ -78,7 +69,7 @@ jobs:
         run: |
           APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/VenusTools.app"
           test -d "$APP_PATH"
-          test -s "$APP_PATH/AliyunCredentials.plist"
+          test -z "$(find "$APP_PATH" \( -name 'AliyunCredentials.plist' -o -name 'aliyun-apikey.csv' \) -print -quit)"
           test -d "$APP_PATH/Watch/VenusToolsWatch.app"
           test -d "$APP_PATH/PlugIns/AudioShare.appex"
           test ! -e "$APP_PATH/RecorderModels"

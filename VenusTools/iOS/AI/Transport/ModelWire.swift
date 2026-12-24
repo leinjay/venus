@@ -116,7 +116,8 @@ enum ModelWire {
     static func request(_ config: ModelConfiguration, key: String?, system: String, prompt: String,
                         imageJPEGs: [Data] = [], deadline: TimeInterval = 60, webSearch: Bool = false) throws -> URLRequest {
         try ModelValidation.validate(config, among: [])
-        if webSearch, !supportsWebSearch(config) { throw ModelFailure("请选择支持联网搜索的 GPT 模型") }
+        let aliyunWebSearch = webSearch && supportsAliyunWebSearch(config)
+        if webSearch, !aliyunWebSearch, !supportsWebSearch(config) { throw ModelFailure("请选择支持联网搜索的模型") }
         guard config.execution != .onDevice else { throw ModelFailure("本机模型不使用网络请求") }
         guard imageJPEGs.isEmpty || config.adapter == .openAI else { throw ModelFailure("此接口不支持图片消息") }
         try ModelValidation.validateKey(key ?? "")
@@ -131,11 +132,17 @@ enum ModelWire {
         case .openAI where usesResponses(config, webSearch: webSearch):
             address = root + "/responses"
             var content: [[String: Any]] = [["type": "input_text", "text": prompt]]
-            content += imageJPEGs.map { ["type": "input_image", "image_url": "data:image/jpeg;base64," + $0.base64EncodedString(), "detail": "auto"] }
+            content += imageJPEGs.map { jpeg in
+                var part = ["type": "input_image", "image_url": "data:image/jpeg;base64," + jpeg.base64EncodedString()]
+                if !aliyunWebSearch { part["detail"] = "auto" }
+                return part
+            }
             body = ["model": config.modelID, "instructions": system,
                     "input": [["role": "user", "content": content]], "stream": g.stream, "store": false]
-            if let tokens = g.maxTokens { body["max_output_tokens"] = tokens }
-            if let effort = g.reasoningEffort { body["reasoning"] = ["effort": effort.rawValue] }
+            if let tokens = g.maxTokens { body["max_output_tokens"] = aliyunWebSearch ? max(16, tokens) : tokens }
+            if let effort = g.reasoningEffort ?? (aliyunWebSearch ? ModelReasoningEffort.none : nil) {
+                body["reasoning"] = ["effort": effort.rawValue]
+            }
             if webSearch {
                 body["tools"] = [["type": "web_search"]]
                 body["tool_choice"] = "required"
@@ -236,7 +243,8 @@ enum ModelWire {
     }
 
     static func usesResponses(_ config: ModelConfiguration, webSearch: Bool = false) -> Bool {
-        config.id == GPTModel.id && (webSearch || GPTModel.usesResponses(config.modelID))
+        (config.id == GPTModel.id && (webSearch || GPTModel.usesResponses(config.modelID))) ||
+            (webSearch && supportsAliyunWebSearch(config))
     }
 
     static func supportsWebSearch(_ config: ModelConfiguration) -> Bool {
@@ -245,12 +253,30 @@ enum ModelWire {
         return !parts.contains("chat") && !parts.contains("codex")
     }
 
+    static func supportsAliyunWebSearch(_ config: ModelConfiguration) -> Bool {
+        guard config.execution == .thirdParty, config.adapter == .openAI, config.textCapable, config.requiresKey,
+              let model = AliyunModels.model(config.id), model.code == config.modelID,
+              ["qwen4-max", "qwen3.8-max", "qwen3.8-flash"].contains(model.code),
+              let host = AliyunModels.compatibleURL(config.baseURL)?.host else { return false }
+        if host == "dashscope.aliyuncs.com" { return true }
+        if host == "dashscope-intl.aliyuncs.com" { return model.code != "qwen4-max" }
+
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count == 5, !labels[0].isEmpty,
+              labels.suffix(3).elementsEqual(["maas", "aliyuncs", "com"]) else { return false }
+        let region = labels[1]
+        // Qwen4-Max is documented for Beijing and the Virginia deployment. The Qwen3.8
+        // models also support Singapore and the documented global deployments.
+        if model.code == "qwen4-max" { return ["cn-beijing", "us-east-1"].contains(region) }
+        return ["cn-beijing", "ap-southeast-1", "us-east-1", "eu-central-1", "ap-northeast-1", "cn-hongkong"].contains(region)
+    }
+
     fileprivate static func responsesContent(_ object: [String: Any]) throws -> String {
         guard object["status"] as? String == "completed" else {
             if (object["incomplete_details"] as? [String: Any])?["reason"] as? String == "max_output_tokens" {
                 throw ModelFailure("输出被截断，请增加输出上限或缩短输入")
             }
-            throw ModelFailure("OpenAI 响应未完整结束")
+            throw ModelFailure("模型响应未完整结束")
         }
         return responseTextBlocks(object).compactMap { $0["text"] as? String }.joined()
     }
@@ -261,11 +287,12 @@ enum ModelWire {
             .flatMap { $0["content"] as? [[String: Any]] ?? [] }.filter { $0["type"] as? String == "output_text" }
     }
 
-    static func webReply(_ object: [String: Any]) throws -> ModelWebReply {
-        let items = object["output"] as? [[String: Any]] ?? []
-        guard object["status"] as? String == "completed", items.contains(where: {
-            $0["type"] as? String == "web_search_call" && $0["status"] as? String == "completed"
-        }) else { throw ModelFailure("模型未完成联网搜索，请重试") }
+    static func webReply(_ object: [String: Any], aliyun: Bool = false) throws -> ModelWebReply {
+        let searchCalls = completedWebSearchCalls(in: object)
+        guard object["status"] as? String == "completed", !searchCalls.isEmpty else {
+            throw ModelFailure("模型未完成联网搜索，请重试")
+        }
+        if aliyun { return try aliyunWebReply(text: responsesContent(object), searchCalls: searchCalls) }
 
         var text = ""
         var offset = 0
@@ -284,6 +311,35 @@ enum ModelWire {
             offset += count
         }
         return ModelWebReply(text: text, citations: citations.sorted { $0.endIndex < $1.endIndex })
+    }
+
+    fileprivate static func isCompletedWebSearchCall(_ item: [String: Any]) -> Bool {
+        item["type"] as? String == "web_search_call" && item["status"] as? String == "completed"
+    }
+
+    fileprivate static func completedWebSearchCalls(in response: [String: Any]) -> [[String: Any]] {
+        (response["output"] as? [[String: Any]] ?? []).filter(isCompletedWebSearchCall)
+    }
+
+    fileprivate static func aliyunWebReply(text: String, searchCalls: [[String: Any]]) throws -> ModelWebReply {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ModelFailure("百炼未返回网页摘要，请重试")
+        }
+        let endIndex = text.unicodeScalars.count
+        var used = Set<URL>()
+        var citations: [ModelWebReply.Citation] = []
+        for call in searchCalls {
+            let action = call["action"] as? [String: Any]
+            for source in action?["sources"] as? [[String: Any]] ?? [] {
+                guard source["type"] as? String == "url", let address = source["url"] as? String,
+                      let url = webURL(address), let host = url.host, used.insert(url).inserted else { continue }
+                let title = (source["title"] as? String ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                citations.append(.init(title: title.isEmpty ? host : String(title.prefix(180)), url: url, endIndex: endIndex))
+                if citations.count == 6 { return ModelWebReply(text: text, citations: citations) }
+            }
+        }
+        guard !citations.isEmpty else { throw ModelFailure("百炼未返回可核对的网页来源，请重试") }
+        return ModelWebReply(text: text, citations: citations)
     }
 
     static func webURL(_ address: String) -> URL? {
@@ -316,7 +372,8 @@ enum ModelWire {
         }
     }
     private static func stream(_ data: Data, config: ModelConfiguration, webSearch: Bool) throws -> String {
-        var decoder = ModelStreamDecoder(adapter: config.adapter, responses: usesResponses(config, webSearch: webSearch), webSearch: webSearch)
+        var decoder = ModelStreamDecoder(adapter: config.adapter, responses: usesResponses(config, webSearch: webSearch),
+                                         webSearch: webSearch, aliyunWebSearch: webSearch && supportsAliyunWebSearch(config))
         for byte in data { _ = try decoder.append(byte) }
         return try decoder.finish()
     }
@@ -327,14 +384,17 @@ struct ModelStreamDecoder {
     let adapter: ModelAdapter
     let responses: Bool
     let webSearch: Bool
-    init(adapter: ModelAdapter, responses: Bool = false, webSearch: Bool = false) {
+    let aliyunWebSearch: Bool
+    init(adapter: ModelAdapter, responses: Bool = false, webSearch: Bool = false, aliyunWebSearch: Bool = false) {
         self.adapter = adapter
         self.responses = responses
         self.webSearch = webSearch
+        self.aliyunWebSearch = aliyunWebSearch
     }
     private var line = Data()
     private var dataLines: [String] = []
     private var byteCount = 0
+    private var aliyunSearchCalls: [[String: Any]] = []
     private(set) var text = ""
     private(set) var packets = 0
     private(set) var usage: ModelTokenUsage?
@@ -388,14 +448,26 @@ struct ModelStreamDecoder {
             if text.isEmpty, (object["item"] as? [String: Any])?["type"] as? String == "reasoning" { phase = .thinking }
         case "response.web_search_call.in_progress":
             if webSearch, text.isEmpty { phase = .thinking }
+        case "response.output_item.done" where aliyunWebSearch:
+            if let item = object["item"] as? [String: Any], ModelWire.isCompletedWebSearchCall(item) {
+                aliyunSearchCalls.append(item)
+            }
         case "response.completed", "response.incomplete", "response.failed":
-            guard let response = object["response"] as? [String: Any] else { throw ModelFailure("OpenAI 流式响应缺少结束数据") }
+            guard let response = object["response"] as? [String: Any] else { throw ModelFailure("流式响应缺少结束数据") }
             usage = ModelTokenUsage.decode(response)
-            text = try ModelWire.responsesContent(response)
-            if webSearch { webReply = try ModelWire.webReply(response) }
+            let finalText = try ModelWire.responsesContent(response)
+            if aliyunWebSearch {
+                // Bailian can send a terminal event with status and usage only.
+                if !finalText.isEmpty { text = finalText }
+                let searchCalls = ModelWire.completedWebSearchCalls(in: response) + aliyunSearchCalls
+                webReply = try ModelWire.aliyunWebReply(text: text, searchCalls: searchCalls)
+            } else {
+                text = finalText
+                if webSearch { webReply = try ModelWire.webReply(response) }
+            }
             terminated = true
         case "error":
-            throw ModelFailure("OpenAI 流式响应中断")
+            throw ModelFailure("流式响应中断")
         default: return false
         }
         packets += 1

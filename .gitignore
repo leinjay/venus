@@ -17,7 +17,7 @@ VenusTools/iOS/Resources/RecorderModels/
 .swiftpm/
 __pycache__/
 
-# Private settings are embedded in local app builds, never printed or committed.
+# Keep legacy Aliyun credentials and private GPT proxy settings out of Git.
 VenusTools/iOS/Resources/AliyunCredentials.plist
 VenusTools/iOS/Resources/AliyunCredentials.tmp
 VenusTools/iOS/Resources/GPTProxySubscription.txt

@@ -261,8 +261,18 @@ struct ChatWebSearchButton: View {
         registry.webSearchProvider(for: registry.selected(purpose, conversation: conversation))
     }
 
+    private func serviceName(for provider: ModelWebSearchProvider?) -> String? {
+        switch provider {
+        case .aliyun: return "阿里云百炼"
+        case .tavily: return "Tavily"
+        case .gpt: return "GPT"
+        case nil: return nil
+        }
+    }
+
     private var searchHint: String {
         switch provider {
+        case .aliyun: return "由当前百炼模型检索本轮问题"
         case .tavily: return "开启后将本轮检索文字发给 Tavily"
         case .gpt(_, shared: true): return "由 GPT 检索本轮问题，再由当前对话模型回答"
         case .gpt: return "开启后由当前 GPT 模型检索本轮问题"
@@ -291,16 +301,23 @@ struct ChatWebSearchButton: View {
         .accessibilityLabel("联网搜索")
         .accessibilityValue(enabled ? "已开启" : "已关闭")
         .accessibilityHint(searchHint)
-        .contextMenu { Button("联网搜索设置", systemImage: "gearshape") { showingSettings = true } }
+        .contextMenu {
+            Section(serviceName(for: provider).map { "检索服务 · \($0)" } ?? "检索服务待配置") {
+                Button("联网搜索设置", systemImage: "gearshape") { showingSettings = true }
+            }
+        }
         .onChange(of: provider) { old, new in
-            if new == nil || (new?.usesSharedGPT == true && old?.usesSharedGPT != true) { enabled = false }
+            if new == nil || serviceName(for: old) != serviceName(for: new) ||
+                (new?.usesSharedGPT == true && old?.usesSharedGPT != true) {
+                enabled = false
+            }
         }
         .sheet(isPresented: $showingSettings, onDismiss: {
             if enableAfterSetup { enableSearch() }
             enableAfterSetup = false
         }) { WebSearchSettingsSheet() }
         .alert("用 GPT 检索网页？", isPresented: $confirmingSharedGPT) {
-            Button("开启联网") { enabled = provider != nil }
+            Button("开启联网") { enabled = provider?.usesSharedGPT == true }
             Button("取消", role: .cancel) {}
         } message: {
             Text("联网时，本轮搜索问题会发给 GPT。当前对话模型会根据检索结果继续回答。")
