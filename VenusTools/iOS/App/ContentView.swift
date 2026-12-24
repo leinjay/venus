@@ -8,9 +8,11 @@ enum SettingsRoute: Hashable { case models, gpt, aliyun, storage, atlasRouting }
 final class AppNavigation: ObservableObject {
     static let atlasTab = 4
     @Published var selectedTab = 0
+    @Published var showsAssistant = false
     @Published var recordingPath: [UUID] = []
     @Published private(set) var requestedTaskID: UUID?
     @Published private(set) var requestedMapLink: TaskMapLink?
+    private var routePreview: AtlasRoute?
     @Published private(set) var sharedAudioRequestPending = false
 
     func openTask(_ id: UUID) {
@@ -23,14 +25,15 @@ final class AppNavigation: ObservableObject {
         return requestedTaskID
     }
 
-    func openAtlas(_ link: TaskMapLink) {
+    func openAtlas(_ link: TaskMapLink, preview: AtlasRoute? = nil) {
+        routePreview = preview
         requestedMapLink = link
         selectedTab = Self.atlasTab
     }
 
-    func consumeMapRequest() -> TaskMapLink? {
-        defer { requestedMapLink = nil }
-        return requestedMapLink
+    func consumeMapRequest() -> (link: TaskMapLink, preview: AtlasRoute?)? {
+        defer { requestedMapLink = nil; routePreview = nil }
+        return requestedMapLink.map { ($0, routePreview) }
     }
 
     func showSharedRecordings() {
@@ -75,6 +78,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
     @StateObject private var navigation = AppNavigation()
+    @StateObject private var assistant = AssistantSession()
     @StateObject private var reminderStore = TaskStore()
     @StateObject private var recordingStore = RecordingStore()
     @StateObject private var appleAccount = AppleAccountStore()
@@ -107,6 +111,11 @@ struct ContentView: View {
         }
         .id(skin)
         .background(KeyboardOutsideTap().allowsHitTesting(false))
+        .sheet(isPresented: $navigation.showsAssistant) {
+            AssistantView(session: assistant, tasks: reminderStore, recordings: recordingStore, atlas: atlas)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
         .environmentObject(navigation)
         .onAppear { reminderStore.updateWatchRecordingTargets(recordingStore.watchRecordingTargets) }
         .task(id: scenePhase) {

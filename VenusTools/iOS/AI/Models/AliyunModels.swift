@@ -152,6 +152,7 @@ enum ModelConversation {
     case meeting(UUID)
     case recordingDocument(UUID)
     case atlasPlanner
+    case assistant
 
     var storageKey: String {
         switch self {
@@ -162,6 +163,7 @@ enum ModelConversation {
         case .meeting(let id): return "meeting." + id.uuidString
         case .recordingDocument(let id): return "recording-document." + id.uuidString
         case .atlasPlanner: return "atlas.planner"
+        case .assistant: return "venus.assistant"
         }
     }
 }

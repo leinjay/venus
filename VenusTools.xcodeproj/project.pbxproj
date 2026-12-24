@@ -160,6 +160,13 @@
 		C64000000000000000000013 /* PerspectiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000003 /* PerspectiveStore.swift */; };
 		C64000000000000000000014 /* PerspectiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000004 /* PerspectiveView.swift */; };
 		C64000000000000000000015 /* PerspectiveReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000005 /* PerspectiveReaderView.swift */; };
+		988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24431F5072A08720616871E5 /* AssistantEngine.swift */; };
+		E304A2DC0DAEB25B6F79FA64 /* AssistantTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */; };
+		D296B75C65239F41DA87BB6D /* AssistantSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */; };
+		9D4AEEB8CD28023703901FBD /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFF22EF40E37A106A20AD5EF /* AssistantView.swift */; };
+		14F8A167A60FDE23DA34565A /* VenusAssistant-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */; };
+		097CF6B30AF3F39D4333B2FB /* AIElementsUI in Frameworks */ = {isa = PBXBuildFile; productRef = 470D79337FF4FB5D23B7896A /* AIElementsUI */; };
+		B48653D6A64C7642A02762FD /* AgentRunKit in Frameworks */ = {isa = PBXBuildFile; productRef = 04E0F6FEE41793691C2B7004 /* AgentRunKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -357,6 +364,11 @@
 		C64000000000000000000004 /* PerspectiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveView.swift; path = iOS/Views/PerspectiveView.swift; sourceTree = "<group>"; };
 		C64000000000000000000005 /* PerspectiveReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveReaderView.swift; path = iOS/Views/PerspectiveReaderView.swift; sourceTree = "<group>"; };
 		C64000000000000000000006 /* requirements.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = requirements.md; sourceTree = "<group>"; };
+		24431F5072A08720616871E5 /* AssistantEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantEngine.swift; sourceTree = SOURCE_ROOT; };
+		C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantTools.swift; sourceTree = SOURCE_ROOT; };
+		CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantSession.swift; sourceTree = SOURCE_ROOT; };
+		CFF22EF40E37A106A20AD5EF /* AssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantView.swift; sourceTree = SOURCE_ROOT; };
+		5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "VenusAssistant-LICENSE.txt"; path = "VenusTools/Tools/assistant/VenusAssistant-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -364,6 +376,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				097CF6B30AF3F39D4333B2FB /* AIElementsUI in Frameworks */,
+				B48653D6A64C7642A02762FD /* AgentRunKit in Frameworks */,
 				B10000000000000000000013 /* WatchConnectivity.framework in Frameworks */,
 				BD3500000000000000000002 /* VenusGPTProxy.xcframework in Frameworks */,
 			);
@@ -520,6 +534,7 @@
 		136E1E405B585FCECCF32BDA /* Tools */ = {
 			isa = PBXGroup;
 			children = (
+				48E6BE08470DE42702D9C49B /* assistant */,
 				44909477EF19AF47EBEE3BBF /* audio */,
 				AD1200000000000000000001 /* audiov2 */,
 				C65000000000000000000020 /* atlas */,
@@ -976,6 +991,18 @@
 			path = VenusTools/Tools/audiov2/iOS/Share;
 			sourceTree = SOURCE_ROOT;
 		};
+		48E6BE08470DE42702D9C49B /* assistant */ = {
+			isa = PBXGroup;
+			children = (
+				24431F5072A08720616871E5 /* AssistantEngine.swift */,
+				C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */,
+				CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */,
+				CFF22EF40E37A106A20AD5EF /* AssistantView.swift */,
+				5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */,
+			);
+			path = assistant;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -1000,6 +1027,8 @@
 			);
 			name = VenusTools;
 			packageProductDependencies = (
+				04E0F6FEE41793691C2B7004 /* AgentRunKit */,
+				470D79337FF4FB5D23B7896A /* AIElementsUI */,
 			);
 			productName = VenusTools;
 			productReference = A10000000000000000000012 /* VenusTools.app */;
@@ -1096,6 +1125,8 @@
 			);
 			mainGroup = A20000000000000000000001;
 			packageReferences = (
+				6FFAF7BBD0C9D549CB7DA9B7 /* AgentRunKit */,
+				DF3C33B84AFCFB84F5BA4345 /* ShadKit */,
 			);
 			productRefGroup = A20000000000000000000002 /* Products */;
 			projectDirPath = "";
@@ -1114,6 +1145,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				14F8A167A60FDE23DA34565A /* VenusAssistant-LICENSE.txt in Resources */,
 				C65000000000000000000024 /* eviltransform-LICENSE.txt in Resources */,
 				C65000000000000000000023 /* Ferrostar-LICENSE.txt in Resources */,
 				C65600000000000000000008 /* AtlasLanes.sqlite in Resources */,
@@ -1178,6 +1210,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */,
+				E304A2DC0DAEB25B6F79FA64 /* AssistantTools.swift in Sources */,
+				D296B75C65239F41DA87BB6D /* AssistantSession.swift in Sources */,
+				9D4AEEB8CD28023703901FBD /* AssistantView.swift in Sources */,
 				1E1C78911282AA8F60B76FD1 /* TaskConversationMemory.swift in Sources */,
 				F23902A00F6D69DA9451BEBD /* TaskConversationArchive.swift in Sources */,
 				FC82C88D41712A4EED4F8CFF /* TaskExecutionHistory.swift in Sources */,
@@ -1725,6 +1761,19 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		DF3C33B84AFCFB84F5BA4345 /* ShadKit */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/jasonkneen/ShadKit.git"; requirement = {kind = exactVersion; version = 0.3.0; }; };
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		6FFAF7BBD0C9D549CB7DA9B7 /* AgentRunKit */ = {isa = XCLocalSwiftPackageReference; relativePath = Vendor/AgentRunKit; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		470D79337FF4FB5D23B7896A /* AIElementsUI */ = {isa = XCSwiftPackageProductDependency; package = DF3C33B84AFCFB84F5BA4345 /* ShadKit */; productName = AIElementsUI; };
+		04E0F6FEE41793691C2B7004 /* AgentRunKit */ = {isa = XCSwiftPackageProductDependency; package = 6FFAF7BBD0C9D549CB7DA9B7 /* AgentRunKit */; productName = AgentRunKit; };
+/* End XCSwiftPackageProductDependency section */
 
 
 	};

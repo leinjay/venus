@@ -223,8 +223,8 @@ struct AtlasView: View {
     }
 
     private func openRequestedPlace() {
-        guard let request = navigation.consumeMapRequest() else { return }
-        if let route = store.routes.first(where: { $0.id == request.routeID }) { show(route) }
+        guard let (request, preview) = navigation.consumeMapRequest() else { return }
+        if let route = preview ?? store.routes.first(where: { $0.id == request.routeID }) { show(route) }
         else if request.atlasPlace.coordinate.isValid { select(request.atlasPlace) }
     }
 

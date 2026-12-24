@@ -1,0 +1,15 @@
+{
+  "originHash" : "8633e2aa2b70a599ea185c3b537c46c6d498cb187f08bc58e7110f6a0641e590",
+  "pins" : [
+    {
+      "identity" : "shadkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/jasonkneen/ShadKit.git",
+      "state" : {
+        "revision" : "f628b2003f5ae58e11b9a91481c3287c35e0fd1a",
+        "version" : "0.3.0"
+      }
+    }
+  ],
+  "version" : 3
+}

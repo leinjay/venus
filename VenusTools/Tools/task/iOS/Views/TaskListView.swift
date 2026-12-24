@@ -159,6 +159,14 @@ struct TaskListView: View {
             .background(AppTheme.canvas.ignoresSafeArea())
             .navigationTitle("庶务").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { navigation.showsAssistant = true } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                            Text("助手").font(.subheadline.weight(.medium))
+                        }
+                    }.accessibilityLabel("打开 Venus 助手")
+                }
                 ToolbarItem(placement: .topBarTrailing) { Button { path.append(.new) } label: { Image(systemName: "plus") }.accessibilityLabel("新建任务") }
                 ToolbarItem(placement: .topBarTrailing) { Menu {
                     Button("回收站（\(store.deleted.count)）") { recycle = true }

@@ -3,6 +3,13 @@ import MapKit
 @MainActor
 enum AtlasMaps {
     static var mainlandDatum: AtlasMapDatum?
+    // A city-qualified query from the assistant should not use an implicit device location.
+    static func search(_ query: String) async throws -> [AtlasPlace] {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        return try await places(for: request, fallbackName: query)
+    }
+
     static func search(_ query: String, near coordinate: AtlasCoordinate, nearby: Bool = false) async throws -> [AtlasPlace] {
         let maximumDistance: CLLocationDistance = 6_000
         let request = MKLocalSearch.Request()
