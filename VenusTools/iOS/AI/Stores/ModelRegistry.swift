@@ -93,7 +93,6 @@ final class ModelRegistry: ObservableObject {
     static let shared = ModelRegistry()
     private static let webSearchKeyReference = "chat.web-search.tavily"
     @Published private var data: ModelSettingsData
-    @Published private var modelDay = AliyunModelRotation.localDay()
     @Published private(set) var callEpoch = 0
     @Published var storageError: String?
     @Published private(set) var hasWebSearchKey = (try? ModelKeychain.read(ModelRegistry.webSearchKeyReference))?.key.isEmpty == false
@@ -177,14 +176,14 @@ final class ModelRegistry: ObservableObject {
         file = folder.appendingPathComponent("models-v1.json")
         let defaults = ModelConfiguration.defaults().filter { $0.execution != .onDevice }
         data = ModelSettingsData(configurations: defaults, bindings: [:])
-        data.installAliyunModelRotation(on: modelDay)
+        data.installFixedTextModels()
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: file.path) {
                 let loaded = try JSONDecoder().decode(ModelSettingsData.self, from: Data(contentsOf: file))
                 guard loaded.schema == 1 else { throw ModelFailure("模型配置版本不兼容，原文件已保留") }
                 data = loaded
-                var needsWrite = data.installAliyunModelRotation(on: modelDay)
+                var needsWrite = data.installFixedTextModels()
                 let removed = data.removeBochaConfigurations()
                 needsWrite = needsWrite || !removed.isEmpty
                 for index in data.configurations.indices where
@@ -235,16 +234,12 @@ final class ModelRegistry: ObservableObject {
         gptRateLimits[limits.modelID] = limits
         if let bytes = try? JSONEncoder().encode(gptRateLimits) { UserDefaults.standard.set(bytes, forKey: "models.gpt.rate-limits.v2") }
     }
-    func refreshModelDay() {
-        let day = AliyunModelRotation.localDay()
-        if modelDay != day { modelDay = day }
-    }
     func manualTextModel(_ purpose: ModelPurpose) -> UUID? {
-        data.manualTextModelID(for: purpose, on: modelDay)
+        data.manualTextModelID(for: purpose)
     }
-    func dailyAliyunConfiguration(on day: Int? = nil, effort: ModelReasoningEffort? = nil,
-                                  options: AliyunRequestOptions? = nil) -> ModelConfiguration {
-        let model = data.aliyunRotation.map { $0.rotatingModelID(on: day ?? modelDay) }.flatMap(AliyunModels.model) ?? AliyunModels.models[0]
+    func defaultAliyunConfiguration(effort: ModelReasoningEffort? = nil,
+                                    options: AliyunRequestOptions? = nil) -> ModelConfiguration {
+        let model = AliyunModels.defaultModel
         let supportedEffort = effort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
         return AliyunModels.configuration(for: model, options: options ?? aliyunRequestOptions, effort: supportedEffort, account: data.aliyunAccount)
     }
@@ -260,20 +255,20 @@ final class ModelRegistry: ObservableObject {
 
     func selectModel(_ selection: ConversationModelSelection?, for conversation: ModelConversation) throws {
         var choice = selection ?? ConversationModelSelection()
-        choice.rotationReasoningEffort = savedModel(for: conversation)?.rotationReasoningEffort
+        choice.defaultReasoningEffort = savedModel(for: conversation)?.defaultReasoningEffort
         try saveModel(choice, for: conversation)
     }
 
     func setReasoning(_ effort: ModelReasoningEffort?, for conversation: ModelConversation) throws {
         var selection = savedModel(for: conversation) ?? ConversationModelSelection()
         if activeModel(for: conversation) != nil { selection.reasoningEffort = effort }
-        else { selection.rotationReasoningEffort = effort }
+        else { selection.defaultReasoningEffort = effort }
         try saveModel(selection, for: conversation)
     }
 
     func saveModel(_ selection: ConversationModelSelection?, for conversation: ModelConversation) throws {
         let previous = data.selection(for: conversation)
-        let choice = selection.flatMap { $0.providerID == nil && $0.rotationReasoningEffort == nil ? nil : $0 }
+        let choice = selection.flatMap { $0.providerID == nil && $0.defaultReasoningEffort == nil ? nil : $0 }
         guard previous != choice else { return }
         if let selection = choice, selection.providerID != nil {
             guard let config = configuration(for: selection) else { throw ModelFailure("所选对话模型当前不可用") }
@@ -303,7 +298,7 @@ final class ModelRegistry: ObservableObject {
         return draft.applying(to: gptConfiguration)
     }
 
-    func selected(_ purpose: ModelPurpose, on day: Int? = nil, conversation: ModelConversation? = nil) -> ModelConfiguration? {
+    func selected(_ purpose: ModelPurpose, conversation: ModelConversation? = nil) -> ModelConfiguration? {
         if purpose == .transcription || purpose == .recordingTranscription {
             var config = ModelConfiguration()
             config.name = "阿里云百炼"
@@ -316,10 +311,10 @@ final class ModelRegistry: ObservableObject {
         }
         if let conversation {
             return activeModel(for: conversation).flatMap { configuration(for: $0) }
-                ?? dailyAliyunConfiguration(on: day, effort: savedModel(for: conversation)?.rotationReasoningEffort)
+                ?? defaultAliyunConfiguration(effort: savedModel(for: conversation)?.defaultReasoningEffort)
         }
-        let id = data.textModelID(for: purpose, on: day ?? modelDay)
-        return configurations.first { $0.id == id } ?? dailyAliyunConfiguration(on: day)
+        let id = data.textModelID(for: purpose)
+        return configurations.first { $0.id == id } ?? defaultAliyunConfiguration()
     }
 
     func aliyunCredentials() throws -> (baseURL: URL, key: String, id: UUID) {
@@ -366,7 +361,7 @@ final class ModelRegistry: ObservableObject {
 
     func saveAliyunOptions(_ options: AliyunRequestOptions) throws {
         guard options != aliyunRequestOptions else { return }
-        try ModelValidation.validate(dailyAliyunConfiguration(options: options), among: [])
+        try ModelValidation.validate(defaultAliyunConfiguration(options: options), among: [])
         var next = data
         next.aliyunRequestOptions = options
         try write(next)
@@ -654,18 +649,17 @@ final class ModelRegistry: ObservableObject {
     }
     func bind(_ id: UUID?, to purpose: ModelPurpose) throws {
         if let id { guard let config = configuration(id), config.enabled, purpose.accepts(config) else { throw ModelFailure("请选择已启用且支持此功能的模型配置") } }
-        let rotates = AliyunModels.usesDailyRotation(purpose)
+        let isText = AliyunModels.isTextPurpose(purpose)
         var next = data
-        if rotates {
+        if isText {
             if let id, !AliyunModels.contains(id) { throw ModelFailure("请选择列表中的对话模型") }
-            refreshModelDay()
-            guard next.selectTextModel(id, for: purpose, on: modelDay) else { return }
+            guard next.selectTextModel(id, for: purpose) else { return }
         } else {
             guard next.bindings[purpose.binding] != id else { return }
             next.bindings[purpose.binding] = id
         }
-        let binding = rotates ? AliyunModels.rotationBinding(for: purpose) : purpose.binding
-        for affected in ModelPurpose.allCases where (rotates ? AliyunModels.rotationBinding(for: affected) : affected.binding) == binding {
+        let binding = AliyunModels.binding(for: purpose)
+        for affected in ModelPurpose.allCases where AliyunModels.binding(for: affected) == binding {
             next.grants.removeValue(forKey: affected.rawValue)
         }
         try write(next); data = next; callEpoch += 1
@@ -690,9 +684,9 @@ final class ModelRegistry: ObservableObject {
         var next = data; next.grants[purpose.rawValue] = allowed ? config.fingerprint + purpose.disclosure : nil
         try write(next); data = next; callEpoch += 1
     }
-    func resolve(_ purpose: ModelPurpose, on day: Int, conversation: ModelConversation? = nil,
+    func resolve(_ purpose: ModelPurpose, conversation: ModelConversation? = nil,
                  expectedFingerprint: String? = nil) throws -> ModelConfiguration {
-        guard let config = selected(purpose, on: day, conversation: conversation) else { throw ModelFailure("\(purpose.title)尚未配置模型，请在设置中选择") }
+        guard let config = selected(purpose, conversation: conversation) else { throw ModelFailure("\(purpose.title)尚未配置模型，请在设置中选择") }
         guard config.enabled, purpose.accepts(config) else { throw ModelFailure("所选配置已禁用或不支持此功能，请重新选择") }
         if let expectedFingerprint, config.fingerprint != expectedFingerprint {
             throw ModelFailure("本轮使用的模型已不可用，请重试")

@@ -19,12 +19,11 @@ final class TaskOverviewSummary: ObservableObject {
         defer { if replayID == token { generating = false } }
         do {
             let registry = ModelRegistry.shared
-            let day = AliyunModelRotation.localDay()
             let epoch = registry.callEpoch
-            let fingerprint = try registry.resolve(.summary, on: day).fingerprint
+            let fingerprint = try registry.resolve(.summary).fingerprint
             let retry = AssistantRetry(check: { [weak self] in
                 guard self?.replayID == token, registry.callEpoch == epoch else { throw CancellationError() }
-                _ = try registry.resolve(.summary, on: day, expectedFingerprint: fingerprint)
+                _ = try registry.resolve(.summary, expectedFingerprint: fingerprint)
             }, onAttempt: { [weak self] attempt in
                 guard let self, self.replayID == token, let attempt else { return }
                 self.source = "自动重试 \(attempt)/\(AssistantRetry.limit)"
@@ -33,7 +32,7 @@ final class TaskOverviewSummary: ObservableObject {
                 let output = try await ConfiguredModelService.shared.respond(
                     purpose: .summary,
                     system: TaskCompanionTone.instructions + "\n这是列表上的极简概览，不添加称呼或开场问候。只归纳给出的任务，返回 JSON：{\"message\":\"一句不超过18字的今日安排建议\"}。不重复数量，不增加任务，不输出推理或额外字段。message放在最前。",
-                    prompt: overview.context, modelDay: day, expectedFingerprint: fingerprint,
+                    prompt: overview.context, expectedFingerprint: fingerprint,
                     onProgress: { [weak self] partial in
                         guard let self, self.replayID == token, self.generating else { return }
                         let message = ModelReplyPreview.summaryText(in: partial)

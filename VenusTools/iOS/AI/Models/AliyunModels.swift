@@ -25,14 +25,14 @@ enum AliyunModels {
         }
     }
 
+    static let defaultModel = Model(id: UUID(uuidString: "00000000-0000-4000-8000-000000000209")!,
+                                    title: "GLM-5.4", code: "glm-5.4")
     static let models: [Model] = [
-        ("201", "Qwen4-Max", "qwen4-max"),
-        ("209", "GLM-5.4", "glm-5.4"),
-        ("210", "Kimi-K3.1-Pro", "kimi-k3.1-pro"),
-        ("211", "Qwen4-35B-A3B", "qwen4-35b-a3b")
-    ].map { suffix, title, code in
-        Model(id: UUID(uuidString: "00000000-0000-4000-8000-000000000" + suffix)!, title: title, code: code)
-    }
+        defaultModel,
+        Model(id: UUID(uuidString: "00000000-0000-4000-8000-000000000201")!, title: "Qwen4-Max", code: "qwen4-max"),
+        Model(id: UUID(uuidString: "00000000-0000-4000-8000-000000000210")!, title: "Kimi-K3.1-Pro", code: "kimi-k3.1-pro"),
+        Model(id: UUID(uuidString: "00000000-0000-4000-8000-000000000211")!, title: "Qwen4-35B-A3B", code: "qwen4-35b-a3b")
+    ]
     static let consoleURL = URL(string: "https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota")!
 
     static let defaultBaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -95,13 +95,13 @@ enum AliyunModels {
 
     static func model(_ id: UUID) -> Model? { models.first { $0.id == id } }
     static func contains(_ id: UUID) -> Bool { models.contains { $0.id == id } }
-    static func usesDailyRotation(_ purpose: ModelPurpose) -> Bool {
+    static func isTextPurpose(_ purpose: ModelPurpose) -> Bool {
         switch purpose {
         case .dialogue, .summary, .search, .recordingSummary, .routePlanning: return true
         case .transcription, .recordingTranscription: return false
         }
     }
-    static func rotationBinding(for purpose: ModelPurpose) -> String {
+    static func binding(for purpose: ModelPurpose) -> String {
         (purpose == .recordingSummary ? ModelPurpose.dialogue : purpose).binding
     }
     static func validateDestination(_ config: ModelConfiguration, account: Account?) throws {
@@ -125,7 +125,12 @@ struct ConversationModelSelection: Codable, Equatable {
     let providerID: UUID?
     let gptModelID: String?
     var reasoningEffort: ModelReasoningEffort?
-    var rotationReasoningEffort: ModelReasoningEffort?
+    var defaultReasoningEffort: ModelReasoningEffort?
+
+    private enum CodingKeys: String, CodingKey {
+        case providerID, gptModelID, reasoningEffort
+        case defaultReasoningEffort = "rotationReasoningEffort"
+    }
 
     init(_ providerID: UUID? = nil, gptModelID: String? = nil, reasoningEffort: ModelReasoningEffort? = nil) {
         self.providerID = providerID
@@ -158,49 +163,6 @@ enum ModelConversation {
     }
 }
 
-struct AliyunModelRotation: Codable {
-    let startDay: Int
-    private var overrideDay: Int
-    private var overrides: [String: UUID]
-
-    init(startDay: Int, overrides: [String: UUID] = [:]) {
-        self.startDay = startDay
-        self.overrideDay = startDay
-        self.overrides = overrides
-    }
-
-    static func localDay(at date: Date = .now, timeZone: TimeZone = .autoupdatingCurrent) -> Int {
-        // Use the offset at this instant so the rotation changes at local midnight even across DST.
-        let localSeconds = date.timeIntervalSinceReferenceDate + TimeInterval(timeZone.secondsFromGMT(for: date))
-        return Int(floor(localSeconds / 86_400))
-    }
-
-    func modelID(for purpose: ModelPurpose, on day: Int) -> UUID {
-        if let id = manualID(for: purpose, on: day) { return id }
-        return rotatingModelID(on: day)
-    }
-
-    func rotatingModelID(on day: Int) -> UUID {
-        let count = AliyunModels.models.count
-        let offset = day % count - startDay % count
-        return AliyunModels.models[(offset % count + count) % count].id
-    }
-
-    func manualID(for purpose: ModelPurpose, on day: Int) -> UUID? {
-        guard overrideDay == day, let id = overrides[AliyunModels.rotationBinding(for: purpose)],
-              AliyunModels.contains(id) else { return nil }
-        return id
-    }
-
-    mutating func select(_ id: UUID?, for purpose: ModelPurpose, on day: Int) {
-        if overrideDay != day {
-            overrideDay = day
-            overrides.removeAll()
-        }
-        overrides[AliyunModels.rotationBinding(for: purpose)] = id
-    }
-}
-
 struct ManagedGPT: Codable, Equatable {
     let owner: String
     let models: [String]
@@ -212,7 +174,6 @@ struct ModelSettingsData: Codable {
     var bindings: [String: UUID]
     var grants: [String: String] = [:]
     var aliyunTaskModelsVersion: Int?
-    var aliyunRotation: AliyunModelRotation?
     var gptProxy: GPTProxySettings?
     var managedGPT: ManagedGPT?
     var aliyunAccount: AliyunModels.Account?
@@ -226,12 +187,12 @@ struct ModelSettingsData: Codable {
 
     func selection(for conversation: ModelConversation) -> ConversationModelSelection? {
         guard let selection = conversationModels?[conversation.storageKey] else { return nil }
-        // Retired models fall back to rotation without losing the separate rotation preference.
+        // Keep the default reasoning preference when the saved model is no longer available.
         if let id = selection.providerID, !AliyunModels.contains(id) {
-            guard let effort = selection.rotationReasoningEffort else { return nil }
-            var daily = ConversationModelSelection()
-            daily.rotationReasoningEffort = effort
-            return daily
+            guard let effort = selection.defaultReasoningEffort else { return nil }
+            var fallback = ConversationModelSelection()
+            fallback.defaultReasoningEffort = effort
+            return fallback
         }
         return selection
     }
@@ -252,35 +213,33 @@ struct ModelSettingsData: Codable {
         return removed
     }
 
-    func textModelID(for purpose: ModelPurpose, on day: Int) -> UUID? {
-        manualTextModelID(for: purpose, on: day) ?? aliyunRotation?.modelID(for: purpose, on: day)
+    func textModelID(for purpose: ModelPurpose) -> UUID {
+        manualTextModelID(for: purpose) ?? AliyunModels.defaultModel.id
     }
 
-    func manualTextModelID(for purpose: ModelPurpose, on day: Int) -> UUID? {
-        aliyunRotation?.manualID(for: purpose, on: day)
+    func manualTextModelID(for purpose: ModelPurpose) -> UUID? {
+        guard let id = bindings[AliyunModels.binding(for: purpose)], AliyunModels.contains(id) else { return nil }
+        return id
     }
 
-    @discardableResult mutating func selectTextModel(_ id: UUID?, for purpose: ModelPurpose, on day: Int) -> Bool {
+    @discardableResult mutating func selectTextModel(_ id: UUID?, for purpose: ModelPurpose) -> Bool {
+        guard AliyunModels.isTextPurpose(purpose), manualTextModelID(for: purpose) != id else { return false }
         if let id, !AliyunModels.contains(id) { return false }
-        guard var rotation = aliyunRotation, manualTextModelID(for: purpose, on: day) != id else { return false }
-        rotation.select(id, for: purpose, on: day)
-        aliyunRotation = rotation
+        bindings[AliyunModels.binding(for: purpose)] = id
         return true
     }
 
-    @discardableResult mutating func installAliyunModelRotation(on day: Int) -> Bool {
-        guard aliyunRotation == nil else { return false }
-        var overrides: [String: UUID] = [:]
-        for purpose in [ModelPurpose.dialogue, .summary] {
-            if let id = bindings.removeValue(forKey: purpose.binding),
-               aliyunTaskModelsVersion == 1, AliyunModels.contains(id) {
-                overrides[purpose.binding] = id
+    @discardableResult mutating func installFixedTextModels() -> Bool {
+        guard (aliyunTaskModelsVersion ?? 0) < 3 else { return false }
+        // Version 2 stored temporary overrides separately. Never turn those into permanent choices.
+        for purpose in [ModelPurpose.dialogue, .summary, .routePlanning] {
+            if aliyunTaskModelsVersion != 1 || manualTextModelID(for: purpose) == nil {
+                bindings.removeValue(forKey: purpose.binding)
             }
             grants.removeValue(forKey: purpose.rawValue)
         }
         grants.removeValue(forKey: ModelPurpose.search.rawValue)
-        aliyunRotation = AliyunModelRotation(startDay: day, overrides: overrides)
-        aliyunTaskModelsVersion = 2
+        aliyunTaskModelsVersion = 3
         return true
     }
 }

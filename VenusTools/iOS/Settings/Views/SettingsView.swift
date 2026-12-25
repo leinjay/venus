@@ -60,7 +60,7 @@ struct SettingsView: View {
                     NavigationLink { WebSearchSettingsView() } label: {
                         Label("联网搜索", systemImage: "globe")
                     }
-                } footer: { Text("对话只使用列表中的百炼模型，默认每日轮换。手动选择会保存在各自对话中。") }
+                } footer: { Text("对话默认使用 GLM-5.4。手动选择会保存在各自对话中。") }
                 Section {
                     NavigationLink(value: SettingsRoute.atlasRouting) {
                         Label("四隅路线服务", systemImage: "map")
@@ -428,7 +428,7 @@ struct ModelBindingsView: View {
     var body: some View {
         List {
             Section { ModelBindingPanel(purpose: .dialogue); ModelBindingPanel(purpose: .summary); ModelBindingPanel(purpose: .search); ModelBindingPanel(purpose: .transcription); ModelBindingPanel(purpose: .recordingSummary); ModelBindingPanel(purpose: .recordingTranscription); ModelBindingPanel(purpose: .routePlanning) }
-            Section { Text("文字模型每天按列表顺序轮换。语音转写使用专用识别模型。").font(.caption).foregroundStyle(.secondary) }
+            Section { Text("文字模型默认使用 GLM-5.4。语音转写使用专用识别模型。").font(.caption).foregroundStyle(.secondary) }
         }.navigationTitle("使用列表")
     }
 }
@@ -588,17 +588,18 @@ private struct ConversationModelPicker: View {
     @State private var error: String?
 
     private var listHeight: CGFloat {
-        rowHeight * CGFloat(AliyunModels.models.count + 1)
+        rowHeight * CGFloat(AliyunModels.models.count)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 0) {
-                    row("每日轮换", selected: selection == nil) { choose(nil) }
                     ForEach(AliyunModels.models) { model in
-                        row(model.title + (model.directSupply ? " · 阿里直供" : ""), selected: selection?.providerID == model.id) {
-                            choose(ConversationModelSelection(model.id))
+                        let isDefault = model.id == AliyunModels.defaultModel.id
+                        let suffix = isDefault ? " · 默认" : (model.directSupply ? " · 阿里直供" : "")
+                        row(model.title + suffix, selected: (selection?.providerID ?? AliyunModels.defaultModel.id) == model.id) {
+                            choose(isDefault ? nil : ConversationModelSelection(model.id))
                         }
                     }
                 }

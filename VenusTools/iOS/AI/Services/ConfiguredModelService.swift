@@ -17,13 +17,13 @@ final class ConfiguredModelService {
             for task in self.requests.values { task.cancel() }
         }
     }
-    func respond(purpose: ModelPurpose, system: String, prompt: String, imageJPEGs: [Data] = [], modelDay: Int = AliyunModelRotation.localDay(),
+    func respond(purpose: ModelPurpose, system: String, prompt: String, imageJPEGs: [Data] = [],
                  conversation: ModelConversation? = nil, expectedFingerprint: String? = nil,
                  webContext: ModelWebReply? = nil,
                  onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil,
                  onWebReply: (@MainActor @Sendable (ModelWebReply) -> Void)? = nil,
                  onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
-        let config = try ModelRegistry.shared.resolve(purpose, on: modelDay, conversation: conversation,
+        let config = try ModelRegistry.shared.resolve(purpose, conversation: conversation,
                                                       expectedFingerprint: expectedFingerprint)
         return try await respond(using: config, system: system, prompt: prompt, imageJPEGs: imageJPEGs,
                                  conversation: conversation, webContext: webContext,
@@ -87,7 +87,7 @@ final class ConfiguredModelService {
                   expectedFingerprint: String? = nil,
                   onActivity: (@MainActor @Sendable (ModelResponsePhase) -> Void)? = nil) async throws -> ModelWebReply {
         let registry = ModelRegistry.shared
-        let selected = try registry.resolve(purpose, on: AliyunModelRotation.localDay(), conversation: conversation,
+        let selected = try registry.resolve(purpose, conversation: conversation,
                                             expectedFingerprint: expectedFingerprint)
         switch registry.webSearchProvider(for: selected) {
         case .tavily:

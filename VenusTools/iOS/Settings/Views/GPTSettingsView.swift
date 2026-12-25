@@ -287,7 +287,7 @@ struct AliyunSettingsView: View {
     @State private var testTask: Task<Void, Never>?
     @State private var error: String?
 
-    private var defaultModel: ModelConfiguration { registry.dailyAliyunConfiguration() }
+    private var defaultModel: ModelConfiguration { registry.defaultAliyunConfiguration() }
 
     var body: some View {
         let hasKey = registry.hasAliyunKey
@@ -311,7 +311,7 @@ struct AliyunSettingsView: View {
             .disabled(testTask != nil)
             .onChange(of: keyInput) { _, _ in keyError = nil; result = nil }
             Section("请求参数") {
-                LabeledContent("今日默认模型", value: defaultModel.modelID)
+                LabeledContent("默认模型", value: defaultModel.modelID)
                 RequestParameterFields(stream: $draft.stream, maxTokens: $draft.maxTokens, timeout: $draft.timeoutSeconds)
                     .disabled(testTask != nil)
                 Button("保存参数", action: save).disabled(draft == registry.aliyunRequestOptions || testTask != nil)
@@ -330,11 +330,11 @@ struct AliyunSettingsView: View {
                 }
                 if let result { ModelConnectionResult(result: result) }
             } footer: {
-                Text("使用已保存的 API Key，向今日默认模型发送一条固定测试消息。")
+                Text("使用已保存的 API Key，向默认模型发送一条固定测试消息。")
             }
             Section("模型用量") {
                 Picker("模型", selection: $usageModelID) {
-                    Text("今日默认").tag(nil as UUID?)
+                    Text("默认").tag(nil as UUID?)
                     ForEach(AliyunModels.models) { model in Text(model.title).tag(Optional(model.id)) }
                 }
                 AliyunUsageCard(configuration: registry.configuration(usageModelID) ?? defaultModel)
@@ -372,7 +372,7 @@ struct AliyunSettingsView: View {
 
     private func test() {
         result = nil
-        let snapshot = registry.dailyAliyunConfiguration(options: draft)
+        let snapshot = registry.defaultAliyunConfiguration(options: draft)
         testTask = Task {
             defer { testTask = nil }
             let status = await ModelConnectionResult.test(snapshot)

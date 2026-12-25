@@ -150,15 +150,11 @@ struct ContentView: View {
                 navigation.openRecording(id)
             }
             wasInBackground = false
-            ModelRegistry.shared.refreshModelDay()
             Task {
                 if await recordingStore.importSharedAudio() {
                     navigation.showSharedRecordings()
                 }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            ModelRegistry.shared.refreshModelDay()
         }
         .onChange(of: recordingStore.watchRecordingTargets) { _, targets in reminderStore.updateWatchRecordingTargets(targets) }
         .onChange(of: reminderStore.notificationTaskID) { _, id in if id != nil { navigation.selectedTab = 0 } }

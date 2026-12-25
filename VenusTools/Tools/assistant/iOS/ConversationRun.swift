@@ -34,7 +34,6 @@ final class ConversationRun {
 
     let purpose: ModelPurpose
     let conversation: ModelConversation
-    let day: Int
     let fingerprint: String
     let modelRecipient: String
     private let remote: Bool
@@ -54,10 +53,8 @@ final class ConversationRun {
     init(_ purpose: ModelPurpose, _ conversation: ModelConversation) {
         self.purpose = purpose
         self.conversation = conversation
-        let day = AliyunModelRotation.localDay()
-        self.day = day
         let registry = ModelRegistry.shared
-        let config = registry.selected(purpose, on: day, conversation: conversation)
+        let config = registry.selected(purpose, conversation: conversation)
         epoch = registry.callEpoch
         fingerprint = config?.fingerprint ?? ""
         remote = config?.execution != .onDevice
@@ -72,7 +69,7 @@ final class ConversationRun {
 
     func check() throws {
         guard active else { throw CancellationError() }
-        _ = try ModelRegistry.shared.resolve(purpose, on: day, conversation: conversation, expectedFingerprint: fingerprint)
+        _ = try ModelRegistry.shared.resolve(purpose, conversation: conversation, expectedFingerprint: fingerprint)
     }
 
     private var retry: AssistantRetry {
@@ -92,7 +89,7 @@ final class ConversationRun {
             let value = try await ConfiguredModelService.shared.respond(
                 purpose: self.purpose, system: phase == .answering ? system + Self.replyStyle : system,
                 prompt: prompt, imageJPEGs: images,
-                modelDay: self.day, conversation: self.conversation, expectedFingerprint: self.fingerprint,
+                conversation: self.conversation, expectedFingerprint: self.fingerprint,
                 onProgress: { [weak self] partial in
                     guard phase == .answering, let self, self.active else { return }
                     let message = ModelReplyPreview.message(in: partial)
@@ -149,7 +146,7 @@ final class ConversationRun {
         }
         if online, !question.isEmpty {
             let registry = ModelRegistry.shared
-            let selected = registry.selected(purpose, on: day, conversation: conversation)
+            let selected = registry.selected(purpose, conversation: conversation)
             let provider = registry.webSearchProvider(for: selected)
             let service: String
             switch provider {
@@ -198,7 +195,7 @@ final class ConversationRun {
     private func request(instructions: String, prompt: String, images: [Data], structured: Bool,
                          readingFilters: Bool, onProgress: (@MainActor @Sendable (String) -> Void)?) async throws -> String {
         let output = try await ConfiguredModelService.shared.respond(
-            purpose: purpose, system: instructions, prompt: prompt + evidence, imageJPEGs: images, modelDay: day,
+            purpose: purpose, system: instructions, prompt: prompt + evidence, imageJPEGs: images,
             conversation: conversation, expectedFingerprint: fingerprint, webContext: web,
             onActivity: { [weak self] phase in
                 guard let self, self.active else { return }
