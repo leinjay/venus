@@ -358,9 +358,11 @@ enum RecordingDocumentLibrary {
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
         try files.moveItem(at: staging, to: root.appendingPathComponent(document.id.uuidString, isDirectory: true))
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
 
     static func delete(_ document: RecordingGeneratedDocument, recordingID: UUID) throws {
         try FileManager.default.removeItem(at: url(for: document, recordingID: recordingID).deletingLastPathComponent())
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
 }

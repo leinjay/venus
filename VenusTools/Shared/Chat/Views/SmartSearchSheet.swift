@@ -80,7 +80,7 @@ struct SmartSearchSheet: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .chatTranscript()
                 .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
                 .onPreferenceChange(ChatStreamHeightKey.self) { _ in
                     if followReply && conversation.generating { proxy.scrollTo("smart-search-bottom", anchor: .bottom) }

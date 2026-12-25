@@ -25,6 +25,16 @@ struct ChatMarkdownDocument {
     let text: AttributedString
     var plainText: String { String(text.characters) }
 
+    /// Only strip a standalone heading or a leading label from assistant output.
+    /// Keep the original message intact for history and subsequent prompts.
+    static func replyBody(_ source: String) -> String {
+        // Match both **结论：** and **结论**： without consuming emphasis in the body.
+        let label = #"^(?:[ \t]*\r?\n)* {0,3}(?:#{1,6}[ \t]+)?(\*\*|__|)(?:分析结果|分析结论|最终结论|结论|最终回答|最终答复|最终答案|回答|答复|分析|结果)(?:[：:]\1|\1[ \t]*(?:[：:]|\r?\n))[ \t]*(?:\r?\n)*"#
+        guard let prefix = source.range(of: label, options: .regularExpression),
+              prefix.upperBound < source.endIndex else { return source }
+        return String(source[prefix.upperBound...])
+    }
+
     init(_ source: String) {
         guard let parsed = try? AttributedString(markdown: source, options: .init(
             interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible

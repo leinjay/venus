@@ -18,7 +18,7 @@ VenusTools/
     Components/                卡片、标题和标签
     Chat/
       Core/                    不依赖界面的文本处理
-      Views/                   对话输入、分析和结论卡片、操作确认、智能查找
+      Views/                   对话输入、操作记录和回复正文、操作确认、智能查找
   iOS/
     App/                       应用启动、导航和工具组装
     AI/

@@ -26,6 +26,25 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
     var reminders: [ReminderItem] { database.tasks.filter { $0.deletedAt == nil } }
     var deleted: [ReminderItem] { database.tasks.filter { $0.deletedAt != nil } }
     var revision: Int { database.revision }
+    var remoteDirectory: URL { directory }
+    var canSync: Bool { writable && hasLoadedTasks }
+
+    func applyRemoteTask(_ value: RemoteTask?, id: UUID) throws {
+        var next = database
+        let key = id.uuidString
+        let position = next.tasks.firstIndex { $0.id == id } ?? next.tasks.endIndex
+        next.tasks.removeAll { $0.id == id }
+        next.history[key] = value?.history
+        next.executionHistory[key] = value?.executions
+        next.revision = max(next.revision, value?.task.revision ?? 0)
+        try next.advanceRevision()
+        if var task = value?.task {
+            // Watch snapshots use a device-local monotonic revision.
+            task.revision = next.revision
+            next.tasks.insert(task, at: position)
+        }
+        try commit(next)
+    }
 
     override init() {
         directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Reminders", isDirectory: true)
@@ -91,6 +110,7 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         next.assignDisplayIDs()
         try write(next)
         database = next
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
         publishSnapshot()
         refreshNotifications()
     }
@@ -263,6 +283,7 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
     }
     func saveDailyConversation(_ value: TaskDailyConversation) throws {
         try TaskDailyConversationArchive(directory: directory).save(value)
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
     private func saveConversation(_ draft: TaskDraft, for taskID: UUID) throws {
         guard !draft.messages.isEmpty else { return }
@@ -270,6 +291,7 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         let originID = draft.task.id == taskID ? draft.conversationID : nil
         let value = TaskConversation(id: old?.id ?? originID ?? UUID(), taskID: taskID, messages: draft.messages)
         try TaskConversationArchive(directory: directory).save(value)
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
     private func removeConversation(_ id: UUID) throws {
         try TaskConversationArchive(directory: directory).remove(id)
@@ -278,6 +300,13 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
         var referenced = Set<String>()
         var allImageReferencesReadable = true
+        for file in files where file.lastPathComponent.hasPrefix("daily-conversation-") && file.pathExtension == "json" {
+            guard let conversation = try? JSONDecoder().decode(TaskDailyConversation.self, from: Data(contentsOf: file)) else {
+                allImageReferencesReadable = false
+                continue
+            }
+            for message in conversation.messages { referenced.formUnion((message.images ?? []).map(\.filename)) }
+        }
         for file in files where file.lastPathComponent.hasPrefix("conversation-") && file.pathExtension == "json" {
             guard let conversation = try? JSONDecoder().decode(TaskConversation.self, from: Data(contentsOf: file)) else {
                 allImageReferencesReadable = false

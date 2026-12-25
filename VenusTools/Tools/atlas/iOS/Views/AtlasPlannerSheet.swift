@@ -35,7 +35,7 @@ struct AtlasPlannerSheet: View {
                     .frame(maxWidth: 680)
                     .frame(maxWidth: .infinity)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .chatTranscript()
                 .simultaneousGesture(DragGesture().onChanged { _ in follow = false })
                 .onPreferenceChange(ChatStreamHeightKey.self) { _ in
                     if follow, planner.isGenerating, let id = planner.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }

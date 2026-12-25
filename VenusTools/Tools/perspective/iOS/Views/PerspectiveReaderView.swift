@@ -27,8 +27,8 @@ struct PerspectiveReaderView: View {
                         .foregroundStyle(AppTheme.pine)
                 }
                 let asset = store.previewCover(for: item)
-                if asset != nil || PerspectiveService.httpsURL(item.coverUrl) != nil {
-                    PerspectiveCover(item: item, assetName: asset)
+                if asset != nil || item.coverFile != nil || PerspectiveService.httpsURL(item.coverUrl) != nil {
+                    PerspectiveCover(item: item, assetName: asset, store: store)
                         .frame(height: 210)
                         .clipShape(.rect(cornerRadius: 17))
                 }

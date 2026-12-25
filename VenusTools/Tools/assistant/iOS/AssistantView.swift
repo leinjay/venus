@@ -89,7 +89,7 @@ struct AssistantView: View {
                 })
                 Color.clear.frame(height: 1).id("latest")
             }
-            .scrollDismissesKeyboard(.interactively)
+            .chatTranscript()
             .background(GeometryReader { geo in
                 Color.clear
                     .onChange(of: geo.size.height, initial: true) { _, height in
@@ -125,7 +125,7 @@ struct AssistantView: View {
             Image(systemName: "sparkles").font(.system(size: 29, weight: .medium))
                 .foregroundStyle(AppTheme.pine).padding(.bottom, 4)
             Text("我能帮你做什么？").font(.title.bold()).foregroundStyle(AppTheme.ink)
-            Text("我会先规划步骤，调用本机工具前请你确认，再根据结果给出结论。")
+            Text("我可以帮你查任务、整理录音或规划路线。使用本机工具前会先请你确认。")
                 .font(.subheadline).foregroundStyle(AppTheme.secondary).lineSpacing(4)
             VStack(spacing: 0) {
                 suggestion(.tasks, "看看今天的待办，建议我先做哪件事")

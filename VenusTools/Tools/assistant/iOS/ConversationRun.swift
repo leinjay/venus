@@ -22,6 +22,8 @@ extension EnvironmentValues {
 /// The same model and approval lifetime cover planning, research and final output.
 @MainActor @Observable
 final class ConversationRun {
+    private static let replyStyle = "\n面向用户的回复直接从正文开始，省略“分析结果”“结论”等通用标题。"
+
     struct Approval: Identifiable {
         let id = UUID()
         let title: String
@@ -72,7 +74,8 @@ final class ConversationRun {
             guard let self else { throw CancellationError() }
             try self.check()
             let value = try await ConfiguredModelService.shared.respond(
-                purpose: self.purpose, system: system, prompt: prompt, imageJPEGs: images,
+                purpose: self.purpose, system: phase == .answering ? system + Self.replyStyle : system,
+                prompt: prompt, imageJPEGs: images,
                 modelDay: self.day, conversation: self.conversation, expectedFingerprint: self.fingerprint,
                 onProgress: { [weak self] partial in
                     guard phase == .answering, let self, self.active else { return }
@@ -129,7 +132,7 @@ final class ConversationRun {
                 query: question, purpose: purpose, conversation: conversation, expectedFingerprint: fingerprint)
             try check()
             web = sources
-            record("联网搜索", "返回 \(Set(sources.citations.map(\.url)).count) 个可引用来源")
+            record("联网搜索", "\(Set(sources.citations.map(\.url)).count) 条参考资料")
         }
         answering()
     }
@@ -140,6 +143,7 @@ final class ConversationRun {
         let readingFilters = purpose == .search && web == nil
         answering(readingFilters ? "正在解析查找条件" : "")
         var instructions = system + "\n仅展示可公开的回答，不输出内部思考。"
+        if !readingFilters { instructions += Self.replyStyle }
         if structured {
             instructions += "\n若最终回复包含 message，把它放第一项。可增加 basis 作为面向用户的简短事实依据或限制，最多 80 字。调用工具的 JSON 不加该字段。"
         }

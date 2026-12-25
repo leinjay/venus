@@ -29,6 +29,8 @@ struct PerspectiveItem: Codable, Identifiable {
     let author: String?
     let coverUrl: URL?
     let readingMinutes: Int?
+    var section: String? = nil
+    var coverFile: String? = nil
 
     var metadata: String {
         [author, source, readingMinutes.map { "\($0) 分钟" }].compactMap { $0 }.joined(separator: " · ")
@@ -53,7 +55,7 @@ struct PerspectiveFeed: Codable {
     var isToday: Bool { editionDate == PerspectiveDate.edition() }
 }
 
-struct PerspectiveDetail: Decodable {
+struct PerspectiveDetail: Codable {
     let id: String
     let body: String?
     let sourceUrl: URL?

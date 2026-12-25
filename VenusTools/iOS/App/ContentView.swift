@@ -1,4 +1,5 @@
 import AuthenticationServices
+import Combine
 import SwiftUI
 import UIKit
 
@@ -82,6 +83,7 @@ struct ContentView: View {
     @StateObject private var reminderStore = TaskStore()
     @StateObject private var recordingStore = RecordingStore()
     @StateObject private var appleAccount = AppleAccountStore()
+    @StateObject private var remote = RemoteAccount()
     @StateObject private var atlas = AtlasStore()
     @State private var miniPlayerPosition = UnitPoint(x: 1, y: 0.70)
     @State private var wasInBackground = false
@@ -96,7 +98,8 @@ struct ContentView: View {
                 .overlay { miniPlayer }
                 .tabItem { Label("拾音", systemImage: "waveform") }
                 .tag(1)
-            PerspectiveView(isSelected: navigation.selectedTab == 2)
+            PerspectiveView(isSelected: navigation.selectedTab == 2, api: remote.api, owner: remote.owner)
+                .id(remote.sessionID)
                 .overlay { miniPlayer }
                 .tabItem { Label("视角", systemImage: "book.closed") }
                 .tag(2)
@@ -110,6 +113,15 @@ struct ContentView: View {
                 .tag(3)
         }
         .id(skin)
+        .sheet(isPresented: $remote.showLogin) { RemoteLoginView().environmentObject(remote) }
+        .environmentObject(remote)
+        .onReceive(NotificationCenter.default.publisher(for: .venusLibraryChanged)
+            .debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in remote.localChange() }
+        .task(id: scenePhase == .active) {
+            if scenePhase == .active {
+                await remote.watch(RemoteLibrary(tasks: reminderStore, audio: recordingStore))
+            }
+        }
         .background(KeyboardOutsideTap().allowsHitTesting(false))
         .sheet(isPresented: $navigation.showsAssistant) {
             AssistantView(session: assistant, tasks: reminderStore, recordings: recordingStore, atlas: atlas)

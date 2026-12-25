@@ -390,7 +390,7 @@ struct TaskEditorView: View {
                     Color.clear.preference(key: ChatScrollMetricsKey.self, value: ChatScrollMetrics(viewportHeight: geometry.size.height))
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
+            .chatTranscript()
             .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
             .onPreferenceChange(ChatScrollMetricsKey.self) { metrics in
                 let grew = metrics.contentHeight > conversationHeight + 0.5

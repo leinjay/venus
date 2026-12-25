@@ -84,7 +84,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
                     }
-                    .scrollDismissesKeyboard(.interactively)
+                    .chatTranscript()
                     .simultaneousGesture(DragGesture().onChanged { _ in follow = false })
                     .onPreferenceChange(ChatStreamHeightKey.self) { _ in
                         if follow && pending != nil { scroll.scrollTo("generation-bottom", anchor: .bottom) }

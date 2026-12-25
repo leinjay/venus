@@ -73,7 +73,7 @@ struct RecordingAnalysisView: View {
                     }
                     .padding(16)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .chatTranscript()
                 .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
                 .onChange(of: messages.count) { _, _ in if followReply { proxy.scrollTo("analysis-bottom", anchor: .bottom) } }
                 .onChange(of: partial) { _, _ in if followReply { proxy.scrollTo("analysis-bottom", anchor: .bottom) } }

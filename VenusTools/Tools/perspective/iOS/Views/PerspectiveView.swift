@@ -6,14 +6,29 @@ struct PerspectiveView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 40.0
-    @StateObject private var store = PerspectiveStore()
+    @EnvironmentObject private var account: RemoteAccount
+    @StateObject private var store: PerspectiveStore
     @State private var category: PerspectiveKind?
+
+    init(isSelected: Bool, api: RemoteAPI?, owner: RemoteProfile?) {
+        self.isSelected = isSelected
+        _store = StateObject(wrappedValue: PerspectiveStore(api: api, owner: owner))
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
+                    if store.needsLogin {
+                        Button {
+                            if account.api != nil { account.signOut(expired: true) }
+                            account.showLogin = true
+                        } label: {
+                            Label("登录 Venus Remotes 阅读最新一期", systemImage: "person.crop.circle")
+                        }
+                        .font(.subheadline)
+                    }
                     if let feed = store.feed {
                         filters
                         if store.refreshFailed {
@@ -61,7 +76,7 @@ struct PerspectiveView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(AppTheme.sage, in: Capsule())
-            } else if store.isConfigured {
+            } else if store.isConfigured && !store.needsLogin {
                 Button {
                     Task { await store.refresh() }
                 } label: {
@@ -232,7 +247,7 @@ struct PerspectiveView: View {
                     .clipShape(.rect(cornerRadius: 13))
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.kind.title)
+                Text(item.section ?? item.kind.title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.pine)
                 Text(item.title)
@@ -255,11 +270,13 @@ struct PerspectiveView: View {
     }
 
     private func cover(_ item: PerspectiveItem) -> PerspectiveCover {
-        PerspectiveCover(item: item, assetName: store.previewCover(for: item))
+        PerspectiveCover(item: item, assetName: store.previewCover(for: item), store: store)
     }
 
     @ViewBuilder private var feedStatus: some View {
-        if !store.isConfigured {
+        if store.needsLogin {
+            ContentUnavailableView("还没有缓存的期刊", systemImage: "book.closed")
+        } else if !store.isConfigured {
             ContentUnavailableView("内容源地址无效", systemImage: "newspaper",
                                    description: Text("请检查配置的 HTTPS 服务器地址。"))
                 .padding(.vertical, 22)
@@ -281,6 +298,8 @@ struct PerspectiveView: View {
 struct PerspectiveCover: View {
     let item: PerspectiveItem
     let assetName: String?
+    let store: PerspectiveStore
+    @State private var localCover: UIImage?
 
     var body: some View {
         GeometryReader { geometry in
@@ -289,7 +308,9 @@ struct PerspectiveCover: View {
                 background
                 if let assetName {
                     fitted(Image(assetName), in: size)
-                } else if let url = PerspectiveService.httpsURL(item.coverUrl) {
+                } else if let localCover {
+                    fitted(Image(uiImage: localCover), in: size)
+                } else if item.coverFile == nil, let url = PerspectiveService.httpsURL(item.coverUrl) {
                     AsyncImage(url: url) { phase in
                         if let image = phase.image { fitted(image, in: size) }
                     }
@@ -299,6 +320,9 @@ struct PerspectiveCover: View {
             .clipped()
         }
         .accessibilityHidden(true)
+        .task(id: item.id + (item.coverFile ?? "")) {
+            localCover = await store.cover(for: item)
+        }
     }
 
     private var background: some View {

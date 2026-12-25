@@ -55,7 +55,7 @@ struct AssistantTrace: Codable, Equatable, Sendable {
     private(set) var basis = ""
     private(set) var plan: [String] = []
     private(set) var activity = ""
-    private var started = Date()
+    private(set) var started = Date()
 
     private enum CodingKeys: String, CodingKey { case model, state, steps, elapsed, basis }
 
@@ -65,18 +65,27 @@ struct AssistantTrace: Codable, Equatable, Sendable {
     }
 
     var active: Bool { [.planning, .waiting, .working, .answering].contains(state) }
-    var status: String {
+
+    func summary(at now: Date) -> String {
+        let seconds = active ? max(0, Int(now.timeIntervalSince(started))) : elapsed
+        var parts = ["已用时 \(seconds) 秒"]
+        if !steps.isEmpty { parts.append("\(steps.count) 项操作") }
         switch state {
-        case .planning: return steps.isEmpty ? "正在规划" : "正在核对结果"
-        case .waiting: return "等待确认"
-        case .working: return activity.isEmpty ? "正在处理" : activity
-        case .answering: return activity.isEmpty ? "正在整理结论" : activity
-        case .complete:
-            if steps.contains(where: \.failed) { return "有操作未完成 · \(elapsed) 秒" }
-            return steps.isEmpty ? "用时 \(elapsed) 秒" : "\(steps.count) 步 · \(elapsed) 秒"
-        case .failed: return "未完成"
-        case .stopped: return "已停止"
-        case .local: return "本机摘要"
+        case .failed: parts.append("未完成")
+        case .stopped: parts.append("已停止")
+        case .waiting: parts.append("等待确认")
+        case .complete where steps.contains(where: \.failed): parts.append("有操作未完成")
+        default: break
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var progress: String? {
+        switch state {
+        case .planning: return steps.isEmpty ? "正在规划" : "正在核对资料"
+        case .working: return activity.isEmpty ? "正在处理" : "正在\(activity)"
+        case .answering: return activity.isEmpty ? "正在回复" : activity
+        default: return nil
         }
     }
 

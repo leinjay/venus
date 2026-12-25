@@ -15,7 +15,6 @@ struct TaskTodayView: View {
     @State private var request: Task<Void, Never>?
     @State private var token = UUID()
     @State private var fallback = false
-    @State private var source = "正在连接 AI"
     @State private var failureReason: String?
     @State private var failedQuestion: String?
     @State private var modelExpanded = false
@@ -40,7 +39,6 @@ struct TaskTodayView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             Text(overview.headline).font(.subheadline.weight(.medium)).foregroundStyle(AppTheme.pine)
-                            Text(source).font(.caption).foregroundStyle(AppTheme.secondary)
                             if let memoryError { Text(memoryError).font(.caption).foregroundStyle(AppTheme.terracotta) }
                             ForEach(messages) { message in
                                 ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
@@ -81,7 +79,7 @@ struct TaskTodayView: View {
                         }.padding(16)
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: messages.count)
                     }
-                    .scrollDismissesKeyboard(.interactively)
+                    .chatTranscript()
                     .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
                     .onChange(of: messages.last?.text) { _, _ in
                         if followReply, let id = messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
@@ -150,7 +148,6 @@ struct TaskTodayView: View {
     }
 
     private func cancel() {
-        if generating { source = "回复已停止" }
         token = UUID(); request?.cancel(); request = nil; generating = false
         for index in messages.indices where messages[index].state == .receiving {
             messages[index].state = .stopped
@@ -168,7 +165,6 @@ struct TaskTodayView: View {
         do {
             if let saved = try store.dailyConversation(day) {
                 messages = saved.messages; input = saved.input
-                source = "已恢复今日对话"
             }
         } catch {
             conversationWritable = false
@@ -189,7 +185,7 @@ struct TaskTodayView: View {
         guard question.count <= 2000 else { return }
         cancel(); now = Date(); fallback = false; focused = false; followReply = true
         restoreConversation()
-        failureReason = nil; failedQuestion = nil; source = "正在连接 AI"
+        failureReason = nil; failedQuestion = nil
         let snapshot = overview, current = token, revision = store.revision
         let conversation = modelConversation
         let searchWeb = webSearchEnabled && !question.isEmpty
@@ -224,7 +220,6 @@ struct TaskTodayView: View {
                 messages[index].text = run.web?.appendingSources(to: concise) ?? concise
                 messages[index].state = .complete; generating = false
                 messages[index].analysisData = run.finish(.complete).archived
-                source = "AI · \(run.trace.model)"
                 persistConversation()
             } catch {
                 guard !Task.isCancelled, current == token, revision == store.revision,
@@ -241,7 +236,6 @@ struct TaskTodayView: View {
                 messages[index].analysisData = run.finish(question.isEmpty ? .local : .failed).archived
                 messages[index].state = question.isEmpty ? .complete : .failed
                 generating = false; fallback = question.isEmpty
-                source = question.isEmpty ? "固定摘要 · AI 暂不可用" : "AI 调用失败"
                 if !question.isEmpty {
                     failedQuestion = question
                     if input.isEmpty { input = question }

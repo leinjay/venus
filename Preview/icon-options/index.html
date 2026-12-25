@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Venus · 蓝色图标提案</title>
+  <style>
+    :root { --ink:#294465; --muted:#6f8299; --line:#e0e8f1; --blue:#557fb9; --canvas:#f3f6fa; --paper:#fff; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--canvas); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; -webkit-font-smoothing:antialiased; }
+    main { max-width:1160px; margin:auto; padding:48px 56px 40px; }
+    .comparison { background:var(--canvas); }
+    header { display:flex; justify-content:space-between; align-items:flex-start; gap:24px; padding-bottom:29px; }
+    .wordmark { margin:0 0 12px; color:#54769f; font-size:12px; font-weight:600; letter-spacing:.24em; }
+    h1 { margin:0; font-size:29px; line-height:1.5; font-weight:500; letter-spacing:.08em; }
+    .sub { margin:9px 0 0; color:var(--muted); font-size:13px; letter-spacing:.08em; }
+    .edition { margin:5px 0 0; text-align:right; color:var(--muted); font-size:11px; line-height:1.8; letter-spacing:.09em; white-space:nowrap; }
+    .options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; }
+    .option { position:relative; min-width:0; margin:0; padding:20px 20px 18px; background:var(--paper); border:1px solid #e9eef5; border-radius:20px; }
+    .image-button { display:block; width:100%; border:0; padding:9px 0 12px; color:inherit; background:transparent; cursor:pointer; }
+    .image-button:focus-visible { outline:3px solid #86a8db; outline-offset:4px; border-radius:12px; }
+    .app-icon { display:block; object-fit:cover; width:min(100%,178px); height:auto; aspect-ratio:1; margin:auto; border-radius:22.5%; }
+    .option-name { display:flex; align-items:center; gap:10px; margin:9px 0 7px; font-size:16px; font-weight:500; }
+    .letter { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:#edf2f8; color:#6684a9; font-size:11px; font-weight:600; }
+    .meaning { min-height:20px; margin:0; color:var(--muted); font-size:12px; line-height:1.7; }
+    .tone { margin:11px 0 0; padding-top:10px; border-top:1px solid #edf1f6; color:#8291a5; font-size:10px; letter-spacing:.1em; }
+    .board-footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:22px; padding:0 2px; color:#7a8ca2; font-size:11px; letter-spacing:.04em; }
+    .board-footer strong { color:#59799f; font-weight:500; }
+    .detail { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:38px; margin-top:38px; padding-top:32px; border-top:1px solid var(--line); }
+    .detail h2 { margin:0 0 12px; font-size:18px; font-weight:500; }
+    .detail p { margin:0 0 20px; color:var(--muted); font-size:13px; line-height:1.9; }
+    .miniatures { display:flex; align-items:flex-end; flex-wrap:wrap; gap:28px; }
+    .size-sample { margin:0; text-align:center; }
+    .size-sample img { display:block; margin:auto; object-fit:cover; border-radius:22.5%; }
+    .size-sample figcaption { margin-top:10px; color:var(--muted); font-size:11px; }
+    .size-sample .watch { border-radius:50%; }
+    .desktop { display:flex; align-items:center; justify-content:center; gap:28px; min-height:186px; padding:24px; background:linear-gradient(155deg,#d9e9f7,#b4cce6 58%,#8aabcf); border-radius:24px; }
+    .desktop-night { background:linear-gradient(155deg,#314d6a,#243e5d 58%,#142c48); }
+    .desktop figure { margin:0; text-align:center; }
+    .desktop img { display:block; width:60px; height:60px; border-radius:22.5%; }
+    .desktop figcaption { margin-top:8px; color:#294465; font-size:11px; }
+    .desktop-night figcaption { color:#ebf3fc; }
+    .wallpapers { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .download { display:inline-block; margin-top:23px; padding:10px 15px; border:1px solid #ccdaec; border-radius:10px; color:#4c70a1; background:#fff; font-size:12px; text-decoration:none; }
+    .download:hover { background:#eaf0f9; }
+    .download:focus-visible { outline:3px solid #86a8db; outline-offset:3px; }
+    footer { margin-top:30px; color:#8b99ab; font-size:11px; text-align:center; }
+    footer a { color:#6585ad; }
+    @media(min-width:1000px) { .option { padding-inline:25px; } }
+    @media(max-width:760px) {
+      main { padding:28px 24px; }
+      header { padding-bottom:24px; }
+      h1 { font-size:24px; }
+      .edition { display:none; }
+      .options { gap:14px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .option { padding:14px 15px; border-radius:16px; }
+      .app-icon { width:min(100%,154px); }
+      .detail { grid-template-columns:1fr; gap:24px; }
+    }
+    @media(max-width:400px) {
+      main { padding:24px 16px; }
+      h1 { font-size:22px; letter-spacing:.02em; }
+      .options { gap:10px; }
+      .option { padding:10px 12px 13px; }
+      .option-name { gap:7px; font-size:14px; }
+      .meaning { min-height:40px; font-size:11px; }
+      .tone { font-size:9px; letter-spacing:0; }
+      .miniatures { gap:21px; }
+      .desktop { min-height:150px; padding:18px; }
+    }
+    @media(prefers-reduced-motion:no-preference) { .image-button img { transition:transform .18s ease; } .image-button:hover img { transform:translateY(-3px); } }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="comparison" id="comparison" aria-label="六款蓝色图标对比">
+      <header>
+        <div>
+          <p class="wordmark">VENUS / A LITTLE BLUE, A LITTLE LOVE</p>
+          <h1>把喜欢，藏进一点蓝色。</h1>
+          <p class="sub">六种简约的浪漫</p>
+        </div>
+        <p class="edition">ICON EXPLORATIONS<br>FOR SOMEONE SPECIAL</p>
+      </header>
+      <div class="options">
+        <article class="option" data-id="A">
+          <button type="button" class="image-button" aria-label="预览 A 星轨"><img class="app-icon" src="a-star-orbit.png" alt="雾蓝底色，米白色星芒与环绕星轨" width="178" height="178"></button>
+          <h2 class="option-name"><span class="letter">A</span>星轨</h2>
+          <p class="meaning">那么多星光，我只围着你。</p>
+          <p class="tone">雾蓝 · 含蓄 · 呼应 Venus</p>
+        </article>
+        <article class="option" data-id="B">
+          <button type="button" class="image-button" aria-label="预览 B 月吻"><img class="app-icon" src="b-moon-kiss.png" alt="柔蓝底色，一弯米白色月亮怀抱小爱心" width="178" height="178"></button>
+          <h2 class="option-name"><span class="letter">B</span>月吻</h2>
+          <p class="meaning">月亮替我，说一声晚安。</p>
+          <p class="tone">柔蓝 · 温柔 · 甜一点</p>
+        </article>
+        <article class="option" data-id="C">
+          <button type="button" class="image-button" aria-label="预览 C 蓝蝶"><img class="app-icon" src="c-blue-butterfly.png" alt="冰蓝底色，蓝色翅膀构成轻盈的蝴蝶轮廓" width="178" height="178"></button>
+          <h2 class="option-name"><span class="letter">C</span>蓝蝶</h2>
+          <p class="meaning">想到你，心里就有蝴蝶。</p>
+          <p class="tone">冰蓝 · 清透 · 轻盈</p>
+        </article>
+        <article class="option" data-id="D">
+          <button type="button" class="image-button" aria-label="预览 D 心潮"><img class="app-icon" src="d-heart-tide.png" alt="海蓝底色，一颗爱心连成柔软的海浪线条" width="178" height="178"></button>
+          <h2 class="option-name"><span class="letter">D</span>心潮</h2>
+          <p class="meaning">每一次心动，都有回响。</p>
+          <p class="tone">海蓝 · 自由 · 浪漫</p>
+        </article>
+        <article class="option" data-id="E">
+          <button type="button" class="image-button" aria-label="预览 E 蓝玫瑰"><img class="app-icon" src="e-blue-rose.png" alt="粉雾蓝底色，一朵简化的蓝色玫瑰" width="178" height="178"></button>
+          <h2 class="option-name"><span class="letter">E</span>蓝玫瑰</h2>
+          <p class="meaning">把一朵蓝色的喜欢，送给你。</p>
+          <p class="tone">粉雾蓝 · 细腻 · 礼物感</p>
+        </article>
+        <article class="option" data-id="F">
+          <button type="button" class="image-button" aria-label="预览 F 偏爱 V"><img class="app-icon" src="f-venus-v.png" alt="深夜蓝底色，流线形米白色 V 与一颗小星芒" width="178" height="178"></button>
+          <h2 class="option-name"><span class="letter">F</span>偏爱 V</h2>
+          <p class="meaning">名字是 Venus，心意是你。</p>
+          <p class="tone">夜蓝 · 克制 · 专属感</p>
+        </article>
+      </div>
+      <div class="board-footer"><span>简约轮廓 / 蓝色与留白 / 一点藏起来的心意</span><strong>含蓄选 A · 清透选 C · 温柔选 B</strong></div>
+    </section>
+    <section class="detail" aria-label="选中图标的尺寸与桌面效果">
+      <div>
+        <h2 id="selected-title" aria-live="polite">A · 星轨</h2>
+        <p id="selected-note">把她当作特别的那颗星。含蓄，也呼应 Venus 的名字。</p>
+        <div class="miniatures">
+          <figure class="size-sample"><img data-preview src="a-star-orbit.png" alt="星轨 120 像素预览" width="120" height="120"><figcaption>120 px</figcaption></figure>
+          <figure class="size-sample"><img data-preview src="a-star-orbit.png" alt="星轨 60 像素预览" width="60" height="60"><figcaption>60 px</figcaption></figure>
+          <figure class="size-sample"><img data-preview src="a-star-orbit.png" alt="星轨 32 像素预览" width="32" height="32"><figcaption>32 px</figcaption></figure>
+          <figure class="size-sample"><img data-preview class="watch" src="a-star-orbit.png" alt="星轨圆形裁切预览" width="44" height="44"><figcaption>圆形裁切</figcaption></figure>
+        </div>
+        <a class="download" id="download" href="a-star-orbit.png" download>保存 A · 星轨原图</a>
+      </div>
+      <div>
+        <h2>桌面效果</h2>
+        <div class="wallpapers">
+          <div class="desktop"><figure><img data-preview src="a-star-orbit.png" alt="星轨浅色桌面效果" width="60" height="60"><figcaption>Venus</figcaption></figure></div>
+          <div class="desktop desktop-night"><figure><img data-preview src="a-star-orbit.png" alt="星轨深色桌面效果" width="60" height="60"><figcaption>Venus</figcaption></figure></div>
+        </div>
+      </div>
+    </section>
+    <footer>点击任一图标切换预览 · 概念图稿 · <a href="generation-prompts.json">生成说明与完整提示词</a></footer>
+  </main>
+  <script>
+    (() => {
+      const variants = {
+        A: { name:'星轨', file:'a-star-orbit.png', note:'把她当作特别的那颗星。含蓄，也呼应 Venus 的名字。' },
+        B: { name:'月吻', file:'b-moon-kiss.png', note:'月亮和小爱心像一句晚安。温柔，喜欢也表达得更直接。' },
+        C: { name:'蓝蝶', file:'c-blue-butterfly.png', note:'用两片蓝色翅膀，藏一点心动。整体最清透、轻盈。' },
+        D: { name:'心潮', file:'d-heart-tide.png', note:'爱心连着海浪，像心意轻轻荡开。适合喜欢海与自由的她。' },
+        E: { name:'蓝玫瑰', file:'e-blue-rose.png', note:'一朵可以每天看见的蓝玫瑰。六款里，礼物与告白的意味更明显。' },
+        F: { name:'偏爱 V', file:'f-venus-v.png', note:'用 Venus 的首字母与一点星光，做一个属于她的记号。克制，适合长期使用。' }
+      };
+      const images = Array.from(document.querySelectorAll('[data-preview]'));
+      const buttons = Array.from(document.querySelectorAll('.image-button'));
+      const title = document.getElementById('selected-title');
+      const note = document.getElementById('selected-note');
+      const download = document.getElementById('download');
+      function select(id) {
+        const variant = variants[id];
+        if (!variant) return;
+        title.textContent = id + ' · ' + variant.name;
+        note.textContent = variant.note;
+        images.forEach(image => {
+          image.src = variant.file;
+          image.alt = variant.name + ' · ' + (image.classList.contains('watch') ? '圆形裁切预览' : image.width + ' 像素预览');
+        });
+        download.href = variant.file;
+        download.textContent = '保存 ' + id + ' · ' + variant.name + '原图';
+        buttons.forEach(button => button.setAttribute('aria-pressed', String(button.closest('[data-id]').dataset.id === id)));
+      }
+      buttons.forEach(button => button.addEventListener('click', () => select(button.closest('[data-id]').dataset.id)));
+      select('A');
+    })();
+  </script>
+</body>
+</html>

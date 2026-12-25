@@ -52,14 +52,14 @@ struct ChatMessageCard<Footer: View>: View {
     var links: [Int: [AssistantDestination]] = [:]
     var open: ((AssistantDestination) -> Void)?
     @ViewBuilder var footer: () -> Footer
-    @State private var disclosure: Bool?
+    @State private var expanded = true
     @State private var copied = false
 
     private var generating: Bool { trace?.active ?? (state == .receiving) }
     private var interrupted: Bool {
         state == .stopped || state == .failed || trace?.state == .stopped || trace?.state == .failed
     }
-    private var expanded: Bool { disclosure ?? (generating || interrupted) }
+    private var message: String { isUser ? text : ChatMarkdownDocument.replyBody(text) }
 
     var body: some View {
         Group {
@@ -72,39 +72,38 @@ struct ChatMessageCard<Footer: View>: View {
                 }
                 .foregroundStyle(AppTheme.ink)
                 .padding(.horizontal, 15).padding(.vertical, 11)
-                .background(AppTheme.sage, in: RoundedRectangle(cornerRadius: 18))
-                .padding(.leading, 32)
+                .background(Color(hex: 0xF2F2F4), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.leading, 44)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .contextMenu { if !text.isEmpty { Button("复制", systemImage: "doc.on.doc", action: copy) } }
             } else {
-                VStack(alignment: .leading, spacing: 14) {
+                let reply = message
+                VStack(alignment: .leading, spacing: 12) {
+                    assistantHeader
                     if let trace {
-                        analysis(trace)
+                        activity(trace)
                     } else if generating {
-                        ProgressView("正在规划").font(.subheadline)
+                        ProgressView("正在回复").font(.subheadline)
                     } else if interrupted {
                         Label(state == .stopped ? "已停止" : "未完成", systemImage: "exclamationmark.circle")
                             .font(.subheadline).foregroundStyle(AppTheme.terracotta)
                     }
-                    if !text.isEmpty {
-                        if !interrupted {
-                            Label(trace?.state == .local ? "本机摘要" : "结论", systemImage: "sparkles")
-                                .font(.headline).foregroundStyle(AppTheme.pine)
-                        }
+                    if !reply.isEmpty {
                         // AIResponse does not lay out tables; preserve the native column renderer.
-                        if text.contains("|") && text.contains("---") {
-                            ChatMarkdownText(text: text, streaming: generating)
+                        if reply.contains("|") && reply.contains("---") {
+                            ChatMarkdownText(text: reply, streaming: generating)
                         } else {
-                            AIResponse(text)
+                            AIResponse(reply)
+                                .font(.callout)
+                                .foregroundStyle(AppTheme.ink)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         if !expanded { destinations(shortcuts) }
                     }
                     footer()
-                    if !text.isEmpty && !generating {
+                    if !reply.isEmpty && !generating {
                         HStack {
-                            if let trace, trace.state != .local { Text(trace.model).lineLimit(1) }
                             Spacer()
                             Button(action: copy) {
                                 Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -132,61 +131,97 @@ struct ChatMessageCard<Footer: View>: View {
     }
 
     private func copy() {
-        UIPasteboard.general.string = ChatMarkdownDocument(text).plainText
+        UIPasteboard.general.string = ChatMarkdownDocument(message).plainText
         copied = true
     }
 
-    private func analysis(_ trace: AssistantTrace) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Button { disclosure = !expanded } label: {
-                HStack(spacing: 8) {
-                    if generating && trace.state != .waiting {
-                        ProgressView().controlSize(.small).tint(AppTheme.pine).frame(width: 20)
-                    } else {
-                        Image(systemName: "list.bullet.clipboard").frame(width: 20)
-                    }
-                    Text("分析").fontWeight(.semibold)
-                    Text(trace.status).font(.subheadline).foregroundStyle(AppTheme.secondary)
-                    Spacer()
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.weight(.medium))
-                }
-                .foregroundStyle(AppTheme.pine)
-                .frame(minHeight: 32).contentShape(Rectangle())
+    private var assistantHeader: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                Circle().frame(width: 4, height: 4)
+                Circle().frame(width: 4, height: 4).opacity(0.55)
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(expanded ? "已展开" : "已折叠")
+            .frame(width: 25, height: 25)
+            .background(Color(hex: 0xF5F5F6), in: Circle())
+            .accessibilityHidden(true)
+            Text(trace?.state == .local ? "本机" : (trace?.model ?? "助手"))
+                .font(.footnote).textSelection(.enabled)
+        }
+        .foregroundStyle(AppTheme.ink)
+    }
+
+    private func activity(_ trace: AssistantTrace) -> some View {
+        let hasDetails = trace.active || !trace.steps.isEmpty || !trace.basis.isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            if hasDetails {
+                Button { expanded.toggle() } label: {
+                    HStack(spacing: 6) {
+                        summary(trace)
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.caption2)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? "已展开" : "已折叠")
+            } else {
+                summary(trace)
+            }
             if expanded {
-                VStack(alignment: .leading, spacing: 13) {
-                    ForEach(Array(trace.steps.enumerated()), id: \.offset) { index, step in
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: step.failed ? "exclamationmark.circle" : "checkmark.circle.fill")
-                                .foregroundStyle(step.failed ? AppTheme.terracotta : AppTheme.pine).frame(width: 18)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(step.title).fontWeight(.medium).foregroundStyle(AppTheme.ink)
-                                if !step.summary.isEmpty { Text(step.summary) }
-                                destinations(links[index] ?? [])
-                            }
-                        }
-                    }
-                    ForEach(Array(trace.plan.enumerated()), id: \.offset) { index, title in
+                if !trace.basis.isEmpty {
+                    note(trace.basis)
+                } else if let first = trace.steps.first, !first.failed, let description = first.searchDescription {
+                    note(description)
+                }
+                ForEach(Array(trace.steps.enumerated()), id: \.offset) { index, step in
+                    operation(step, index: index)
+                }
+                if let progress = trace.progress { note(progress) }
+                ForEach(Array(trace.plan.enumerated()), id: \.offset) { index, title in
+                    if !(index == 0 && trace.state == .working && title == trace.activity) {
                         Label(title, systemImage: index == 0 ? "circle.dotted" : "circle")
-                            .foregroundStyle(index == 0 ? AppTheme.pine : AppTheme.secondary)
-                    }
-                    if trace.steps.isEmpty && trace.plan.isEmpty {
-                        Text(generating ? (trace.state == .planning ? "正在判断需要哪些资料…" : "根据本轮问题整理答复。") : "本轮没有已完成的工具操作。")
                     }
                 }
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.secondary)
-                .padding(.leading, 18)
-                .overlay(alignment: .leading) { Rectangle().fill(AppTheme.line).frame(width: 1) }
-                .padding(.leading, 9)
-            }
-            if !trace.basis.isEmpty {
-                Text(trace.basis).font(.subheadline).lineSpacing(3).foregroundStyle(AppTheme.ink.opacity(0.75))
-                    .textSelection(.enabled)
             }
         }
+        .font(.footnote)
+        .foregroundStyle(AppTheme.secondary)
+    }
+
+    private func summary(_ trace: AssistantTrace) -> some View {
+        Group {
+            if trace.active {
+                TimelineView(.periodic(from: trace.started, by: 1)) { context in
+                    Text(trace.summary(at: context.date))
+                }
+            } else {
+                Text(trace.summary(at: .now))
+            }
+        }
+        .monospacedDigit()
+        .multilineTextAlignment(.leading)
+        .foregroundStyle(interrupted ? AppTheme.terracotta : AppTheme.secondary)
+    }
+
+    private func note(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 11) {
+            Image(systemName: "text.alignleft").frame(width: 20).accessibilityHidden(true)
+            Text(text).lineSpacing(4).foregroundStyle(AppTheme.ink.opacity(0.8)).textSelection(.enabled)
+        }
+    }
+
+    private func operation(_ step: AssistantTrace.Step, index: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 11) {
+            Image(systemName: step.failed ? "exclamationmark.circle" : step.symbol)
+                .frame(width: 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(step.title).foregroundStyle(step.failed ? AppTheme.terracotta : AppTheme.ink)
+                if !step.summary.isEmpty { Text(step.summary).font(.caption).lineSpacing(3) }
+                destinations(links[index] ?? [])
+            }
+        }
+        .foregroundStyle(step.failed ? AppTheme.terracotta : AppTheme.secondary)
     }
 
     private var shortcuts: [AssistantDestination] {
@@ -213,6 +248,27 @@ struct ChatMessageCard<Footer: View>: View {
                 .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
+        }
+    }
+}
+
+private extension AssistantTrace.Step {
+    var searchDescription: String? {
+        switch title {
+        case "联网搜索": return "在网页中查找与问题相关的资料。"
+        case "查询庶务", "查询已保存任务": return "在已保存的任务中查找匹配项。"
+        case "查找录音": return "在拾音中查找相关录音。"
+        case "搜索地图": return "在地图中查找符合条件的地点。"
+        default: return nil
+        }
+    }
+
+    var symbol: String {
+        switch title {
+        case "联网搜索", "读取选定资料", "读取会议转写", "核对当前录音": return "book"
+        case "查询地址", "核对地图范围": return "map"
+        case "查找本机任务", "查找本机录音", "解析查找条件", "查询已保存任务": return "magnifyingglass"
+        default: return AssistantAction.allCases.first { $0.title == title }?.symbol ?? "doc.text"
         }
     }
 }
@@ -254,6 +310,11 @@ private struct ConversationApprovalCard: View {
 }
 
 extension View {
+    func chatTranscript() -> some View {
+        scrollDismissesKeyboard(.interactively)
+            .background(Color.white)
+    }
+
     @ViewBuilder
     func conversationControls(_ run: ConversationRun?) -> some View {
         if let run, let item = run.approval {

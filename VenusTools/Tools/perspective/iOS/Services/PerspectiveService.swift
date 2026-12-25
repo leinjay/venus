@@ -14,12 +14,14 @@ struct PerspectiveService {
 
     let baseURL: URL
     private let session: URLSession
+    private let api: RemoteAPI?
 
-    init?(baseURL: String, session: URLSession = PerspectiveService.session) {
+    init?(baseURL: String, api: RemoteAPI? = nil, session: URLSession = PerspectiveService.session) {
         guard let url = Self.httpsURL(URL(string: baseURL)), url.query == nil, url.fragment == nil else {
             return nil
         }
         self.baseURL = url
+        self.api = url.host == RemoteAPI.base.host && (url.port ?? 443) == 443 ? api : nil
         self.session = session
     }
 
@@ -61,8 +63,22 @@ struct PerspectiveService {
         return url
     }
 
+    func cover(_ item: PerspectiveItem) async throws -> Data {
+        guard let name = item.coverFile, PerspectiveItem.isValidID(item.id),
+              name.range(of: #"\A[a-f0-9]{24}\.(?:jpg|png|webp|gif|avif)\z"#, options: .regularExpression) != nil
+        else { throw PerspectiveServiceError.unavailable }
+        var req = request(for: baseURL.appendingPathComponent("venus_perspective/data/covers/\(item.id)/\(name)"))
+        req.setValue("image/*", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await send(req)
+        guard response.statusCode == 200, response.mimeType?.hasPrefix("image/") == true,
+              bytes.count <= 8 * 1024 * 1024 else { throw PerspectiveServiceError.invalidResponse }
+        return bytes
+    }
+
     private func request(for url: URL) -> URLRequest {
         var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
+        if let api { request.setValue("__Host-venus=" + api.cookie, forHTTPHeaderField: "Cookie") }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         return request
     }
@@ -70,6 +86,7 @@ struct PerspectiveService {
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw PerspectiveServiceError.invalidResponse }
+        if response.statusCode == 401 { throw RemoteFailure.expired }
         return (data, response)
     }
 

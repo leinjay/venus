@@ -40,6 +40,12 @@
 		B10000000000000000000001 /* VenusToolsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* VenusToolsApp.swift */; };
 		B10000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContentView.swift */; };
 		B10000000000000000000016 /* AppleAccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* AppleAccountStore.swift */; };
+		F1BB00000000000000000001 /* SyncPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000001 /* SyncPlan.swift */; };
+		F1BB00000000000000000002 /* RemoteAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000002 /* RemoteAccount.swift */; };
+		F1BB00000000000000000003 /* RemoteAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000003 /* RemoteAPI.swift */; };
+		F1BB00000000000000000004 /* RemoteLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000004 /* RemoteLibrary.swift */; };
+		F1BB00000000000000000005 /* RemoteLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000005 /* RemoteLoginView.swift */; };
+		F1BB00000000000000000006 /* RemoteSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000006 /* RemoteSync.swift */; };
 		B10000000000000000000006 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* AppTheme.swift */; };
 		B10000000000000000000008 /* VenusToolsWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* VenusToolsWatchApp.swift */; };
 		B10000000000000000000011 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* AppTheme.swift */; };
@@ -260,6 +266,12 @@
 		A10000000000000000000001 /* VenusToolsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/App/VenusToolsApp.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/App/ContentView.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000014 /* AppleAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAccountStore.swift; sourceTree = "<group>"; };
+		F1AA00000000000000000001 /* SyncPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/Core/SyncPlan.swift; sourceTree = SOURCE_ROOT; };
+		F1AA00000000000000000002 /* RemoteAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteAccount.swift; sourceTree = SOURCE_ROOT; };
+		F1AA00000000000000000003 /* RemoteAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteAPI.swift; sourceTree = SOURCE_ROOT; };
+		F1AA00000000000000000004 /* RemoteLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteLibrary.swift; sourceTree = SOURCE_ROOT; };
+		F1AA00000000000000000005 /* RemoteLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteLoginView.swift; sourceTree = SOURCE_ROOT; };
+		F1AA00000000000000000006 /* RemoteSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteSync.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000015 /* VenusToolsAppleSignIn.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VenusToolsAppleSignIn.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000006 /* VenusToolsWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Watch/App/VenusToolsWatchApp.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000009 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Theme/AppTheme.swift; sourceTree = SOURCE_ROOT; };
@@ -910,6 +922,12 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000014 /* AppleAccountStore.swift */,
+				F1AA00000000000000000001 /* SyncPlan.swift */,
+				F1AA00000000000000000002 /* RemoteAccount.swift */,
+				F1AA00000000000000000003 /* RemoteAPI.swift */,
+				F1AA00000000000000000004 /* RemoteLibrary.swift */,
+				F1AA00000000000000000005 /* RemoteLoginView.swift */,
+				F1AA00000000000000000006 /* RemoteSync.swift */,
 				A10000000000000000000002 /* ContentView.swift */,
 				DE693AB8E5E985E2243F3B03 /* Info.plist */,
 				A10000000000000000000001 /* VenusToolsApp.swift */,
@@ -1316,6 +1334,12 @@
 				F10000000000000000000001 /* SharedAudioInbox.swift in Sources */,
 				B10000000000000000000002 /* ContentView.swift in Sources */,
 				B10000000000000000000016 /* AppleAccountStore.swift in Sources */,
+				F1BB00000000000000000001 /* SyncPlan.swift in Sources */,
+				F1BB00000000000000000002 /* RemoteAccount.swift in Sources */,
+				F1BB00000000000000000003 /* RemoteAPI.swift in Sources */,
+				F1BB00000000000000000004 /* RemoteLibrary.swift in Sources */,
+				F1BB00000000000000000005 /* RemoteLoginView.swift in Sources */,
+				F1BB00000000000000000006 /* RemoteSync.swift in Sources */,
 				C64000000000000000000011 /* PerspectiveContent.swift in Sources */,
 				C64000000000000000000012 /* PerspectiveService.swift in Sources */,
 				C64000000000000000000013 /* PerspectiveStore.swift in Sources */,

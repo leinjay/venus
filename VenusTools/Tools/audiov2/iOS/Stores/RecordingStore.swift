@@ -1289,17 +1289,54 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return existing.isEmpty ? value : existing + "\n" + value
     }
 
+    var canSync: Bool { writable && analysisHistoryWritable }
+
+    func applyRemoteRecording(_ value: VoiceRecording?, id: UUID) throws {
+        guard activeRecordingTargetID != id, interruptedRecordingID != id, workingID != id,
+              !pendingAutomaticProcessingIDs.contains(id), recording(id)?.cloudTranscription == nil else {
+            throw RemoteFailure.changed
+        }
+        let previous = recordings
+        recordings.removeAll { $0.id == id }
+        if let value {
+            recordings.append(value)
+            recordings.sort { $0.createdAt > $1.createdAt }
+        }
+        do { try persist() }
+        catch { recordings = previous; throw error }
+        if playingID == id { finishPlayback() }
+        if value == nil, let removed = previous.first(where: { $0.id == id }) {
+            let retained = Set(recordings.flatMap(\.audioFileNames))
+            for url in RecordingStorage.audioURLs(for: removed) where !retained.contains(url.lastPathComponent) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    func applyRemoteAnalysis(_ value: RecordingAnalysisArchive?, id: UUID) throws {
+        let previous = analysisHistory
+        analysisHistory.removeAll { $0.id == id }
+        if let value {
+            analysisHistory.append(value)
+            analysisHistory.sort { $0.savedAt > $1.savedAt }
+        }
+        do { try persistAnalysisHistory() }
+        catch { analysisHistory = previous; throw error }
+    }
+
     private func persist() throws {
         guard writable else { throw ModelFailure("录音库不可写，请检查设备存储空间") }
         var value = VoiceRecordingCatalog(recordings: recordings)
         let assignedIDs = value.assignDisplayIDs()
         try JSONEncoder().encode(value).write(to: RecordingStorage.catalogURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         if assignedIDs { recordings = value.recordings }
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
 
     private func persistAnalysisHistory() throws {
         guard writable, analysisHistoryWritable else { throw ModelFailure("分析缓存不可写，原文件已保留") }
         try JSONEncoder().encode(analysisHistory).write(to: RecordingStorage.analysisHistoryURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

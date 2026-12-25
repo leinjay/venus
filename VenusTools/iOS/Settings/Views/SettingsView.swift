@@ -20,6 +20,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack(path: $navigation.settingsPath) {
             List {
+                RemoteAccountSection()
                 AppleAccountSection(account: appleAccount)
 
                 Section("外观") {

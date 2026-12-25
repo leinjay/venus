@@ -236,10 +236,34 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertEqual(loaded.steps, trace.steps)
         XCTAssertEqual(loaded.steps.count, 1)
         XCTAssertEqual(loaded.basis, "今天有两项任务")
-        XCTAssertEqual(loaded.status, "1 步 · 5 秒")
+        XCTAssertEqual(loaded.summary(at: start.addingTimeInterval(90)), "已用时 5 秒 · 1 项操作")
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("未执行步骤"))
         XCTAssertNil(AssistantTrace.restore(nil))
         XCTAssertNil(AssistantTrace.restore(Data("invalid".utf8)))
+    }
+
+    func testActivitySummaryCountsRecordedOperationsOnlyAndFreezesAtCompletion() {
+        let start = Date(timeIntervalSince1970: 100)
+        var trace = AssistantTrace(model: "model", started: start)
+        trace.move(to: .waiting, plan: ["查询庶务", "查看收藏地点和路线"])
+        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(3)), "已用时 3 秒 · 等待确认")
+        trace.record("查询庶务", "找到 1 项任务")
+        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(6)), "已用时 6 秒 · 1 项操作")
+        trace.record("查看收藏地点和路线", "匹配 2 个收藏地点")
+        trace.finish(.complete, now: start.addingTimeInterval(16))
+        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(20)), "已用时 16 秒 · 2 项操作")
+        XCTAssertNil(trace.progress)
+    }
+
+    func testDirectReplyAndFailedOperationSummaries() {
+        let start = Date(timeIntervalSince1970: 100)
+        var direct = AssistantTrace(model: "model", started: start)
+        direct.finish(.complete, now: start.addingTimeInterval(2))
+        XCTAssertEqual(direct.summary(at: start), "已用时 2 秒")
+        var failed = AssistantTrace(model: "model", started: start)
+        failed.record("联网搜索", "已拒绝，未执行", failed: true)
+        failed.finish(.complete, now: start.addingTimeInterval(4))
+        XCTAssertEqual(failed.summary(at: start), "已用时 4 秒 · 1 项操作 · 有操作未完成")
     }
 
     func testStoppedRunCannotTurnIntoCompletedResult() {

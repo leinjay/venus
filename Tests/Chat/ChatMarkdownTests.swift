@@ -2,6 +2,15 @@ import XCTest
 @testable import VenusChatCore
 
 final class ChatMarkdownTests: XCTestCase {
+    func testReplyBodyDropsOnlyLeadingAssistantLabels() {
+        for label in ["分析结果：", "### 分析结果\n\n", "**结论**：", "**最终答复：** ", "回答: ", "结果：", "最终答案："] {
+            XCTAssertEqual(ChatMarkdownDocument.replyBody(label + "请打开 **文件**。"), "请打开 **文件**。")
+        }
+        for text in ["分析结果显示有两项。", "## 分析方法\n分两步。", "请看下文。\n结论：保留", "结论", "分析结果：", "    分析结果：原文"] {
+            XCTAssertEqual(ChatMarkdownDocument.replyBody(text), text)
+        }
+    }
+
     func testHeadingsEmphasisLinksAndParagraphsCopyAsRenderedText() {
         let document = ChatMarkdownDocument("# 项目计划\n\n这是 **重点**、*强调*、~~删除~~和[链接](https://example.com)。\n\n下一段。")
         XCTAssertEqual(document.plainText, "项目计划\n\n这是 重点、强调、删除和链接。\n\n下一段。")

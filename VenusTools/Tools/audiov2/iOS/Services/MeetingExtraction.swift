@@ -133,6 +133,7 @@ struct MeetingExtraction: Codable, Equatable {
         let path = Self.url(for: id)
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(self).write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
 }
 
