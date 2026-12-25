@@ -61,7 +61,11 @@ enum TaskAI {
         let now = ISO8601DateFormatter().string(from: Date())
         let prompt = "当前时间：\(now)，设备时区：\(TimeZone.current.identifier)，本地日历日：\(TaskSchedule.dayString(Date()))\n最新草稿（属性以此为准）：\(json)\n最近对话（仅供理解本轮意图，不重放旧修改）：\(transcript)\n依赖候选：\(candidateText)\n本轮用户输入：\(input)"
         let output = try await run.respond(system: singleSystem, prompt: prompt, images: imageJPEGs, onProgress: onProgress)
-        let object = try parseObject(output)
+        let object: [String: Any]
+        switch try TaskDraftReply(output) {
+        case .text(let message): return TaskAIProposal(task: draft, fields: [], message: message)
+        case .object(let value): object = value
+        }
         guard let changes = object["changes"] as? [String: Any] else { throw TaskFailure("模型返回了不支持的属性，请重试或手动编辑") }
         let (result, fields) = try applyChanges(changes, input: ChatInput(input).question, to: draft, available: Array(available))
         try validateDraft(result, among: candidates, previous: draft)
@@ -97,8 +101,13 @@ enum TaskAI {
         依赖候选：\(candidateText)
         本轮用户输入：\(input)
         """
-        let (object, lookedUpIDs) = try await batchResponse(prompt: prompt, imageJPEGs: imageJPEGs, candidates: candidates,
-                                                           now: now, run: run, onProgress: onProgress)
+        let (reply, lookedUpIDs) = try await batchResponse(prompt: prompt, imageJPEGs: imageJPEGs, candidates: candidates,
+                                                          now: now, run: run, onProgress: onProgress)
+        let object: [String: Any]
+        switch reply {
+        case .text(let message): return TaskAIBatchProposal(tasks: drafts, message: message)
+        case .object(let value): object = value
+        }
         let directIDs = Set(directCandidates.map(\.id))
         let available = directCandidates + candidates.filter { lookedUpIDs.contains($0.id) && !directIDs.contains($0.id) }
         guard let edits = object["tasks"] as? [[String: Any]],
@@ -148,7 +157,7 @@ enum TaskAI {
     @MainActor
     private static func batchResponse(prompt: String, imageJPEGs: [Data], candidates: [ReminderItem], now: Date,
                                       run: ConversationRun,
-                                      onProgress: (@MainActor @Sendable (String) -> Void)?) async throws -> ([String: Any], Set<UUID>) {
+                                      onProgress: (@MainActor @Sendable (String) -> Void)?) async throws -> (TaskDraftReply, Set<UUID>) {
         let maxQueries = 5
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -159,8 +168,8 @@ enum TaskAI {
             let instructions = count < maxQueries ? lookupInstructions : "本轮任务查询次数已用完。请根据现有结果回复，说明显示范围，不再发起查询。"
             let output = try await run.respond(system: batchSystem + "\n" + instructions, prompt: context,
                                                images: imageJPEGs, onProgress: onProgress)
-            let object = try parseObject(output)
-            guard let query = object["query_tasks"] else { return (object, lookedUpIDs) }
+            let reply = try TaskDraftReply(output)
+            guard case .object(let object) = reply, let query = object["query_tasks"] else { return (reply, lookedUpIDs) }
             guard count < maxQueries else { break }
             guard object.count == 1, let args = query as? [String: Any],
                   Set(args.keys).isSubset(of: ["id", "keyword", "status", "fromDate", "toDate", "offset", "limit"]),
@@ -287,12 +296,6 @@ enum TaskAI {
     }
 
     static func parseObject(_ output: String) throws -> [String: Any] {
-        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleaned: String
-        if text.hasPrefix("```"), text.hasSuffix("```") {
-            let lines = text.components(separatedBy: "\n"); cleaned = lines.dropFirst().dropLast().joined(separator: "\n")
-        } else { cleaned = text }
-        guard let data = cleaned.data(using: .utf8), let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw TaskFailure("模型未返回完整结构化结果，请重试；原输入已保留") }
-        return value
+        try TaskDraftReply.parseObject(output)
     }
 }

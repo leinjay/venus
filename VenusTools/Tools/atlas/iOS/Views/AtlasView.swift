@@ -71,6 +71,7 @@ struct AtlasView: View {
     @State private var navigationCamera = NavigationCamera.following
     @State private var showCamera = false
     @State private var showDriveDemo = false
+    @State private var neighborhood: AtlasStreetMap.Area?
     @State private var streetReady = false
     @State private var streetFailed = false
     @State private var expiredPose: Date?
@@ -148,11 +149,21 @@ struct AtlasView: View {
               fix.timestamp == pose.timestamp, guidance.canRenderStreet else { return false }
         return true
     }
-    private var streetVisible: Bool { streetReady && streetEligible }
+    private var streetQuery: AtlasStreetMap.Query? {
+        guard streetEligible, let pose = guidance.pose else { return nil }
+        return AtlasStreetMap.Query(coordinate: pose.coordinate, datum: AtlasMaps.mainlandDatum)
+    }
+    private var nearby: AtlasStreetMap.Area? {
+        guard let neighborhood, !neighborhood.features.isEmpty, let query = streetQuery,
+              query.shifted == neighborhood.query.shifted,
+              abs(query.x - neighborhood.query.x) <= 1, abs(query.y - neighborhood.query.y) <= 1 else { return nil }
+        return neighborhood
+    }
+    private var streetVisible: Bool { streetReady && nearby != nil }
 
     @ViewBuilder private var streetOverlay: some View {
-        if streetEligible,
-           let source = AtlasStreetScene.live(guidance, skin: driveSkin,
+        if let area = nearby,
+           let source = AtlasStreetScene.live(guidance, skin: driveSkin, area: area, showsLanes: showsLanes,
                diagram: laneMatch.flatMap { $0.0 == laneQuery ? $0.1 : nil },
                speed: store.navigationFix?.speed ?? -1, symbol: guidanceSymbol) {
             AtlasStreetScene(source: source, onReady: { streetReady = true }, onFailure: { streetFailed = true })
@@ -246,7 +257,12 @@ struct AtlasView: View {
         .toolbar(guidance.route == nil && directionsStops == nil ? .visible : .hidden, for: .tabBar)
         .toolbarBackground(.hidden, for: .tabBar)
         .fullScreenCover(isPresented: $showDriveDemo) { AtlasStreetDemo() }
-        .onChange(of: streetEligible) { _, eligible in if !eligible { streetReady = false } }
+        .onChange(of: nearby != nil) { _, available in if !available { streetReady = false } }
+        .task(id: streetQuery) {
+            guard let query = streetQuery else { neighborhood = nil; return }
+            let result = await AtlasStreetMap.shared.area(for: query)
+            if !Task.isCancelled { neighborhood = result }
+        }
         .onChange(of: use3D) { _, _ in streetFailed = false }
         .onChange(of: cityEnabled) { _, _ in streetFailed = false }
         .sheet(item: $panel, onDismiss: finishPresentation, content: sheet)
@@ -765,6 +781,12 @@ struct AtlasView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var cityStatusTitle: String {
+        if !streetEligible { return "待定位匹配" }
+        if streetQuery == nil || AtlasStreetMap.dataURL == nil || neighborhood?.features.isEmpty == true { return "系统 3D" }
+        return "3D 加载中"
+    }
+
     @ViewBuilder private var cityStatus: some View {
         if guidance.route?.mode == .driving, !showCamera, navigationCamera == .following, use3D {
             if !cityEnabled || streetFailed {
@@ -774,7 +796,7 @@ struct AtlasView: View {
                 }
                 .font(.caption.bold()).buttonStyle(.borderedProminent)
             } else {
-                Text(streetEligible ? "3D 加载中" : "待定位匹配")
+                Text(cityStatusTitle)
                     .font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(7).background(.regularMaterial, in: Capsule())
             }

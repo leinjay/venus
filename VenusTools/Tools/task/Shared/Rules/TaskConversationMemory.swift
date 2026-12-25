@@ -1,5 +1,49 @@
 import Foundation
 
+/// Only a complete object can request a change or a lookup. Some models answer
+/// usage questions in ordinary Markdown even when asked for a JSON envelope.
+enum TaskDraftReply {
+    case text(String)
+    case object([String: Any])
+
+    init(_ output: String) throws {
+        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let object = try? Self.parseObject(text) {
+            if Set(object.keys).isSubset(of: ["message", "basis"]),
+               let message = object["message"] as? String,
+               !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self = .text(Self.readOnly(message))
+            } else {
+                self = .object(object)
+            }
+            return
+        }
+        // Never expose partial JSON, tool calls or private reasoning as prose.
+        guard text.rangeOfCharacter(from: .letters) != nil,
+              !text.hasPrefix("["), !text.hasPrefix("\""), !["null", "true", "false"].contains(text),
+              !["{", "}", "```", "<", "query_tasks", "removeTaskIDs"].contains(where: text.contains)
+        else { throw Self.invalidFormat }
+        self = .text(Self.readOnly(text))
+    }
+
+    private static func readOnly(_ text: String) -> String {
+        String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1900)) + "\n\n仅文字回复，草稿未更改。"
+    }
+
+    private static var invalidFormat: TaskFailure { TaskFailure("模型未返回完整结构化结果，请重试；原输入已保留") }
+
+    static func parseObject(_ output: String) throws -> [String: Any] {
+        var text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```"), text.hasSuffix("```") {
+            text = text.components(separatedBy: "\n").dropFirst().dropLast().joined(separator: "\n")
+        }
+        guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+            throw invalidFormat
+        }
+        return value
+    }
+}
+
 /// Feed the same conversation back to the model, including early instructions.
 /// Long histories keep early excerpts plus the most recent complete turns.
 enum TaskConversationMemory {

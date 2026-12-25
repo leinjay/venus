@@ -1,11 +1,12 @@
 import SwiftUI
 import WebKit
+import MapKit
 
 /// Only the explicit simulator can show synthetic signal phases or speed advice.
 struct AtlasStreetScene: UIViewRepresentable {
     enum Source {
         case demo
-        case guidance([String: Any])
+        case guidance([String: Any], AtlasStreetMap.Area)
     }
     let source: Source
     let onReady: () -> Void
@@ -16,6 +17,7 @@ struct AtlasStreetScene: UIViewRepresentable {
         var parent: AtlasStreetScene
         var loaded = false
         var last: Data?
+        var sentArea: String?
         var active = true
         init(_ parent: AtlasStreetScene) { self.parent = parent }
 
@@ -30,7 +32,12 @@ struct AtlasStreetScene: UIViewRepresentable {
         }
 
         func send(to web: WKWebView) {
-            guard active, loaded, case let .guidance(sample) = parent.source else { return }
+            guard active, loaded, case let .guidance(frame, area) = parent.source else { return }
+            var sample = frame
+            if sentArea != area.query.key {
+                sample["features"] = area.features
+                sentArea = area.query.key
+            }
             guard let data = try? JSONSerialization.data(withJSONObject: sample, options: .sortedKeys) else {
                 DispatchQueue.main.async { self.fail() }
                 return
@@ -94,7 +101,8 @@ struct AtlasStreetScene: UIViewRepresentable {
         web.stopLoading()
     }
 
-    static func live(_ guidance: AtlasGuidance, skin: AtlasDriveSkin, diagram: AtlasLaneDiagram?,
+    static func live(_ guidance: AtlasGuidance, skin: AtlasDriveSkin, area: AtlasStreetMap.Area,
+                     showsLanes: Bool, diagram: AtlasLaneDiagram?,
                      speed: Double, symbol: String) -> Source? {
         guard let window = guidance.streetWindow, let update = guidance.update,
               let route = guidance.route, let pose = guidance.pose else { return nil }
@@ -113,14 +121,20 @@ struct AtlasStreetScene: UIViewRepresentable {
             (lane.highlighted ? "*" : "") + lane.arrows.map(\.rawValue).joined(separator: "|")
         }
         let hasApproach = diagram?.carriageway.isEmpty == false && guidance.laneJunction != nil
+        let approach: [[Double]] = (diagram?.carriageway ?? []).map { coordinate in
+            let p = MKMapPoint((area.query.shifted ? AtlasGCJ02.offset(coordinate) : coordinate).value)
+            return [(p.x - area.origin.x) * window.scale, (p.y - area.origin.y) * window.scale]
+        }
         let maneuver = guidance.nextManeuver
         let road = maneuver?.roadName ?? maneuver?.roadAfterTurn.map { "前方 · " + $0 } ?? ""
         let sections: [[Any]] = guidance.trafficSections.map { [$0.status.rawValue, $0.distance] }
         return .guidance([
             "key": window.key, "base": window.base, "progress": window.progress, "points": window.points,
             "time": pose.timestamp.timeIntervalSince1970, "reduce": UIAccessibility.isReduceMotionEnabled,
-            "junction": hasApproach ? window.turn : -1000, "lanes": lanes,
-            "turnAt": window.turn, "sections": sections,
+            "approach": approach, "junction": hasApproach ? window.turn : -1000, "lanes": lanes,
+            "turnAt": window.turn, "sections": sections, "areaKey": area.query.key,
+            "showLanes": showsLanes, "offsetX": (area.origin.x - window.origin.x) * window.scale,
+            "offsetZ": (area.origin.y - window.origin.y) * window.scale,
             "night": skin.isNight, "warm": skin.light == .dawn || skin.light == .dusk,
             "phase": skin.light.rawValue, "sky": skin.sky.rawValue, "festival": skin.festival?.rawValue ?? "",
             "guide": hex(skin.guide), "glow": hex(skin.glow), "car": hex(skin.carPaint),
@@ -128,7 +142,7 @@ struct AtlasStreetScene: UIViewRepresentable {
             "speed": speed.isFinite ? speed : -1, "turn": turn, "next": update.nextDistance ?? update.remainingDistance,
             "remaining": update.remainingDistance, "total": max(1, route.distance),
             "instruction": update.instruction, "road": road
-        ])
+        ], area)
     }
 
     private static func hex(_ color: UIColor) -> String {

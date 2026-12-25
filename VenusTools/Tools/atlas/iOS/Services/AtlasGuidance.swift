@@ -129,6 +129,8 @@ final class AtlasGuidance: ObservableObject {
     private var streetMatched = false
     struct StreetWindow {
         let key: String
+        let origin: MKMapPoint
+        let scale: Double
         let base, progress, turn: Double
         let points: [[Double]]
     }
@@ -151,7 +153,8 @@ final class AtlasGuidance: ObservableObject {
             samples.append([segment.totalBefore + segment.width, x, z])
         }
         let turn = nextManeuver.map { totalLength * $0.afterMeters / leg.distance } ?? -1000
-        return StreetWindow(key: "\(route.id)-\(legIndex)", base: base, progress: traveled,
+        return StreetWindow(key: "\(route.id)-\(legIndex)", origin: first.start, scale: first.scale,
+                            base: base, progress: traveled,
                             turn: turn, points: samples)
     }
 

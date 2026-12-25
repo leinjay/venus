@@ -1144,21 +1144,25 @@ struct TaskEditorView: View {
                                                                  run: run, onProgress: progress)
                     try Task.checkCancellation()
                     guard token == requestID else { return }
-                    let keptEdits = draft.mergeTasks(proposal.tasks, from: batch)
+                    let keptEdits = proposal.tasks != batch && draft.mergeTasks(proposal.tasks, from: batch)
                     message = proposal.message + (keptEdits ? "\n已保留你在等待回复时对草稿的编辑。" : "")
                 } else {
                     let proposal = try await TaskAI.propose(input: input, imageJPEGs: imageJPEGs, draft: base, candidates: store.reminders,
                                                             dialogue: dialogue, run: run, onProgress: progress)
                     try Task.checkCancellation()
                     guard token == requestID else { return }
-                    var changed = draft.task; conflicts = []; conflictingTask = proposal.task
-                    for field in proposal.fields {
-                        if draft.fieldRevisions[field.rawValue, default: 0] != revisions[field.rawValue, default: 0] || field.value(draft.task) != field.value(base) { conflicts.append(field) }
-                        else { field.copy(from: proposal.task, to: &changed) }
+                    if proposal.fields.isEmpty {
+                        message = proposal.message
+                    } else {
+                        var changed = draft.task; conflicts = []; conflictingTask = proposal.task
+                        for field in proposal.fields {
+                            if draft.fieldRevisions[field.rawValue, default: 0] != revisions[field.rawValue, default: 0] || field.value(draft.task) != field.value(base) { conflicts.append(field) }
+                            else { field.copy(from: proposal.task, to: &changed) }
+                        }
+                        draft.task = changed
+                        appliedFields = TaskField.allCases.filter { proposal.fields.contains($0) && !conflicts.contains($0) && $0.value(base) != $0.value(changed) }
+                        message = proposal.message + (conflicts.isEmpty ? "" : "\n有些属性同时被修改，我保留了你的值，请在下方核对建议。")
                     }
-                    draft.task = changed
-                    appliedFields = TaskField.allCases.filter { proposal.fields.contains($0) && !conflicts.contains($0) && $0.value(base) != $0.value(changed) }
-                    message = proposal.message + (conflicts.isEmpty ? "" : "\n有些属性同时被修改，我保留了你的值，请在下方核对建议。")
                 }
                 if let batch {
                     let changed = batch != draft.tasks

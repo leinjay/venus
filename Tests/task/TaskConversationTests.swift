@@ -2,6 +2,39 @@ import XCTest
 @testable import VenusTaskCore
 
 final class TaskConversationTests: XCTestCase {
+    func testUsageAnswersAreReadOnlyEvenWithoutTheTaskEnvelope() throws {
+        let answer = "直接描述要做的事即可。\n\n- **示例**：明天九点交周报"
+        let messageOnly = try JSONEncoder().encode(["message": answer, "basis": "任务编辑说明"])
+        for output in [answer, String(decoding: messageOnly, as: UTF8.self)] {
+            guard case .text(let message) = try TaskDraftReply(output) else { return XCTFail("文字回复不应产生操作") }
+            XCTAssertEqual(message, answer + "\n\n仅文字回复，草稿未更改。")
+        }
+        // Map planning and search use the strict object decoder.
+        XCTAssertThrowsError(try TaskDraftReply.parseObject(answer))
+    }
+
+    func testDraftOperationsAlwaysRequireFieldValidation() throws {
+        for (raw, key) in [
+            (#"{"message":"改标题","changes":{"title":"交周报"}}"#, "changes"),
+            (#"{"message":"说明","tasks":[],"removeTaskIDs":[]}"#, "tasks"),
+            (#"{"query_tasks":{"keyword":"周报"}}"#, "query_tasks"),
+            (#"{"message":"说明","tasks":"无效"}"#, "tasks")
+        ] {
+            for output in [raw, "```json\n" + raw + "\n```"] {
+                guard case .object(let object) = try TaskDraftReply(output) else { return XCTFail("不能绕过属性校验") }
+                XCTAssertNotNil(object[key])
+            }
+        }
+    }
+
+    func testBrokenDraftResponsesAreNeverPresentedAsAnswers() {
+        for output in ["", "null", "[]", #"[{"title":"周报"}]"#, #"{"message":"未结束"#,
+                       "说明\n{\"tasks\":[]}", "```json\n未完成", "<think>隐藏内容</think>",
+                       "query_tasks()", "removeTaskIDs: []"] {
+            XCTAssertThrowsError(try TaskDraftReply(output), output)
+        }
+    }
+
     func testFailedTurnSkipsItsRequestAndPreservesEarlierAnswer() {
         let messages = [
             TaskMessage(isUser: true, text: "先前的问题", state: .complete),

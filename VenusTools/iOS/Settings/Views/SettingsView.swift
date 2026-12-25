@@ -226,6 +226,9 @@ struct AtlasRoutingSettingsView: View {
             Section {
                 Toggle("路口车道示意", isOn: $showsLanes)
                 Link("© OpenStreetMap 贡献者 · ODbL", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+                if let city = AtlasStreetMap.dataURL {
+                    ShareLink(item: city) { Label("导出离线街道与建筑数据", systemImage: "square.and.arrow.up") }
+                }
                 if let data = AtlasLaneGuidance.dataURL {
                     ShareLink(item: data) { Label("导出离线车道数据", systemImage: "square.and.arrow.up") }
                 }
