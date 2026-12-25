@@ -144,6 +144,38 @@ struct AtlasDirectionsHeader: View {
     }
 }
 
+private struct AtlasOriginDownload: View {
+    let query: AtlasStreetMap.Query
+    @ObservedObject private var downloads = AtlasStreetDownloads.shared
+    @State private var inProgress = false
+    @State private var title = "预下载起点地图"
+
+    var body: some View {
+        Button {
+            inProgress = true
+            Task { @MainActor in
+                defer { inProgress = false }
+                downloads.retry()
+                let files = await downloads.packages(for: query, download: true)
+                guard downloads.failure == nil else { title = "下载失败，重试"; return }
+                let area = await AtlasStreetMap.shared.area(for: query, files: files)
+                title = area?.features.isEmpty == false ? "起点地图已就绪" : "起点暂无覆盖"
+            }
+        } label: {
+            Label(inProgress ? "下载中…" : title, systemImage: inProgress ? "clock" : "arrow.down.circle")
+                .font(.caption.bold())
+                .foregroundStyle(.blue)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(inProgress)
+        .onChange(of: downloads.hasFiles) { _, hasFiles in
+            if !hasFiles { title = "预下载起点地图" }
+        }
+    }
+}
+
 struct AtlasRouteChoices: View {
     let routes: [AtlasRoute]
     let selected: AtlasRoute
@@ -180,6 +212,10 @@ struct AtlasRouteChoices: View {
                         if selected.mode == .driving {
                             Text(selected.trafficSections.isEmpty ? "未提供分段路况" : "规划时路况")
                                 .font(.caption).foregroundStyle(.secondary)
+                            if AtlasStreetMap.dataURL == nil, let point = selected.points.first,
+                               let query = AtlasStreetMap.Query(coordinate: point, datum: AtlasMaps.mainlandDatum) {
+                                AtlasOriginDownload(query: query).id(query.key)
+                            }
                         }
                     }
                     .lineLimit(1).minimumScaleFactor(0.8)
