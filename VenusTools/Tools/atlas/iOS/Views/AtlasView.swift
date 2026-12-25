@@ -198,7 +198,7 @@ struct AtlasView: View {
         return AtlasTaskTarget(place: place)
     }
 
-    var body: some View {
+    private var mapContent: some View {
         GeometryReader { geometry in
             ZStack {
                 mapCanvas(bottom: geometry.safeAreaInsets.bottom + dockHeight + 12,
@@ -260,6 +260,10 @@ struct AtlasView: View {
             }
             .frame(maxWidth: .infinity)
         }
+    }
+
+    private var navigationContent: some View {
+        mapContent
         .background(AppTheme.canvas.ignoresSafeArea())
         .toolbar(guidance.route == nil && directionsStops == nil ? .visible : .hidden, for: .tabBar)
         .toolbarBackground(.hidden, for: .tabBar)
@@ -284,6 +288,10 @@ struct AtlasView: View {
         }
         .onChange(of: use3D) { _, _ in streetFailed = false }
         .onChange(of: cityEnabled) { _, _ in streetFailed = false }
+    }
+
+    private var loadedContent: some View {
+        navigationContent
         .sheet(item: $panel, onDismiss: finishPresentation, content: sheet)
         .task(id: skinUpdates) { await updateDriveSkin(skinUpdates) }
         .task(id: weatherRequest) { if let request = weatherRequest { await loadWeather(request) } }
@@ -294,6 +302,10 @@ struct AtlasView: View {
             let diagram = await AtlasLaneGuidance.shared.diagram(for: query)
             if !Task.isCancelled { laneMatch = diagram.map { (query, $0) } }
         }
+    }
+
+    var body: some View {
+        loadedContent
         .onChange(of: navigation.requestedMapLink, initial: true) { _, link in
             if link != nil { openRequestedPlace() }
         }

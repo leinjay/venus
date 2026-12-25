@@ -164,7 +164,7 @@ enum TaskAI {
     }
 
     private enum BatchStep {
-        case lookup(TaskLookup)
+        case lookup(TaskLookup, Data)
         case proposal(TaskAIBatchProposal)
     }
 
@@ -193,12 +193,15 @@ enum TaskAI {
                       let lookup = try? JSONDecoder().decode(TaskLookup.self, from: data) else {
                     throw TaskFailure("模型返回的任务查询格式无效，请重试")
                 }
-                return .lookup(lookup)
+                return .lookup(lookup, data)
             }
             let lookup: TaskLookup
+            let data: Data
             switch step {
             case .proposal(let proposal): return proposal
-            case .lookup(let value): lookup = value
+            case .lookup(let value, let arguments):
+                lookup = value
+                data = arguments
             }
             let filters = [lookup.keyword, lookup.status?.title, lookup.fromDate, lookup.toDate]
                 .compactMap { $0 }.joined(separator: " · ")
