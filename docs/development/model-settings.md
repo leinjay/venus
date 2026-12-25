@@ -17,10 +17,10 @@
 
 ## GPT、代理和阿里云设置
 
-- 「设置 → GPT → 代理订阅」管理地址、地区、各节点延迟和 VPN 额度。手动保存的地址写入 Keychain；安装包预填值来自私有构建资源。前台每 30 秒测速，当前节点失效或达到其他可用节点平均延迟的两倍时切到最快可用节点。
+- 「设置 → GPT → 代理订阅」管理地址、地区、各节点延迟和 VPN 额度。手动保存的地址写入 Keychain；安装包预填值来自私有构建资源。打开 GPT 设置时每 30 秒测速，当前节点失效或达到其他可用节点平均延迟的两倍时切到最快可用节点。
 - 「设置 → GPT → GPT」管理 OpenAI Key、通用请求参数、固定短消息测试及 API 限流。请求数、响应 Token 与项目 Token 分别保存响应头的上限、余量和重置时间，按发起请求的模型保留最近一次采集值。账户余额从 OpenAI 平台查看。
-- 「设置 → 阿里云」只需填写百炼北京地域的 API Key。页面另提供请求参数、固定短消息测试和用量。对话按会话保存模型和推理程度，默认每日轮换阿里云模型。代理可用时由 OpenAI 的模型列表填充 GPT 对话候选。
-- 对话的地球按钮默认关闭。选中 Qwen4-Max、Qwen3.8-Max 或 Qwen3.8-Flash 且百炼检索可用时，开启后用当前模型检索。其他情况优先使用已配置的 Tavily，其次使用可联网的 GPT。检索只发送本轮搜索文字，当前模型根据网页材料继续回答。切换检索服务时需重新开启联网。「设置 → 联网搜索」显示检索服务的可用状态。 [百炼联网搜索](https://help.aliyun.com/zh/model-studio/web-search)
+- 「设置 → 阿里云」只需填写百炼北京地域的 API Key。页面另提供请求参数、固定短消息测试和用量。对话按会话保存模型和推理程度，默认每日轮换阿里云模型。GPT 的独立设置仅用于配置测试，不能改变对话候选。
+- 对话的地球按钮默认关闭。选中 Qwen4-Max 且百炼检索可用时，开启后用当前模型检索。其他情况使用已配置的 Tavily。检索只发送本轮搜索文字，当前模型根据网页材料继续回答。切换检索服务时需重新开启联网。「设置 → 联网搜索」显示检索服务的可用状态。 [百炼联网搜索](https://help.aliyun.com/zh/model-studio/web-search)
 - 旧博查配置、引用及专属凭据在升级时清理。
 
 ## 代码位置
@@ -50,24 +50,18 @@
 
 任务编辑页使用底部输入栏、发送/停止、真实流式自然语言和长期本机会话；返回自动保留草稿，管理模型切换到设置 Tab 并支持返回来源。流程、保留及原始录音外发例外见 [本轮对话约定](task-conversation.md)。
 
-## 2026-11-23 阿里云任务模型
+## 百炼文字模型
 
-任务新建/编辑的文字对话、智能查找、今日概览及今日总结问答改用阿里云百炼。任务新建/编辑和智能查找从输入栏左侧的圆点菜单选择模型或查看用量，今日概览在输入栏上方提供这两个入口。对话与总结独立绑定，查找跟随对话。新安装及首次升级默认 Qwen3.8-Flash；只迁移一次，此后保留分别选择的模型，不修改录音工具绑定或旧配置凭据。
-
-以下候选模型共用「设置 → 阿里云」保存的密钥。
+助手、任务、智能查找、总结、路线规划和录音分析共用下面的固定列表。模型顺序也决定每日轮换的顺序。每次读取旧设置时，列表外的选择自动回到当天轮换，保留原有凭据和轮换的推理偏好。语音转写沿用专用识别模型。
 
 | 显示名称 | API 模型 ID |
 | --- | --- |
 | Qwen4-Max | `qwen4-max` |
-| Qwen3.8-Max | `qwen3.8-max` |
-| Qwen3.8-Flash | `qwen3.8-flash` |
-| Kimi（阿里直供） | `kimi-k3` |
-| Qwen3.7-Plus | `qwen3.7-plus` |
-| Qwen3.7-Max | `qwen3.7-max` |
-| Qwen3.7-Flash | `qwen3.7-flash` |
-| DeepSeek（阿里直供） | `deepseek-v4.1-flash` |
+| GLM-5.4 | `glm-5.4` |
+| Kimi-K3.1-Pro | `kimi-k3.1-pro` |
+| Qwen4-35B-A3B | `qwen4-35b-a3b` |
 
-以上 ID 已使用所供 API Key 调用 `/models` 核对。文字请求默认使用流式回复和 `stream_options.include_usage`，Qwen 默认关闭额外思考以降低任务延迟，云端总超时 120 秒。
+列表固定在 `AliyunModels.models`，不随云端模型或免费额度变动。文字请求默认使用流式回复和 `stream_options.include_usage`，Qwen 默认关闭额外思考以降低任务延迟，云端总超时 120 秒。
 
 旧版将 `../aliyunModel/aliyun-apikey.csv` 中的配置写入 `VenusTools/iOS/Resources/AliyunCredentials.plist`。现在本地和 GitHub Actions 构建都不读取旧文件或注入百炼密钥。从该版本升级时，只需在手机上保存一次原 CSV 的 `apiKey`。
 
@@ -81,7 +75,7 @@
 
 ### 流式动效
 
-所有内置候选请求 `stream=true`，已逐个用固定短文字实测，8 个模型均返回 HTTP 200、正文、结束标记及 usage。页面将真实 SSE 阶段映射为“准备回复 / 正在思考 / 正在整理 / 核对结果”；思考标记仅在服务返回 reasoning 包时出现，不展示内部推理、协议 JSON 或未经校验的属性。交互参考 [Claude 的处理状态及计时](https://support.claude.com/en/articles/8664678-change-the-model-effort-and-thinking-settings) 和 [Cursor 的流式生命周期](https://github.com/cursor/plugins/blob/main/cursor-sdk/skills/cursor-sdk/references/streaming.md)，视觉沿用现有两套主题。
+内置候选默认请求 `stream=true`。页面将真实 SSE 阶段映射为“准备回复 / 正在思考 / 正在整理 / 核对结果”；思考标记仅在服务返回 reasoning 包时出现，不展示内部推理、协议 JSON 或未经校验的属性。交互参考 [Claude 的处理状态及计时](https://support.claude.com/en/articles/8664678-change-the-model-effort-and-thinking-settings) 和 [Cursor 的流式生命周期](https://github.com/cursor/plugins/blob/main/cursor-sdk/skills/cursor-sdk/references/streaming.md)，视觉沿用现有两套主题。
 
 等待和接收期间显示主题色环绕光点、计时与气泡流光；累积文字以独立的 24 ms 节奏推进，续包保留已显示前缀，按完整字符处理中文和组合 emoji，不把每个网络包当成一轮重播。回复结束后流光消退、状态变为完成；任务属性通过完整响应校验并合并到草稿后，实际修改的字段依次显示确认标签。停止和失败停止活动动效，不显示成功状态；历史消息不重播完成动画。
 

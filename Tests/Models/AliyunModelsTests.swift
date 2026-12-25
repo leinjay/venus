@@ -9,48 +9,50 @@ final class AliyunModelsTests: XCTestCase {
             let request = try ModelWire.request(config, key: "test-key", system: "系统", prompt: "问题")
             return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         }
-        let qwen = try body("qwen3.7-plus", effort: .low)
-        XCTAssertEqual(qwen["thinking_budget"] as? Int, 2_048)
-        XCTAssertEqual(qwen["enable_thinking"] as? Bool, true)
-        XCTAssertEqual(qwen["stream"] as? Bool, true)
-        XCTAssertNil(qwen["reasoning_effort"])
-
-        let kimi = try body("kimi-k3", effort: .max)
-        XCTAssertEqual(kimi["reasoning_effort"] as? String, "max")
-        XCTAssertNil(kimi["thinking_budget"])
-        XCTAssertThrowsError(try body("deepseek-v4.1-flash", effort: .medium))
+        for code in ["qwen4-max", "qwen4-35b-a3b"] {
+            let qwen = try body(code, effort: .low)
+            XCTAssertEqual(qwen["enable_thinking"] as? Bool, true)
+            XCTAssertEqual(qwen["stream"] as? Bool, true)
+            XCTAssertEqual(qwen["reasoning_effort"] as? String, "low")
+            XCTAssertNil(qwen["thinking_budget"])
+        }
+        let kimi = try body("kimi-k3.1-pro", effort: .medium)
+        XCTAssertEqual(kimi["reasoning_effort"] as? String, "medium")
+        XCTAssertEqual(try body("kimi-k3.1-pro", effort: .none)["enable_thinking"] as? Bool, false)
+        let glm = try body("glm-5.4", effort: .max)
+        XCTAssertEqual(glm["reasoning_effort"] as? String, "max")
+        XCTAssertThrowsError(try body("glm-5.4", effort: .none))
+        XCTAssertThrowsError(try body("glm-5.4", effort: .medium))
     }
 
     func testBailianWebSearchUsesResponsesForTheSelectedBuiltInModel() throws {
-        let codes = ["qwen4-max", "qwen3.8-max", "qwen3.8-flash"]
-        for code in codes {
-            let model = try XCTUnwrap(AliyunModels.models.first { $0.code == code })
-            var config = AliyunModels.configuration(for: model, options: .init(maxTokens: 750), effort: .low)
-            config.baseURL = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
-            XCTAssertTrue(ModelWire.supportsAliyunWebSearch(config))
-            XCTAssertFalse(ModelWire.supportsWebSearch(config))
-            let request = try ModelWire.request(config, key: "test-key", system: "搜索规则", prompt: "查询文字", webSearch: true)
-            XCTAssertEqual(request.url?.absoluteString, config.baseURL + "/responses")
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
-            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
-            XCTAssertEqual(body["model"] as? String, code)
-            XCTAssertEqual(body["tools"] as? [[String: String]], [["type": "web_search"]])
-            XCTAssertEqual(body["tool_choice"] as? String, "required")
-            XCTAssertEqual(body["store"] as? Bool, false)
-            XCTAssertEqual(body["reasoning"] as? [String: String], ["effort": "low"])
-            XCTAssertEqual(body["max_output_tokens"] as? Int, 750)
-            XCTAssertNil(body["reasoning_effort"])
-            XCTAssertNil(body["enable_search"])
-            XCTAssertNil(body["messages"])
-            let messages = try XCTUnwrap(body["input"] as? [[String: Any]])
-            XCTAssertEqual(messages.first?["content"] as? [[String: String]], [["type": "input_text", "text": "查询文字"]])
+        let code = "qwen4-max"
+        let model = try XCTUnwrap(AliyunModels.models.first { $0.code == code })
+        var config = AliyunModels.configuration(for: model, options: .init(maxTokens: 750), effort: .low)
+        config.baseURL = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+        XCTAssertTrue(ModelWire.supportsAliyunWebSearch(config))
+        XCTAssertFalse(ModelWire.supportsWebSearch(config))
+        let request = try ModelWire.request(config, key: "test-key", system: "搜索规则", prompt: "查询文字", webSearch: true)
+        XCTAssertEqual(request.url?.absoluteString, config.baseURL + "/responses")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-key")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, code)
+        XCTAssertEqual(body["tools"] as? [[String: String]], [["type": "web_search"]])
+        XCTAssertEqual(body["tool_choice"] as? String, "required")
+        XCTAssertEqual(body["store"] as? Bool, false)
+        XCTAssertEqual(body["reasoning"] as? [String: String], ["effort": "low"])
+        XCTAssertEqual(body["max_output_tokens"] as? Int, 750)
+        XCTAssertNil(body["reasoning_effort"])
+        XCTAssertNil(body["enable_search"])
+        XCTAssertNil(body["messages"])
+        let messages = try XCTUnwrap(body["input"] as? [[String: Any]])
+        XCTAssertEqual(messages.first?["content"] as? [[String: String]], [["type": "input_text", "text": "查询文字"]])
 
-            let ordinary = try ModelWire.request(config, key: "test-key", system: "系统", prompt: "文字")
-            let ordinaryBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(ordinary.httpBody)) as? [String: Any])
-            XCTAssertEqual(ordinary.url?.absoluteString, config.baseURL + "/chat/completions")
-            XCTAssertNil(ordinaryBody["tools"])
-            XCTAssertNil(ordinaryBody["enable_search"])
-        }
+        let ordinary = try ModelWire.request(config, key: "test-key", system: "系统", prompt: "文字")
+        let ordinaryBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(ordinary.httpBody)) as? [String: Any])
+        XCTAssertEqual(ordinary.url?.absoluteString, config.baseURL + "/chat/completions")
+        XCTAssertNil(ordinaryBody["tools"])
+        XCTAssertNil(ordinaryBody["enable_search"])
     }
 
     func testBailianWebSearchRequiresADocumentedModelAndEndpoint() throws {
@@ -70,9 +72,9 @@ final class AliyunModelsTests: XCTestCase {
         unavailable.id = UUID()
         XCTAssertFalse(ModelWire.supportsAliyunWebSearch(unavailable))
         unavailable = config
-        unavailable.modelID = "qwen3.8-max"
+        unavailable.modelID = "qwen4-35b-a3b"
         XCTAssertFalse(ModelWire.supportsAliyunWebSearch(unavailable))
-        let kimi = try XCTUnwrap(AliyunModels.configurations.first { $0.modelID == "kimi-k3" })
+        let kimi = try XCTUnwrap(AliyunModels.configurations.first { $0.modelID == "kimi-k3.1-pro" })
         XCTAssertThrowsError(try ModelWire.request(kimi, key: "test-key", system: "系统", prompt: "文字", webSearch: true))
     }
 
@@ -117,15 +119,15 @@ final class AliyunModelsTests: XCTestCase {
     func testConversationChoicesRoundTripIndependentlyAndDoNotChangeRotation() throws {
         let first = ModelConversation.task(UUID()), second = ModelConversation.task(UUID())
         let daily = ModelConversation.dailySummary("2026-11-27")
-        let gpt = ConversationModelSelection(GPTModel.id, gptModelID: "gpt-6.2-sol", reasoningEffort: .high)
+        let choice = ConversationModelSelection(AliyunModels.models[2].id, reasoningEffort: .high)
         var rotation = ConversationModelSelection()
         rotation.rotationReasoningEffort = .low
         var settings = ModelSettingsData(configurations: [], bindings: [:])
         settings.installAliyunModelRotation(on: 100)
-        settings.select(gpt, for: first)
+        settings.select(choice, for: first)
         settings.select(rotation, for: daily)
         var loaded = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
-        XCTAssertEqual(loaded.selection(for: first), gpt)
+        XCTAssertEqual(loaded.selection(for: first), choice)
         XCTAssertEqual(loaded.selection(for: daily), rotation)
         XCTAssertNil(loaded.selection(for: daily)?.providerID)
         XCTAssertNil(loaded.selection(for: second))
@@ -136,7 +138,7 @@ final class AliyunModelsTests: XCTestCase {
     }
 
     func testImageMessagesEncodeJPEGPartsForSelectedModel() throws {
-        let config = try XCTUnwrap(AliyunModels.configurations.first { $0.id == AliyunModels.legacyDefaultID })
+        let config = try XCTUnwrap(AliyunModels.configurations.first { $0.modelID == "qwen4-max" })
         let jpeg = Data([0xff, 0xd8, 0xff, 0xd9])
         let request = try ModelWire.request(config, key: "test-key", system: "规则", prompt: "看看这张图片",
                                             imageJPEGs: [jpeg])
@@ -152,12 +154,14 @@ final class AliyunModelsTests: XCTestCase {
     }
 
     func testCatalogMatchesRequestedOrderAndCreatesStableUsableConfigurations() throws {
-        XCTAssertEqual(AliyunModels.models.map(\.title), ["Qwen4-Max", "Qwen3.8-Max", "Qwen3.8-Flash", "Kimi", "Qwen3.7-Plus", "Qwen3.7-Max", "Qwen3.7-Flash", "DeepSeek"])
+        XCTAssertEqual(AliyunModels.models.map(\.title), ["Qwen4-Max", "GLM-5.4", "Kimi-K3.1-Pro", "Qwen4-35B-A3B"])
+        XCTAssertEqual(AliyunModels.models.map(\.code), ["qwen4-max", "glm-5.4", "kimi-k3.1-pro", "qwen4-35b-a3b"])
+        XCTAssertEqual(AliyunModels.models.first?.id, UUID(uuidString: "00000000-0000-4000-8000-000000000201"))
         let first = AliyunModels.configurations, second = AliyunModels.configurations
         XCTAssertEqual(first.map(\.id), second.map(\.id))
         XCTAssertEqual(first.map(\.fingerprint), second.map(\.fingerprint))
-        XCTAssertEqual(Set(first.map(\.id)).count, 8)
-        XCTAssertEqual(AliyunModels.models.filter(\.directSupply).map(\.title), ["Kimi", "DeepSeek"])
+        XCTAssertEqual(Set(first.map(\.id)).count, 4)
+        XCTAssertEqual(AliyunModels.models.filter(\.directSupply).map(\.title), ["GLM-5.4", "Kimi-K3.1-Pro"])
         for config in first {
             try ModelValidation.validate(config, among: first)
             XCTAssertTrue(ModelPurpose.dialogue.accepts(config))
@@ -221,28 +225,48 @@ final class AliyunModelsTests: XCTestCase {
         }
     }
 
+    func testRetiredOverridesAndConversationChoicesUseDailyRotationAfterRestart() throws {
+        let day = 123
+        let task = ModelConversation.task(UUID())
+        for suffix in 202...208 {
+            let retired = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000" + String(suffix)))
+            var settings = ModelSettingsData(configurations: [], bindings: [:])
+            settings.installAliyunModelRotation(on: day)
+            settings.aliyunRotation?.select(retired, for: .dialogue, on: day)
+            var choice = ConversationModelSelection(retired, reasoningEffort: .high)
+            choice.rotationReasoningEffort = .low
+            settings.select(choice, for: task)
+            let restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
+            XCTAssertNil(restored.manualTextModelID(for: .dialogue, on: day))
+            XCTAssertEqual(restored.textModelID(for: .dialogue, on: day), AliyunModels.models[0].id)
+            XCTAssertNil(restored.selection(for: task)?.providerID)
+            XCTAssertNil(restored.selection(for: task)?.reasoningEffort)
+            XCTAssertEqual(restored.selection(for: task)?.rotationReasoningEffort, .low)
+        }
+    }
+
     func testPreviousManualSelectionAndOverridesExpireAtNextLocalDay() throws {
         let day = 10_000
         let models = AliyunModels.models
         var settings = ModelSettingsData(configurations: [], bindings: [
             ModelPurpose.dialogue.binding: models[3].id,
-            ModelPurpose.summary.binding: AliyunModels.legacyDefaultID
+            ModelPurpose.summary.binding: UUID(uuidString: "00000000-0000-4000-8000-000000000203")!
         ], aliyunTaskModelsVersion: 1)
         XCTAssertTrue(settings.installAliyunModelRotation(on: day))
         XCTAssertEqual(settings.aliyunRotation?.manualID(for: .dialogue, on: day), models[3].id)
         XCTAssertNil(settings.aliyunRotation?.manualID(for: .summary, on: day))
 
-        settings.aliyunRotation?.select(models[6].id, for: .summary, on: day)
+        settings.aliyunRotation?.select(models[2].id, for: .summary, on: day)
         let restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
         var rotation = try XCTUnwrap(restored.aliyunRotation)
         XCTAssertEqual(rotation.modelID(for: .search, on: day), models[3].id)
         XCTAssertEqual(rotation.modelID(for: .recordingSummary, on: day), models[3].id)
-        XCTAssertEqual(rotation.modelID(for: .summary, on: day), models[6].id)
+        XCTAssertEqual(rotation.modelID(for: .summary, on: day), models[2].id)
         XCTAssertEqual(rotation.modelID(for: .dialogue, on: day + 1), models[1].id)
         XCTAssertEqual(rotation.modelID(for: .summary, on: day + 1), models[1].id)
 
-        rotation.select(models[4].id, for: .recordingSummary, on: day + 1)
-        XCTAssertEqual(rotation.modelID(for: .dialogue, on: day + 1), models[4].id)
+        rotation.select(models[0].id, for: .recordingSummary, on: day + 1)
+        XCTAssertEqual(rotation.modelID(for: .dialogue, on: day + 1), models[0].id)
         XCTAssertEqual(rotation.modelID(for: .summary, on: day + 1), models[1].id)
         rotation.select(nil, for: .dialogue, on: day + 1)
         XCTAssertEqual(rotation.modelID(for: .recordingSummary, on: day + 1), models[1].id)

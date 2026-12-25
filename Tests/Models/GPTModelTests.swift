@@ -19,24 +19,22 @@ final class GPTModelTests: XCTestCase {
         XCTAssertEqual(restored.managedGPT, settings.managedGPT)
     }
 
-    func testGPTStaysSelectedAcrossDaysWhileAliyunOverridesExpire() throws {
+    func testLegacyGPTBindingsAndConversationsFallBackToTheFixedCatalog() throws {
         let day = 10_000
+        let task = ModelConversation.task(UUID())
         var settings = ModelSettingsData(configurations: [], bindings: [:])
         settings.installAliyunModelRotation(on: day)
-        settings.selectTextModel(AliyunModels.models[5].id, for: .summary, on: day)
-        settings.selectTextModel(GPTModel.id, for: .dialogue, on: day)
+        settings.bindings[ModelPurpose.dialogue.binding] = GPTModel.id
+        settings.select(ConversationModelSelection(GPTModel.id, gptModelID: "gpt-6.2-sol"), for: task)
+        XCTAssertFalse(settings.selectTextModel(GPTModel.id, for: .dialogue, on: day))
 
-        var restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
-        XCTAssertEqual(restored.textModelID(for: .summary, on: day), AliyunModels.models[5].id)
-        XCTAssertEqual(restored.textModelID(for: .summary, on: day + 1), AliyunModels.models[1].id)
+        let restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
+        XCTAssertNil(restored.selection(for: task))
         for purpose in [ModelPurpose.dialogue, .search, .recordingSummary] {
-            XCTAssertEqual(restored.manualTextModelID(for: purpose, on: day + 1), GPTModel.id)
-            XCTAssertEqual(restored.textModelID(for: purpose, on: day + 1), GPTModel.id)
+            XCTAssertNil(restored.manualTextModelID(for: purpose, on: day))
+            XCTAssertEqual(restored.textModelID(for: purpose, on: day), AliyunModels.models[0].id)
+            XCTAssertEqual(restored.textModelID(for: purpose, on: day + 1), AliyunModels.models[1].id)
         }
-
-        XCTAssertTrue(restored.selectTextModel(nil, for: .dialogue, on: day + 1))
-        XCTAssertNil(restored.manualTextModelID(for: .dialogue, on: day + 1))
-        XCTAssertEqual(restored.textModelID(for: .recordingSummary, on: day + 1), AliyunModels.models[1].id)
     }
 
     func testGPTKeyCanOnlyBeUsedWithFixedOpenAIDestination() throws {

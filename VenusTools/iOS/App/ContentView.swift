@@ -133,9 +133,6 @@ struct ContentView: View {
         .environment(\.assistantWorkspace, AssistantWorkspace(tasks: reminderStore, recordings: recordingStore, atlas: atlas))
         .onAppear { reminderStore.updateWatchRecordingTargets(recordingStore.watchRecordingTargets) }
         .task(id: scenePhase) {
-            if scenePhase == .active { await ModelRegistry.shared.monitorGPTProxy() }
-        }
-        .task(id: scenePhase) {
             if scenePhase == .active { await appleAccount.refresh() }
         }
         .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in

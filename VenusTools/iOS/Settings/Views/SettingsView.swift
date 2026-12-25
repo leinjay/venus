@@ -1,7 +1,6 @@
 import AuthenticationServices
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 struct SettingsView: View {
     let appleAccount: AppleAccountStore
@@ -47,7 +46,7 @@ struct SettingsView: View {
                     NavigationLink(value: SettingsRoute.models) {
                         VStack(alignment: .leading, spacing: 5) {
                             Text("模型列表")
-                            Text("\(registry.configurations.count) 个具名配置 · 供各工具引用").font(.caption).foregroundStyle(.secondary)
+                            Text("\(registry.configurations.count) 个固定的百炼文字模型").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     NavigationLink("使用列表") { ModelBindingsView() }
@@ -61,7 +60,7 @@ struct SettingsView: View {
                     NavigationLink { WebSearchSettingsView() } label: {
                         Label("联网搜索", systemImage: "globe")
                     }
-                } footer: { Text("对话默认使用每日轮换的阿里云模型。手动选择会保存在各自对话中。") }
+                } footer: { Text("对话只使用列表中的百炼模型，默认每日轮换。手动选择会保存在各自对话中。") }
                 Section {
                     NavigationLink(value: SettingsRoute.atlasRouting) {
                         Label("四隅路线服务", systemImage: "map")
@@ -321,9 +320,6 @@ struct WebSearchSettingsView: View {
                     LabeledContent("百炼原生联网", value: registry.hasAliyunWebSearch ? "已配置" : registry.hasAliyunKey ? "当前地址不支持" : "待配置")
                 }
                 LabeledContent("Tavily", value: registry.hasWebSearchKey ? "API Key 已保存" : "可选")
-                NavigationLink { GPTSettingsView() } label: {
-                    LabeledContent("GPT 联网", value: registry.gptWebSearchConfiguration() == nil ? "待配置" : "可用")
-                }
                 SecureField(registry.hasWebSearchKey ? "更新 API Key" : "Tavily API Key", text: $key)
                     .textContentType(.password)
                     .textInputAutocapitalization(.never)
@@ -334,7 +330,7 @@ struct WebSearchSettingsView: View {
                     Button("移除 API Key", role: .destructive) { removing = true }
                 }
             } footer: {
-                Text("选择支持原生联网的百炼模型后，应用优先用百炼检索。其他情况优先用 Tavily，再用已配置的 GPT。检索服务只接收本轮搜索文字，答复由当前对话模型生成。")
+                Text("选择支持原生联网的百炼模型后，应用优先用百炼检索。其他情况使用已配置的 Tavily。检索服务只接收本轮搜索文字，答复由当前对话模型生成。")
             }
             Section {
                 Link("获取 Tavily API Key", destination: URL(string: "https://app.tavily.com/")!)
@@ -399,52 +395,23 @@ private struct AppleAccountSection: View {
 struct ModelListView: View {
     @EnvironmentObject private var navigation: AppNavigation
     @ObservedObject private var registry = ModelRegistry.shared
-    @State private var adding = false
-    @State private var deleting: ModelConfiguration?
-    @State private var importer = false
-    @State private var importData: Data?
-    @State private var importPassword = ""
-    @State private var importSheet = false
-    @State private var importError: String?
-    @State private var message: String?
     var body: some View {
         List {
             Section {
                 NavigationLink("使用列表") { ModelBindingsView() }
-                Button("导入加密初始化文件") { importer = true }
             }
             Section("模型列表") {
-                if registry.configurations.isEmpty { Text("添加第一个具名配置，工具即可按名称选择。") }
                 ForEach(registry.configurations) { config in
-                    if AliyunModels.contains(config.id) {
-                        NavigationLink {
-                            ScrollView { AliyunUsageCard(configuration: config).padding() }
-                                .navigationTitle(config.name).navigationBarTitleDisplayMode(.inline)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(config.name).font(.headline)
-                                Text(config.modelID).font(.caption).foregroundStyle(.secondary)
-                                Text(registry.status(config)).font(.caption).foregroundStyle(AppTheme.pine)
-                            }.padding(.vertical, 4)
-                        }.padding(.vertical, 4)
-                    } else if config.id == GPTModel.id {
-                        NavigationLink(value: SettingsRoute.gpt) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("GPT").font(.headline)
-                                Text(registry.status(config)).font(.caption).foregroundStyle(AppTheme.pine)
-                            }.padding(.vertical, 4)
-                        }
-                    } else {
-                    NavigationLink { ModelConfigurationEditor(configuration: config) } label: {
-                        VStack(alignment: .leading, spacing: 5) {
+                    NavigationLink {
+                        ScrollView { AliyunUsageCard(configuration: config).padding() }
+                            .navigationTitle(config.name).navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
                             Text(config.name).font(.headline)
-                            Text("\(config.execution.title) · \(config.provider)").font(.caption)
-                            Text(config.modelID).font(.caption2).foregroundStyle(.secondary)
-                            Text("\(registry.status(config)) · \(config.capabilityTitle) · \(registry.references(config.id).count) 个功能引用").font(.caption2).foregroundStyle(.secondary)
-                            if let test = config.validTest { Text("最近测试 \(test.date.formatted())").font(.caption2).foregroundStyle(.secondary) }
-                        }
-                    }.swipeActions { Button("删除", role: .destructive) { deleting = config } }
-                    }
+                            Text(config.modelID).font(.caption).foregroundStyle(.secondary)
+                            Text(registry.status(config)).font(.caption).foregroundStyle(AppTheme.pine)
+                        }.padding(.vertical, 4)
+                    }.padding(.vertical, 4)
                 }
             }
         }.navigationTitle("模型列表")
@@ -454,56 +421,6 @@ struct ModelListView: View {
                     ToolbarItem(placement: .topBarLeading) { Button { navigation.returnFromSettings() } label: { Label("返回任务", systemImage: "chevron.left") } }
                 }
             }
-            .sheet(item: $deleting) { ModelDeleteView(configuration: $0) }
-            .fileImporter(isPresented: $importer, allowedContentTypes: [.data, .json]) { result in
-                do {
-                    let url = try result.get(), granted = url.startAccessingSecurityScopedResource()
-                    defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                    guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 100_001) <= 100_000 else { throw ModelFailure("初始化文件过大") }
-                    importData = try Data(contentsOf: url); importPassword = ""; importError = nil; importSheet = true
-                } catch { message = "无法读取初始化文件，请重新选择" }
-            }
-            .sheet(isPresented: $importSheet, onDismiss: { importData = nil; importPassword = "" }) {
-                NavigationStack { Form {
-                    Text("此文件用于本次私人初始化。导入后密钥只写入手机 Keychain，不改变任何工具的模型选择。")
-                    SecureField("初始化口令", text: $importPassword).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("解密并导入") {
-                        do {
-                            guard let bytes = importData else { return }
-                            try registry.importSetup(bytes, passphrase: importPassword)
-                            importSheet = false; message = "模型凭据已导入。请打开配置测试，再为所需工具选择模型。"
-                        } catch { importError = error.localizedDescription }
-                    }
-                    if let importError { Text(importError).foregroundStyle(.red) }
-                }.navigationTitle("导入初始化").toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { importSheet = false } } } }
-            }
-            .alert("模型配置", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("知道了") { message = nil } } message: { Text(message ?? "") }
-    }
-}
-
-private struct ModelDeleteView: View {
-    let configuration: ModelConfiguration
-    @ObservedObject private var registry = ModelRegistry.shared
-    @Environment(\.dismiss) private var dismiss
-    @State private var replacement: UUID?
-    @State private var error: String?
-    var body: some View {
-        NavigationStack { Form {
-            Text("删除“\(configuration.name)”？模型资源、任务和已保存文本会保留，专属凭据会从手机清理。")
-            let references = registry.references(configuration.id)
-            if !references.isEmpty {
-                Text("正在引用：\(references.map(\.title).joined(separator: "、"))；智能查找跟随对话。")
-                Picker("引用处理", selection: $replacement) {
-                    Text("解除以上引用").tag(UUID?.none)
-                    ForEach(registry.configurations.filter { candidate in candidate.id != configuration.id && candidate.enabled && references.allSatisfy({ $0.accepts(candidate) }) }) { Text($0.name).tag(Optional($0.id)) }
-                }
-            }
-            if let error { Text(error).foregroundStyle(.red) }
-            Button("确认删除", role: .destructive) {
-                do { try registry.delete(configuration, replacingWith: replacement); dismiss() }
-                catch { self.error = error.localizedDescription }
-            }
-        }.navigationTitle("删除模型配置").toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } } }
     }
 }
 
@@ -511,7 +428,7 @@ struct ModelBindingsView: View {
     var body: some View {
         List {
             Section { ModelBindingPanel(purpose: .dialogue); ModelBindingPanel(purpose: .summary); ModelBindingPanel(purpose: .search); ModelBindingPanel(purpose: .transcription); ModelBindingPanel(purpose: .recordingSummary); ModelBindingPanel(purpose: .recordingTranscription); ModelBindingPanel(purpose: .routePlanning) }
-            Section { Text("模型改名后引用保持有效；禁用、删除或调用参数变更后，旧请求会停止。配置测试仅使用固定样本。").font(.caption).foregroundStyle(.secondary) }
+            Section { Text("文字模型每天按列表顺序轮换。语音转写使用专用识别模型。").font(.caption).foregroundStyle(.secondary) }
         }.navigationTitle("使用列表")
     }
 }
@@ -549,7 +466,6 @@ struct ConversationModelControl: View {
     @ObservedObject private var registry = ModelRegistry.shared
     @State private var showingUsage = false
     @State private var showingModelPicker = false
-    @State private var pickerGPTModels: [String] = []
     @State private var error: String?
 
     private var selected: ModelConfiguration? { registry.selected(purpose, conversation: conversation) }
@@ -560,13 +476,11 @@ struct ConversationModelControl: View {
     }
     private var selectedAliyun: ModelConfiguration? { selected.flatMap { AliyunModels.contains($0.id) ? $0 : nil } }
     private var modelTitle: String {
-        if selected?.id == GPTModel.id, let selected { return selected.modelID }
         guard let selected else { return "选择对话模型" }
         return AliyunModels.model(selected.id)?.title ?? selected.name
     }
     private var efforts: [ModelReasoningEffort] {
         guard let selected else { return [] }
-        if selected.id == GPTModel.id { return GPTModel.reasoningEfforts(for: selected.modelID) }
         return AliyunModels.model(selected.id)?.reasoningEfforts ?? []
     }
 
@@ -583,7 +497,6 @@ struct ConversationModelControl: View {
             }
             Spacer(minLength: 0)
             Button {
-                pickerGPTModels = registry.availableGPTModels
                 showingModelPicker = true
             } label: {
                 HStack(spacing: 4) {
@@ -599,7 +512,7 @@ struct ConversationModelControl: View {
             .accessibilityValue(modelTitle)
             .background {
                 ModelPickerAnchor(isPresented: showingModelPicker, content: ConversationModelPicker(
-                    gptModels: pickerGPTModels, selection: manual, selectsGPTModel: conversation != nil,
+                    selection: manual,
                     onSelect: select, onClose: { showingModelPicker = false }
                 ))
                 .accessibilityHidden(true)
@@ -607,9 +520,6 @@ struct ConversationModelControl: View {
             }
         }
         .font(.caption.weight(.medium))
-        .onChange(of: registry.availableGPTModels.isEmpty) { _, empty in
-            if showingModelPicker { pickerGPTModels = empty ? [] : registry.availableGPTModels }
-        }
         .popover(isPresented: $showingUsage, content: usage)
         .alert("更新对话模型失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
@@ -660,7 +570,7 @@ struct ConversationModelControl: View {
     }
 
     private func select(_ selection: ConversationModelSelection?) throws {
-        guard selection?.providerID != manual?.providerID || selection?.gptModelID != manual?.gptModelID || (selection == nil && conversation != nil) else { return }
+        guard selection?.providerID != manual?.providerID || (selection == nil && conversation != nil) else { return }
         if let conversation {
             try registry.selectModel(selection, for: conversation)
             onModelChanged()
@@ -669,74 +579,31 @@ struct ConversationModelControl: View {
 }
 
 private struct ConversationModelPicker: View {
-    private enum Provider: String, Hashable { case aliyun = "阿里云", gpt = "GPT" }
     static let width: CGFloat = 252
 
-    let gptModels: [String]
     let selection: ConversationModelSelection?
-    let selectsGPTModel: Bool
     let onSelect: (ConversationModelSelection?) throws -> Void
     let onClose: () -> Void
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 40
-    @State private var provider: Provider
     @State private var error: String?
 
-    init(gptModels: [String], selection: ConversationModelSelection?, selectsGPTModel: Bool,
-         onSelect: @escaping (ConversationModelSelection?) throws -> Void, onClose: @escaping () -> Void) {
-        self.gptModels = gptModels
-        self.selection = selection
-        self.selectsGPTModel = selectsGPTModel
-        self.onSelect = onSelect
-        self.onClose = onClose
-        _provider = State(initialValue: !gptModels.isEmpty && selection?.providerID == GPTModel.id ? .gpt : .aliyun)
-    }
-
-    private var showingGPT: Bool { provider == .gpt && !gptModels.isEmpty }
-    private var defaultSelected: Bool {
-        if showingGPT { return selection?.providerID == GPTModel.id && selection?.gptModelID == nil }
-        return selection == nil
-    }
-
     private var listHeight: CGFloat {
-        let count = showingGPT ? (selectsGPTModel ? gptModels.count : 0) : AliyunModels.models.count
-        return rowHeight * CGFloat(min(count + 1, 6))
+        rowHeight * CGFloat(AliyunModels.models.count + 1)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if !gptModels.isEmpty {
-                Picker("模型服务", selection: $provider) {
-                    Text(Provider.aliyun.rawValue).tag(Provider.aliyun)
-                    Text(Provider.gpt.rawValue).tag(Provider.gpt)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-            }
             ScrollView {
                 VStack(spacing: 0) {
-                    row("默认选择", selected: defaultSelected) {
-                        choose(showingGPT ? ConversationModelSelection(GPTModel.id) : nil)
-                    }
-                    if showingGPT {
-                        if selectsGPTModel {
-                            ForEach(gptModels, id: \.self) { model in
-                                row(model, selected: selection?.gptModelID == model) {
-                                    choose(ConversationModelSelection(GPTModel.id, gptModelID: model))
-                                }
-                            }
-                        }
-                    } else {
-                        ForEach(AliyunModels.models) { model in
-                            row(model.title + (model.directSupply ? " · 阿里直供" : ""), selected: selection?.providerID == model.id) {
-                                choose(ConversationModelSelection(model.id))
-                            }
+                    row("每日轮换", selected: selection == nil) { choose(nil) }
+                    ForEach(AliyunModels.models) { model in
+                        row(model.title + (model.directSupply ? " · 阿里直供" : ""), selected: selection?.providerID == model.id) {
+                            choose(ConversationModelSelection(model.id))
                         }
                     }
                 }
             }
             .frame(idealHeight: listHeight, maxHeight: listHeight)
-            .id(provider)
             if let error {
                 Divider()
                 Text(error).font(.caption).foregroundStyle(.red)
@@ -755,7 +622,6 @@ private struct ConversationModelPicker: View {
         }
         .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
         .accessibilityAction(.escape, onClose)
-        .onChange(of: gptModels.isEmpty) { _, empty in if empty { provider = .aliyun } }
     }
 
     private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {

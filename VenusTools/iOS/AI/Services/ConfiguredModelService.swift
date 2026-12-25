@@ -96,7 +96,7 @@ final class ConfiguredModelService {
             }
             onActivity?(.thinking)
             return try await searchTavily(query: query, key: key)
-        case .aliyun(let config), .gpt(let config, _):
+        case .aliyun(let config):
             var webReply: ModelWebReply?
             _ = try await respond(using: config, system: """
                 查询与本轮用户问题相关的网页。优先选择权威或官方网站，简要归纳可核对的事实并返回网页引用。
@@ -106,7 +106,7 @@ final class ConfiguredModelService {
             guard let webReply else { throw ModelFailure("网页检索没有返回结果，请重试") }
             return webReply
         case nil:
-            throw ModelFailure("请在设置中配置可用的 GPT 或填写 Tavily API Key")
+            throw ModelFailure("请选择支持联网的百炼模型或在设置中填写 Tavily API Key")
         }
     }
 

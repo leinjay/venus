@@ -155,7 +155,6 @@ final class ConversationRun {
             switch provider {
             case .aliyun: service = "阿里云百炼"
             case .tavily: service = "Tavily"
-            case .gpt: service = "GPT"
             case nil: throw ModelFailure("请先配置联网搜索服务。")
             }
             try await require(title: "联网搜索", symbol: "globe", detail: "将以下内容发给 \(service) 检索，检索资料会交给本轮模型。\n\(question)")

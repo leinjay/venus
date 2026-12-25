@@ -587,7 +587,6 @@ struct ChatWebSearchButton: View {
     @ObservedObject private var registry = ModelRegistry.shared
     @State private var showingSettings = false
     @State private var enableAfterSetup = false
-    @State private var confirmingSharedGPT = false
 
     private var provider: ModelWebSearchProvider? {
         registry.webSearchProvider(for: registry.selected(purpose, conversation: conversation))
@@ -597,7 +596,6 @@ struct ChatWebSearchButton: View {
         switch provider {
         case .aliyun: return "阿里云百炼"
         case .tavily: return "Tavily"
-        case .gpt: return "GPT"
         case nil: return nil
         }
     }
@@ -606,8 +604,6 @@ struct ChatWebSearchButton: View {
         switch provider {
         case .aliyun: return "由当前百炼模型检索本轮问题"
         case .tavily: return "开启后将本轮检索文字发给 Tavily"
-        case .gpt(_, shared: true): return "由 GPT 检索本轮问题，再由当前对话模型回答"
-        case .gpt: return "开启后由当前 GPT 模型检索本轮问题"
         case nil: return "打开联网搜索设置"
         }
     }
@@ -639,8 +635,7 @@ struct ChatWebSearchButton: View {
             }
         }
         .onChange(of: provider) { old, new in
-            if new == nil || serviceName(for: old) != serviceName(for: new) ||
-                (new?.usesSharedGPT == true && old?.usesSharedGPT != true) {
+            if new == nil || serviceName(for: old) != serviceName(for: new) {
                 enabled = false
             }
         }
@@ -648,18 +643,10 @@ struct ChatWebSearchButton: View {
             if enableAfterSetup { enableSearch() }
             enableAfterSetup = false
         }) { WebSearchSettingsSheet() }
-        .alert("用 GPT 检索网页？", isPresented: $confirmingSharedGPT) {
-            Button("开启联网") { enabled = provider?.usesSharedGPT == true }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("联网时，本轮搜索问题会发给 GPT。当前对话模型会根据检索结果继续回答。")
-        }
     }
 
     private func enableSearch() {
-        guard let provider else { return }
-        if provider.usesSharedGPT { confirmingSharedGPT = true }
-        else { enabled = true }
+        enabled = provider != nil
     }
 }
 

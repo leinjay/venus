@@ -14,7 +14,7 @@ struct GPTSettingsView: View {
                 Form {
                     Section {
                         LabeledContent("调用方式", value: "Venus Remotes Manager")
-                        LabeledContent("可选模型", value: "\(registry.availableGPTModels.count) 个")
+                        LabeledContent("可测试模型", value: "\(registry.availableGPTModels.count) 个")
                         if registry.managerAPI == nil {
                             Text("请先登录 Venus Remotes。").foregroundStyle(.secondary)
                         }
@@ -35,6 +35,11 @@ struct GPTSettingsView: View {
                 personalSettings
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            Text("GPT 仅供配置测试，对话只使用百炼模型。")
+                .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
+        }
+        .task { await registry.monitorGPTProxy() }
         .navigationTitle("GPT")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -484,7 +489,7 @@ private struct GPTUsageSection: View {
                 limitRow("项目 Token", remaining: limits.remainingProjectTokens, total: limits.projectTokenLimit, reset: limits.projectTokenResetAt)
                 Text("采集于 \(limits.updatedAt.formatted())").font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("完成一次 GPT 对话或测试后，显示 API 返回的限额。").font(.caption).foregroundStyle(.secondary)
+                Text("完成一次 GPT 测试后，显示 API 返回的限额。").font(.caption).foregroundStyle(.secondary)
             }
             LabeledContent("本机累计 Token", value: registry.gptUsage.total.formatted())
             Link("查看 API 项目限额", destination: Self.accountLimits)

@@ -10,41 +10,29 @@ enum AliyunModels {
 
         var reasoningEfforts: [ModelReasoningEffort] {
             switch code {
-            case "qwen4-max": return [.none, .low, .high, .xhigh]
-            case "qwen3.8-max", "qwen3.8-flash": return [.none, .low, .medium, .xhigh]
-            case "qwen3.7-max", "qwen3.7-plus", "qwen3.7-flash": return [.none, .low, .medium, .high, .xhigh]
-            case "kimi-k3": return [.none, .low, .high, .max]
-            case "deepseek-v4.1-flash": return [.low, .high, .max]
+            case "qwen4-max", "qwen4-35b-a3b": return [.none, .low, .high, .xhigh]
+            case "glm-5.4": return [.low, .high, .max]
+            case "kimi-k3.1-pro": return [.none, .low, .medium, .high, .max]
             default: return []
             }
         }
 
         func reasoningParameters(_ effort: ModelReasoningEffort?) -> [String: Any] {
-            if effort == ModelReasoningEffort.none || (effort == nil && code.hasPrefix("qwen")) {
-                return ["enable_thinking": false]
-            }
-            guard let effort, reasoningEfforts.contains(effort) else { return [:] }
-            if code.hasPrefix("qwen3.7") {
-                let budget: [ModelReasoningEffort: Int] = [.low: 2048, .medium: 8192, .high: 16384, .xhigh: 32768]
-                if let tokens = budget[effort] { return ["enable_thinking": true, "thinking_budget": tokens] }
-            }
+            guard let effort else { return code.hasPrefix("qwen") ? ["enable_thinking": false] : [:] }
+            guard reasoningEfforts.contains(effort) else { return [:] }
+            if effort == .none { return ["enable_thinking": false] }
             return ["enable_thinking": true, "reasoning_effort": effort.rawValue]
         }
     }
 
     static let models: [Model] = [
         ("201", "Qwen4-Max", "qwen4-max"),
-        ("202", "Qwen3.8-Max", "qwen3.8-max"),
-        ("203", "Qwen3.8-Flash", "qwen3.8-flash"),
-        ("204", "Kimi", "kimi-k3"),
-        ("205", "Qwen3.7-Plus", "qwen3.7-plus"),
-        ("206", "Qwen3.7-Max", "qwen3.7-max"),
-        ("207", "Qwen3.7-Flash", "qwen3.7-flash"),
-        ("208", "DeepSeek", "deepseek-v4.1-flash")
+        ("209", "GLM-5.4", "glm-5.4"),
+        ("210", "Kimi-K3.1-Pro", "kimi-k3.1-pro"),
+        ("211", "Qwen4-35B-A3B", "qwen4-35b-a3b")
     ].map { suffix, title, code in
         Model(id: UUID(uuidString: "00000000-0000-4000-8000-000000000" + suffix)!, title: title, code: code)
     }
-    static let legacyDefaultID = models[2].id
     static let consoleURL = URL(string: "https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota")!
 
     static let defaultBaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -199,8 +187,9 @@ struct AliyunModelRotation: Codable {
     }
 
     func manualID(for purpose: ModelPurpose, on day: Int) -> UUID? {
-        guard overrideDay == day else { return nil }
-        return overrides[AliyunModels.rotationBinding(for: purpose)]
+        guard overrideDay == day, let id = overrides[AliyunModels.rotationBinding(for: purpose)],
+              AliyunModels.contains(id) else { return nil }
+        return id
     }
 
     mutating func select(_ id: UUID?, for purpose: ModelPurpose, on day: Int) {
@@ -236,7 +225,15 @@ struct ModelSettingsData: Codable {
     }
 
     func selection(for conversation: ModelConversation) -> ConversationModelSelection? {
-        conversationModels?[conversation.storageKey]
+        guard let selection = conversationModels?[conversation.storageKey] else { return nil }
+        // Retired models fall back to rotation without losing the separate rotation preference.
+        if let id = selection.providerID, !AliyunModels.contains(id) {
+            guard let effort = selection.rotationReasoningEffort else { return nil }
+            var daily = ConversationModelSelection()
+            daily.rotationReasoningEffort = effort
+            return daily
+        }
+        return selection
     }
 
     @discardableResult
@@ -260,21 +257,13 @@ struct ModelSettingsData: Codable {
     }
 
     func manualTextModelID(for purpose: ModelPurpose, on day: Int) -> UUID? {
-        if bindings[AliyunModels.rotationBinding(for: purpose)] == GPTModel.id { return GPTModel.id }
-        return aliyunRotation?.manualID(for: purpose, on: day)
+        aliyunRotation?.manualID(for: purpose, on: day)
     }
 
     @discardableResult mutating func selectTextModel(_ id: UUID?, for purpose: ModelPurpose, on day: Int) -> Bool {
+        if let id, !AliyunModels.contains(id) { return false }
         guard var rotation = aliyunRotation, manualTextModelID(for: purpose, on: day) != id else { return false }
-        let binding = AliyunModels.rotationBinding(for: purpose)
-        // GPT is an explicit choice across days. Overrides within Aliyun still expire at midnight.
-        if id == GPTModel.id {
-            bindings[binding] = id
-            rotation.select(nil, for: purpose, on: day)
-        } else {
-            if bindings[binding] == GPTModel.id { bindings.removeValue(forKey: binding) }
-            rotation.select(id, for: purpose, on: day)
-        }
+        rotation.select(id, for: purpose, on: day)
         aliyunRotation = rotation
         return true
     }
@@ -284,7 +273,7 @@ struct ModelSettingsData: Codable {
         var overrides: [String: UUID] = [:]
         for purpose in [ModelPurpose.dialogue, .summary] {
             if let id = bindings.removeValue(forKey: purpose.binding),
-               aliyunTaskModelsVersion == 1, id != AliyunModels.legacyDefaultID, AliyunModels.contains(id) {
+               aliyunTaskModelsVersion == 1, AliyunModels.contains(id) {
                 overrides[purpose.binding] = id
             }
             grants.removeValue(forKey: purpose.rawValue)

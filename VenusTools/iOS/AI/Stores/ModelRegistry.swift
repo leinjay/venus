@@ -1,7 +1,6 @@
 import Foundation
 import Combine
 import Security
-import CryptoKit
 
 struct ModelCredential: Codable, Equatable {
     var key = ""
@@ -87,12 +86,6 @@ enum AtlasRoutingSettings {
 enum ModelWebSearchProvider: Equatable {
     case aliyun(ModelConfiguration)
     case tavily
-    case gpt(ModelConfiguration, shared: Bool)
-
-    var usesSharedGPT: Bool {
-        if case .gpt(_, shared: true) = self { return true }
-        return false
-    }
 }
 
 @MainActor
@@ -147,10 +140,6 @@ final class ModelRegistry: ObservableObject {
     private var catalogCheckedAt = Date.distantPast
     private let file: URL
     private var writable = true
-    var configurations: [ModelConfiguration] {
-        aliyunConfigurations + [gptConfiguration]
-            + data.configurations.filter { $0.id != GPTModel.id && !AliyunModels.contains($0.id) && $0.execution != .onDevice && $0.textCapable && $0.modelID.lowercased().contains("deepseek") }.sorted { $0.createdAt < $1.createdAt }
-    }
     var gptConfiguration: ModelConfiguration {
         var config = GPTModel.configuration
         if let saved = data.configurations.first(where: { $0.id == GPTModel.id }) {
@@ -176,11 +165,11 @@ final class ModelRegistry: ObservableObject {
     var aliyunBaseURL: String { data.aliyunAccount?.baseURL ?? AliyunModels.defaultBaseURL }
     var aliyunCredentialID: UUID? { data.aliyunAccount?.credentialID }
     var hasAliyunKey: Bool { (try? aliyunCredentials()) != nil }
-    private var aliyunConfigurations: [ModelConfiguration] {
+    var configurations: [ModelConfiguration] {
         AliyunModels.models.map { AliyunModels.configuration(for: $0, options: aliyunRequestOptions, account: data.aliyunAccount) }
     }
     var hasAliyunWebSearch: Bool {
-        hasAliyunKey && aliyunConfigurations.contains(where: ModelWire.supportsAliyunWebSearch)
+        hasAliyunKey && configurations.contains(where: ModelWire.supportsAliyunWebSearch)
     }
 
     private init() {
@@ -219,7 +208,10 @@ final class ModelRegistry: ObservableObject {
         guard writable else { throw ModelFailure("配置存储不可写，请先处理读取错误") }
         try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
-    func configuration(_ id: UUID?) -> ModelConfiguration? { configurations.first { $0.id == id } }
+    func configuration(_ id: UUID?) -> ModelConfiguration? {
+        if id == GPTModel.id { return gptConfiguration }
+        return configurations.first { $0.id == id }
+    }
     func usage(for config: ModelConfiguration) -> ModelTokenUsage? { aliyunUsage[config.baseURL + "/" + config.modelID] }
     func recordUsage(_ usage: ModelTokenUsage?, for config: ModelConfiguration) {
         guard let usage else { return }
@@ -262,12 +254,7 @@ final class ModelRegistry: ObservableObject {
     }
 
     func activeModel(for conversation: ModelConversation) -> ConversationModelSelection? {
-        guard let selection = data.selection(for: conversation), let id = selection.providerID else { return nil }
-        if id == GPTModel.id {
-            guard availableGPTModel(for: selection.gptModelID) != nil else { return nil }
-        } else if !AliyunModels.contains(id) {
-            return nil
-        }
+        guard let selection = data.selection(for: conversation), selection.providerID != nil else { return nil }
         return selection
     }
 
@@ -288,12 +275,9 @@ final class ModelRegistry: ObservableObject {
         let previous = data.selection(for: conversation)
         let choice = selection.flatMap { $0.providerID == nil && $0.rotationReasoningEffort == nil ? nil : $0 }
         guard previous != choice else { return }
-        if let selection = choice, let id = selection.providerID,
-           selection.providerID != previous?.providerID || selection.gptModelID != previous?.gptModelID || selection.reasoningEffort != previous?.reasoningEffort {
-            guard id == GPTModel.id ? availableGPTModel(for: selection.gptModelID) != nil : AliyunModels.contains(id) else {
-                throw ModelFailure("所选对话模型当前不可用")
-            }
-            try ModelValidation.validate(configuration(for: selection), among: [])
+        if let selection = choice, selection.providerID != nil {
+            guard let config = configuration(for: selection) else { throw ModelFailure("所选对话模型当前不可用") }
+            try ModelValidation.validate(config, among: [])
         }
         var next = data
         next.select(choice, for: conversation)
@@ -301,47 +285,15 @@ final class ModelRegistry: ObservableObject {
         data = next
     }
 
-    private func configuration(for selection: ConversationModelSelection) -> ModelConfiguration {
-        if let model = selection.providerID.flatMap(AliyunModels.model) {
-            let effort = selection.reasoningEffort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
-            return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: effort, account: data.aliyunAccount)
-        }
-        let model = availableGPTModel(for: selection.gptModelID) ?? GPTModel.testModelID
-        return gptConfiguration(for: model, effort: selection.reasoningEffort)
-    }
-
-    private func availableGPTModel(for model: String?) -> String? {
-        let models = availableGPTModels
-        if let model { return models.contains(model) ? model : nil }
-        return GPTModel.defaultModel(in: models)
-    }
-
-    private func gptConfiguration(for model: String, effort: ModelReasoningEffort?) -> ModelConfiguration {
-        let base = gptConfiguration
-        var options = GPTRequestOptions(base)
-        options.modelID = model
-        options.reasoningEffort = effort.flatMap { GPTModel.reasoningEfforts(for: model).contains($0) ? $0 : nil }
-        return options.applying(to: base)
+    private func configuration(for selection: ConversationModelSelection) -> ModelConfiguration? {
+        guard let model = selection.providerID.flatMap(AliyunModels.model) else { return nil }
+        let effort = selection.reasoningEffort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
+        return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: effort, account: data.aliyunAccount)
     }
 
     func webSearchProvider(for selected: ModelConfiguration?) -> ModelWebSearchProvider? {
         if let selected, ModelWire.supportsAliyunWebSearch(selected), hasAliyunKey { return .aliyun(selected) }
-        if hasWebSearchKey { return .tavily }
-        guard let selected, selected.textCapable,
-              let config = gptWebSearchConfiguration(preferred: selected) else { return nil }
-        return .gpt(config, shared: selected.id != config.id || selected.modelID != config.modelID)
-    }
-
-    func gptWebSearchConfiguration(preferred: ModelConfiguration? = nil) -> ModelConfiguration? {
-        let models = availableGPTModels
-        let saved = gptConfiguration
-        guard !models.isEmpty, usesManagerGPT || saved.credentialRef != nil else { return nil }
-        if let preferred, models.contains(preferred.modelID), ModelWire.supportsWebSearch(preferred) { return preferred }
-        if models.contains(saved.modelID), ModelWire.supportsWebSearch(saved) { return saved }
-
-        let compatible = models.map { gptConfiguration(for: $0, effort: nil) }.filter(ModelWire.supportsWebSearch)
-        let model = GPTModel.defaultModel(in: compatible.map(\.modelID))
-        return compatible.first { $0.modelID == model }
+        return hasWebSearchKey ? .tavily : nil
     }
 
     func gptTestConfiguration(options: GPTRequestOptions) -> ModelConfiguration {
@@ -363,16 +315,11 @@ final class ModelRegistry: ObservableObject {
             return config
         }
         if let conversation {
-            return activeModel(for: conversation).map { configuration(for: $0) }
+            return activeModel(for: conversation).flatMap { configuration(for: $0) }
                 ?? dailyAliyunConfiguration(on: day, effort: savedModel(for: conversation)?.rotationReasoningEffort)
         }
-        let config = configuration(data.textModelID(for: purpose, on: day ?? modelDay))
-        if config?.id == GPTModel.id {
-            if availableGPTModels.contains(gptConfiguration.modelID) { return gptConfiguration }
-            if let model = availableGPTModels.first { return gptConfiguration(for: model, effort: nil) }
-            return dailyAliyunConfiguration(on: day)
-        }
-        return config
+        let id = data.textModelID(for: purpose, on: day ?? modelDay)
+        return configurations.first { $0.id == id } ?? dailyAliyunConfiguration(on: day)
     }
 
     func aliyunCredentials() throws -> (baseURL: URL, key: String, id: UUID) {
@@ -710,7 +657,7 @@ final class ModelRegistry: ObservableObject {
         let rotates = AliyunModels.usesDailyRotation(purpose)
         var next = data
         if rotates {
-            if let id, id != GPTModel.id, !AliyunModels.contains(id) { throw ModelFailure("请选择列表中的对话模型") }
+            if let id, !AliyunModels.contains(id) { throw ModelFailure("请选择列表中的对话模型") }
             refreshModelDay()
             guard next.selectTextModel(id, for: purpose, on: modelDay) else { return }
         } else {
@@ -763,18 +710,5 @@ final class ModelRegistry: ObservableObject {
         for (key, value) in headers {
             guard key.range(of: "^[A-Za-z0-9-]+$", options: .regularExpression) != nil, !blocked.contains(key.lowercased()), !value.contains("\r"), !value.contains("\n"), value.count <= 2000 else { throw ModelFailure("请求头格式无效或覆盖了应用管理的字段") }
         }
-    }
-    func importSetup(_ bytes: Data, passphrase: String) throws {
-        struct Envelope: Decodable { var version: Int; var combined: String }
-        struct Setup: Decodable { var name: String; var baseURL: String; var modelID: String; var apiKey: String }
-        guard bytes.count < 100_000, let envelope = try? JSONDecoder().decode(Envelope.self, from: bytes), envelope.version == 1,
-              let encrypted = Data(base64Encoded: envelope.combined) else { throw ModelFailure("不是有效的加密初始化文件") }
-        let key = SymmetricKey(data: SHA256.hash(data: Data(passphrase.trimmingCharacters(in: .whitespacesAndNewlines).utf8)))
-        guard let clear = try? AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: key), let setup = try? JSONDecoder().decode(Setup.self, from: clear) else { throw ModelFailure("导入口令不正确或文件已损坏") }
-        var config = configurations.first { $0.name == setup.name && $0.baseURL == setup.baseURL && $0.modelID == setup.modelID } ?? ModelConfiguration()
-        config.name = setup.name; config.execution = .thirdParty; config.adapter = .openAI; config.provider = "兼容网关"
-        config.baseURL = setup.baseURL; config.modelID = setup.modelID; config.requiresKey = true; config.enabled = true
-        if config.modelID.localizedCaseInsensitiveContains("deepseek") { config.generation.stream = true }
-        try save(config, credential: ModelCredential(key: setup.apiKey))
     }
 }

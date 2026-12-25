@@ -258,19 +258,14 @@ enum ModelWire {
     static func supportsAliyunWebSearch(_ config: ModelConfiguration) -> Bool {
         guard config.execution == .thirdParty, config.adapter == .openAI, config.textCapable, config.requiresKey,
               let model = AliyunModels.model(config.id), model.code == config.modelID,
-              ["qwen4-max", "qwen3.8-max", "qwen3.8-flash"].contains(model.code),
+              model.code == "qwen4-max",
               let host = AliyunModels.compatibleURL(config.baseURL)?.host else { return false }
         if host == "dashscope.aliyuncs.com" { return true }
-        if host == "dashscope-intl.aliyuncs.com" { return model.code != "qwen4-max" }
 
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         guard labels.count == 5, !labels[0].isEmpty,
               labels.suffix(3).elementsEqual(["maas", "aliyuncs", "com"]) else { return false }
-        let region = labels[1]
-        // Qwen4-Max is documented for Beijing and the Virginia deployment. The Qwen3.8
-        // models also support Singapore and the documented global deployments.
-        if model.code == "qwen4-max" { return ["cn-beijing", "us-east-1"].contains(region) }
-        return ["cn-beijing", "ap-southeast-1", "us-east-1", "eu-central-1", "ap-northeast-1", "cn-hongkong"].contains(region)
+        return ["cn-beijing", "us-east-1"].contains(labels[1])
     }
 
     fileprivate static func responsesContent(_ object: [String: Any]) throws -> String {
