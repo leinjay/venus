@@ -1,0 +1,813 @@
+--- a/src/book-voice.ts
++++ b/src/book-voice.ts
+@@ -1,3 +1,4 @@
++import { cloudVoice, cloudVoices, synthesizeCloud } from './aliyun-tts.ts';
+ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+ import { createHash } from 'node:crypto';
+ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+@@ -30,7 +31,7 @@
+     }
+     return voices;
+ }
+-export const narrators = voiceCatalog();
++export const narrators = [...voiceCatalog(), ...cloudVoices];
+ export function validVoice(value: unknown): value is string {
+     return narrators.some(item => item.id === value);
+ }
+@@ -105,7 +106,7 @@
+         idle.unref();
+     }
+     function warm(voice = defaultVoice) {
+-        if (child || closed) return;
++        if (child || closed || cloudVoice(voice)) return;
+         const proc = spawn(bookPython, ['-B', '-X', 'utf8', script, voice], { windowsHide: true });
+         child = proc;
+         const failed = () => { if (child === proc) stop(); };
+@@ -127,7 +128,8 @@
+     async function synthesize(text: string, rate: number, voice = defaultVoice) {
+         const articleVoice = !path && (voice === 'article-en' || voice === 'article-ja');
+         if (!articleVoice && !validVoice(voice)) throw new Error('Invalid voice');
+-        const key = articleVoice ? voice : voice === defaultVoice ? 'melo-v2' : 'zh-v1:' + voice;
++        const cloud = cloudVoice(voice);
++        const key = cloud ? 'qwen3.1:' + voice : articleVoice ? voice : voice === defaultVoice ? 'melo-v2' : 'zh-v1:' + voice;
+         const id = createHash('sha256').update(key + ':' + rate + ':' + text).digest('hex');
+         const found = path ? cache().prepare('SELECT audio FROM clips WHERE id=?').get(id) : undefined;
+         if (found) {
+@@ -137,14 +139,19 @@
+         const existing = waiting.get(id);
+         if (existing) return existing;
+         if (waiting.size >= 12) throw new Error('Queue full');
+-        const promise = queue.then(async () => {
++        // Do not block the local Python worker on cloud I/O.
++        async function local() {
+             if (closed) throw new Error('Closed');
+             warm(voice);
+             clearTimeout(idle);
+-            const audio = await new Promise<Buffer>((resolve, reject) => {
++            return new Promise<Buffer>((resolve, reject) => {
+                 active = { resolve, reject, timer: setTimeout(stop, 35_000) };
+                 child!.stdin.write(JSON.stringify({ text, rate, voice }) + '\n');
+             });
++        }
++        const task = cloud ? synthesizeCloud(cloud, text, rate, AbortSignal.timeout(45_000)) : queue.then(local);
++        if (!cloud) queue = task.then(() => {}, () => {});
++        const promise = task.then(audio => {
+             if (closed) throw new Error('Closed');
+             if (!path) return audio;
+             const con = cache();
+@@ -155,7 +162,6 @@
+             }
+             return audio;
+         });
+-        queue = promise.then(() => {}, () => {});
+         waiting.set(id, promise);
+         try { return await promise; } finally { waiting.delete(id); }
+     }
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -2,7 +2,7 @@
+ import { createServer } from 'node:http';
+ import { createBooks } from './books.ts';
+ import { createJournalActions } from './journal-actions.ts';
+-import { gatewayAccount } from './reader-request.ts';
++import { gatewayAccount, readerRequest, RequestFailure } from './reader-request.ts';
+ import { chooseListeningTopic } from '../../../code/shared/ai-jobs.ts';
+ import { listeningData, startListening } from './listening.ts';
+ import type { OutgoingHttpHeaders, ServerResponse } from 'node:http';
+@@ -17,7 +17,8 @@
+ } from './local-files.ts';
+ import { createEnglishDictionary, dictionaryQuery, englishDefinitionsPath, englishDictionaryPath } from './english-dictionary.ts';
+ import { createSentenceTranslator, readArticleBatch, readNarration, readTranslationRequest } from './sentence-translation.ts';
+-import { voiceService } from './book-voice.ts';
++import { cloudVoice } from './aliyun-tts.ts';
++import { narrators, validVoice, previewText, voiceService } from './book-voice.ts';
+ import { manualWebData, serveFile, siteRoute } from './web.ts';
+ import { createArchiveReader, defaultReportsPath } from './archive-reader.ts';
+ import type { ArchiveReply } from './archive-reader.ts';
+@@ -147,6 +148,7 @@
+     const definitions = createEnglishDictionary(englishDefinitionsPath);
+     const sentences = createSentenceTranslator();
+     const narration = voiceService();
++    const readSpeech = readerRequest(books?.token);
+     // Loading the Japanese voice is relatively slow. Keep it off the English
+     // and Chinese queue when the user switches languages during initialization.
+     const japanese = voiceService();
+@@ -194,6 +196,33 @@
+         }
+         if (path.startsWith(webRoot + '/books/')) {
+             if (!trustProxy || url !== path) return sendError(response, 404);
++            // Use the book gateway's authenticated, account-bound POST channel for paid narration.
++            if (path === webRoot + '/books/voices' || path === webRoot + '/books/narrate') {
++                try {
++                    const {input} = await readSpeech(request);
++                    if (path.endsWith('/voices')) return sendJson(response, 200, {voices:narrators}, {'Cache-Control':'private, no-store'});
++                    const {voice,lang} = input;
++                    if (!validVoice(voice) || (lang !== 'zh' && lang !== 'ja' && lang !== 'en')) return sendError(response,400);
++                    const cloud = cloudVoice(voice);
++                    if (cloud ? !cloud.langs.includes(lang) : lang !== 'zh') return sendError(response,400);
++                    const text = input.preview === true ? (lang === 'ja' ? '風が吹いて、ページがめくれました。'
++                        : lang === 'en' ? 'A gentle breeze turned the pages of the book.' : previewText(voice)) : input.text;
++                    if (typeof text !== 'string' || text.length > (lang === 'en' ? 320 : 160) ||
++                        !/[\p{L}\p{N}]/u.test(text) || !text.isWellFormed()) return sendError(response,400);
++                    const rate = input.rate ?? 1;
++                    if (typeof rate !== 'number' || (rate !== 1 && (!cloud || ![0.77,0.9,0.95].includes(rate))))
++                        return sendError(response,400);
++                    const bytes = await narration.synthesize(text,rate,voice);
++                    if (response.destroyed) return;
++                    response.writeHead(200, {'Content-Type':'audio/mpeg', 'Content-Length':bytes.length,
++                        'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'});
++                    return response.end(bytes);
++                } catch (error) {
++                    if (response.destroyed) return;
++                    if (error instanceof RequestFailure) return sendJson(response,error.status,{message:error.message});
++                    return sendError(response,503);
++                }
++            }
+             return library.handle(path.slice(webRoot.length + '/books/'.length), request, response);
+         }
+         if (path.startsWith(webRoot + '/listening/')) {
+--- a/browser/article-speech.ts
++++ b/browser/article-speech.ts
+@@ -1,3 +1,4 @@
++import { attachVoicePicker, type Narrator } from './book-voices.js';
+ import { createPlayer, type Position } from './book-player.js';
+ import { claim, release, updateTrack, type Track } from './playback.js';
+ import { readSignal } from './navigation.js';
+@@ -23,6 +24,108 @@
+         rest = rest.slice(cut);
+     }
+     return parts;
++}
++
++const local: Record<Language, Narrator> = {
++    zh:{id:'melo',name:'经典女声',group:'中文女声',model:'MeloTTS'},
++    en:{id:'article-en',name:'Heart',group:'英文',model:'Kokoro'},
++    ja:{id:'article-ja',name:'日语女声',group:'日文',model:'VOICEVOX Nemo'},
++};
++
++export function articleVoices(catalog: Narrator[], lang: Language) {
++    const choices = catalog.filter(v => v.langs ? v.langs.includes(lang) : lang === 'zh');
++    if (!choices.some(v => v.id === local[lang].id)) choices.unshift(local[lang]);
++    return choices;
++}
++
++async function authorized(action: 'voices'|'narrate', body: object, signal: AbortSignal) {
++    const {accountFetch} = await import('./account.js');
++    return accountFetch(new URL('./books/' + action, import.meta.url), {
++        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
++        signal:readSignal(signal,action === 'voices' ? 6000 : 55000),
++    });
++}
++
++async function clip(lang: Language, voice: string, text: string, signal: AbortSignal, preview = false, rate = 1) {
++    const reply = voice === local[lang].id
++        ? await fetch(endpoint, {method:'POST', headers:{'Content-Type':'application/json'},
++            body:JSON.stringify({lang,text}), signal:readSignal(signal,30000)})
++        : await authorized('narrate', {lang,voice,text,preview,rate}, signal);
++    if (!reply.ok || reply.redirected || !reply.headers.get('Content-Type')?.startsWith('audio/mpeg'))
++        throw new Error('Audio unavailable');
++    return reply.arrayBuffer();
++}
++
++// Keep dictionary and lesson choices separate from long-form reading. An explicit
++// selection is required here before sending a lookup or explanation to the cloud.
++export function practiceVoice(lang: 'en'|'zh') {
++    const device = {id:'device',name:'设备语音',model:'系统默认',group:lang === 'en' ? '英文' : '本地'};
++    let selected: Narrator = device;
++    let picker: AbortController | undefined;
++    let current: ReturnType<typeof createPlayer> | undefined;
++    function stop() {
++        picker?.abort();
++        current?.dispose();
++        current = undefined;
++    }
++    async function choose(button: HTMLButtonElement) {
++        stop();
++        const request = picker = new AbortController();
++        const signal = request.signal;
++        const label = button.querySelector('span')!;
++        const before = label.textContent;
++        label.textContent = '加载中…';
++        button.disabled = true;
++        try {
++            const response = await authorized('voices',{},signal);
++            if (!response.ok) throw new Error();
++            const {voices} = await response.json();
++            if (signal.aborted || !button.isConnected) return;
++            const options = articleVoices(voices,lang).filter(v => v.tier);
++            if (!options.length) throw new Error();
++            if (!options.some(v => v.id === selected.id)) selected = device;
++            const open = attachVoicePicker({ button, voices:[device,...options], selected:selected.id,signal,
++                preview:(id,cancel) => clip(lang,id,'',cancel,true),
++                pause() {},
++                finish(id) {
++                    selected = options.find(v => v.id === id) ?? device;
++                    request.abort();
++                },
++            });
++            open();
++        } catch {
++            label.textContent = '音色加载失败';
++        } finally {
++            if (label.textContent === '加载中…') label.textContent = before;
++            button.disabled = false;
++        }
++    }
++    function play(text: string,status: Element,rate: number) {
++        stop();
++        if (selected === device) return false;
++        window.speechSynthesis?.cancel();
++        const parts = speechParts(text,lang);
++        if (!parts.length) return false;
++        const id = selected.id;
++        const player = current = createPlayer({
++            start:0, cloud:() => true,
++            audio:(at,signal) => clip(lang,id,parts[at.segment],signal,false,rate),
++            async next(at) {
++                if (at.segment+1 < parts.length) return {chapter:0,segment:at.segment+1,fraction:0};
++            },
++            mark() {}, heard() {},
++            state(playing) {
++                if (current !== player) return;
++                status.textContent = playing ? (player.audible ? selected.name : '缓冲中…') :
++                    player.completed ? '' : '请重试或更换音色';
++                if (player.completed) stop();
++            },
++        });
++        player.seek({chapter:0,segment:0,fraction:0});
++        player.play();
++        return true;
++    }
++    return {stop, choose, play, get label() { return selected === device ? '音色' : selected.name; }};
+ }
+ 
+ type Script = {
+@@ -49,10 +152,69 @@
+     const message = document.createElement('span');
+     message.className = 'narration-state';
+     message.setAttribute('role','status');
+-    panel.append(message,play,stop);
++    const choose = document.createElement('button');
++    choose.type = 'button';
++    choose.className = 'bk-voice-toggle';
++    choose.setAttribute('aria-haspopup','dialog');
++    choose.innerHTML = '<span>音色</span>';
++    choose.hidden = true;
++    panel.append(message,choose,play,stop);
++    let picker: AbortController | undefined;
++    let selected = local.en;
++    let scope = '';
++    let catalog: Narrator[] | undefined;
++    const lifetime = new AbortController();
++    void (async () => {
++        const {account} = await import('./account.js');
++        if (!account.scope || lifetime.signal.aborted) return;
++        const response = await authorized('voices',{},lifetime.signal);
++        if (!response.ok) return;
++        const data = await response.json();
++        if (!Array.isArray(data.voices) || lifetime.signal.aborted) return;
++        scope = account.scope;
++        catalog = data.voices;
++        updatePicker();
++    })().catch(() => { /* Keep the local reader available without the gateway. */ });
+     let mode: Mode = 'en';
+     let session: {player: ReturnType<typeof createPlayer>; track: Track} | undefined;
+ 
++    function updatePicker() {
++        picker?.abort();
++        choose.hidden = true;
++        if (!singleLanguage(mode)) return;
++        const lang = mode;
++        selected = local[lang];
++        if (!catalog) return;
++        const voices = articleVoices(catalog,lang);
++        if (voices.length < 2) return;
++        const key = 'venus.perspective.narrator:' + scope + ':' + lang;
++        if (!session) {
++            try {
++                const saved = localStorage.getItem(key);
++                selected = voices.find(v => v.id === saved) ?? selected;
++            } catch { /* Private browsing may disallow storage. */ }
++        }
++        picker = new AbortController();
++        choose.hidden = false;
++        let resume = false;
++        const samples = {zh:'晚风吹过树梢，翻开了下一页。',en:'A gentle breeze turned the pages of the book.',ja:'風が吹いて、ページがめくれました。'};
++        attachVoicePicker({
++            button:choose, voices, selected:selected.id, signal:picker.signal,
++            preview:(id,signal) => clip(lang,id,samples[lang],signal,true),
++            pause() {
++                resume = !!session?.player.playing;
++                session?.player.pause();
++            },
++            finish(id) {
++                const next = voices.find(v => v.id === id);
++                if (next && next.id !== selected.id) {
++                    selected = next;
++                    try { localStorage.setItem(key,id); } catch { /* Keep this session's selection. */ }
++                    if (session) session.player.seek(session.player.snapshot(),resume);
++                } else if (resume) session?.player.play();
++            },
++        });
++    }
+     function close() {
+         if (session) {
+             const {player,track} = session;
+@@ -68,7 +230,6 @@
+     function start(lang: Language) {
+         const source = script(lang);
+         if (!source.length) { message.textContent = '暂无可读内容'; return; }
+-        const credit = lang === 'ja' ? 'VOICEVOX Nemo' : lang === 'en' ? '美式英语' : '';
+         const pieces: string[] = [];
+         let index = 0;
+         const track: Track = {
+@@ -76,6 +237,7 @@
+             play: () => player.play(), pause: () => player.pause(), close,
+         };
+         const player = createPlayer({
++            cloud:() => !!selected.tier,
+             start:0,
+             async audio(at,signal) {
+                 while (pieces.length <= at.segment && index < source.length) {
+@@ -86,12 +248,7 @@
+                 }
+                 const text = pieces[at.segment]?.trim();
+                 if (!text) throw new Error('Empty passage');
+-                const reply = await fetch(endpoint, {method:'POST', headers:{'Content-Type':'application/json'},
+-                    body:JSON.stringify({lang,text}), signal:readSignal(signal,30000)});
+-                if (!reply.ok || reply.redirected || !reply.headers.get('Content-Type')?.startsWith('audio/mpeg')) {
+-                    throw new Error('Audio unavailable');
+-                }
+-                return reply.arrayBuffer();
++                return clip(lang,selected.id,text,signal);
+             },
+             async next(at): Promise<Position | undefined> {
+                 if (at.segment + 1 >= pieces.length && index >= source.length) return;
+@@ -105,8 +262,9 @@
+                 updateTrack(track);
+                 stop.hidden = false;
+                 label.textContent = playing ? '暂停朗读' : '继续朗读';
++                const credit = selected.id === 'article-ja' ? 'VOICEVOX Nemo' : '';
+                 message.textContent = playing ? (player.audible ? credit : '缓冲中') :
+-                    text === '已暂停' ? credit : '请重试';
++                    text === '已暂停' || text === '从这里开始听' ? credit : '请重试或更换音色';
+             },
+         });
+         player.seek({chapter:0,segment:0,fraction:0},false);
+@@ -123,10 +281,15 @@
+     };
+     stop.onclick = close;
+     return {
+-        close,
++        dispose() {
++            lifetime.abort();
++            picker?.abort();
++            close();
++        },
+         setMode(value: Mode) {
+             close();
+             mode = value;
++            updatePicker();
+             play.disabled = !singleLanguage(mode);
+             play.title = singleLanguage(mode) ? voiceTitles[mode] : '请选择英文、中文或日文后朗读';
+         },
+--- a/browser/article-translation.ts
++++ b/browser/article-translation.ts
+@@ -107,7 +107,19 @@
+ 
+ export function mountTranslation(host: HTMLElement, regions: HTMLElement[], options: Options = {}) {
+     const sample = regions.map(el => el.textContent?.slice(0, 4000)).join(' ');
+-    if (!isEnglishArticle(options.language, sample) || !/[a-z]/i.test(sample)) return;
++    if (!isEnglishArticle(options.language, sample) || !/[a-z]/i.test(sample)) {
++        // Books already have a full reader with a persistent voice and playback position.
++        if (host.closest('.bk-reader') || !/\p{Script=Han}/u.test(sample)) return;
++        const panel = document.createElement('div');
++        panel.className = 'article-translation';
++        host.append(panel);
++        const reader = narration(panel, () => {
++            const lines = regions.flatMap(el => el.innerText.split(/\n+/u)).filter(line => /[\p{L}\p{N}]/u.test(line));
++            return { length:lines.length, async sentence(i) { return lines[i]; } };
++        });
++        reader.setMode('zh');
++        return { setMode(_mode: Mode) {}, dispose() { reader.dispose(); panel.remove(); } };
++    }
+     const panel = document.createElement('div');
+     panel.className = 'article-translation';
+     panel.innerHTML = `<span class="translation-state" role="status"></span>
+@@ -242,7 +254,7 @@
+     return {
+         setMode,
+         dispose() {
+-            reader.close();
++            reader.dispose();
+             stopRequests();
+             model?.show('en');
+             panel.remove();
+--- a/browser/book-player.ts
++++ b/browser/book-player.ts
+@@ -1,6 +1,7 @@
+ export type Position = { chapter: number; segment: number; fraction: number };
+ type Options = {
+     start: number;
++    cloud?: () => boolean;
+     audio: (at: Position, signal: AbortSignal) => Promise<ArrayBuffer>;
+     next: (at: Position) => Promise<Position | undefined>;
+     mark: (at: Position, follow: boolean) => void;
+@@ -203,6 +204,8 @@
+                 try { data = await options.audio(at,signal); }
+                 catch {
+                     if (signal.aborted) return;
++                    // An ambiguous network error may already have incurred a cloud charge.
++                    if (options.cloud?.()) throw new Error('Cloud voice unavailable');
+                     await new Promise(resolve => setTimeout(resolve,750));
+                     if (signal.aborted) return;
+                     data = await options.audio(at,signal);
+--- a/browser/book-voices.ts
++++ b/browser/book-voices.ts
+@@ -1,4 +1,4 @@
+-export type Narrator = { id: string; name: string; group: string; model: string };
++export type Narrator = { id: string; name: string; group: string; model: string; tier?: string; style?: string; langs?: string[] };
+ 
+ type Picker = {
+     button: HTMLButtonElement;
+@@ -15,28 +15,44 @@
+     const dialog = document.createElement('dialog');
+     dialog.className = 'bk-voices';
+     dialog.dataset.private = '';
+-    dialog.setAttribute('aria-labelledby', 'bk-voice-title');
++    dialog.setAttribute('aria-label', '朗读声音');
+     dialog.innerHTML = `<div class="bk-voice-body">
+-        <div class="bk-voice-head"><div><h2 id="bk-voice-title">朗读声音</h2><p></p></div>
++        <div class="bk-voice-head"><div><h2>朗读声音</h2><p></p></div>
+         <button type="button" class="bk-voice-close" aria-label="关闭声音选择" autofocus>×</button></div>
++        <div class="bk-voice-search">
++            <select aria-label="合成模型"></select>
++            <input type="search" placeholder="搜索音色或特点" aria-label="搜索音色或特点">
++        </div>
+         <div class="bk-voice-groups" role="group" aria-label="声音分类"></div>
+         <div class="bk-voice-list"></div>
+         <div class="bk-voice-note" role="status"></div>
+     </div>`;
+-    button.closest('.bk-reader')!.append(dialog);
++    document.body.append(dialog);
++    const model = dialog.querySelector('select')!;
++    const search = dialog.querySelector('input')!;
++    const providers = new Map(voices.map(v => [v.tier ?? '',v.tier ? v.model : '本地合成']));
++    model.add(new Option('全部模型','all'));
++    for (const [id,label] of providers) model.add(new Option(label,id));
++    model.hidden = providers.size < 2;
+     const list = dialog.querySelector<HTMLElement>('.bk-voice-list')!;
+     const groups = dialog.querySelector<HTMLElement>('.bk-voice-groups')!;
+     const note = dialog.querySelector<HTMLElement>('.bk-voice-note')!;
+-    const filters = new Map<string,HTMLButtonElement>();
++    let group = '';
+     let context: AudioContext | undefined;
+     let sample: AudioBufferSourceNode | undefined;
+     let pending: AbortController | undefined;
+     let active: HTMLButtonElement | undefined;
+     const hint = '试听不影响进度，点声音名称即可切换。';
++    if (voices.some(v => v.tier)) {
++        const policy = document.createElement('small');
++        policy.className = 'bk-voice-policy';
++        policy.textContent = '云端朗读会将文字发送至阿里云百炼。云端试听和朗读会消耗 API 额度。';
++        note.after(policy);
++    }
+ 
+     function describe() {
+-        const { name,model } = current();
+-        button.querySelector('span')!.textContent = name.split(' · ')[0];
++        const { name,model,tier } = current();
++        button.querySelector('span')!.textContent = name.split(' · ')[0] + (tier ? ' · ' + model.split(' · ').at(-1) : '');
+         button.title = '选择朗读声音 · ' + model + ' · ' + name;
+         button.setAttribute('aria-label','选择朗读声音，当前为' + name);
+         dialog.querySelector('p')!.textContent = '当前使用 ' + name + ' · ' + model;
+@@ -80,12 +96,28 @@
+             note.textContent = '试听暂时不可用，请重试。';
+         }
+     }
+-    function showGroup(group: string) {
++    function render() {
+         stop();
+-        for (const [name, filter] of filters) filter.setAttribute('aria-pressed',String(name === group));
++        const query = search.value.trim().toLowerCase();
++        const choices = voices.filter(v => (model.value === 'all' || (v.tier ?? '') === model.value) &&
++            [v.name,v.id,v.style,v.model,v.group].some(s => s?.toLowerCase().includes(query)));
++        const counts = new Map<string,number>([['',choices.length]]);
++        for (const v of choices) counts.set(v.group,(counts.get(v.group) ?? 0)+1);
++        if (!counts.has(group)) group = '';
++        groups.replaceChildren();
++        for (const [key,count] of counts) {
++            const tab = document.createElement('button');
++            tab.type = 'button';
++            tab.textContent = (key.replace('中文','') || '全部') + ' ' + count;
++            tab.setAttribute('aria-pressed',String(group === key));
++            tab.onclick = () => { group = key; render(); };
++            groups.append(tab);
++        }
++        groups.hidden = counts.size < 3;
++        if (!choices.length) note.textContent = '没有匹配的音色，请修改搜索词或切换模型。';
+         list.replaceChildren();
+-        for (const voice of voices) {
+-            if (voice.group !== group) continue;
++        for (const voice of choices) {
++            if (group && voice.group !== group) continue;
+             const row = document.createElement('div');
+             row.className = 'bk-voice-row';
+             const choose = document.createElement('button');
+@@ -96,7 +128,7 @@
+             const name = document.createElement('strong');
+             name.textContent = voice.name;
+             const model = document.createElement('small');
+-            model.textContent = voice.model;
++            model.textContent = [voice.model,voice.style].filter(Boolean).join(' · ');
+             choose.append(name,model);
+             choose.onclick = () => {
+                 selected = voice.id;
+@@ -106,31 +138,26 @@
+             const play = document.createElement('button');
+             play.type = 'button';
+             play.className = 'bk-voice-preview';
+-            play.setAttribute('aria-label','试听' + voice.name);
++            play.setAttribute('aria-label','试听' + voice.name + ' · ' + voice.model);
+             play.setAttribute('aria-pressed','false');
+             play.innerHTML = '<span>▶ 试听</span><span>■ 停止</span>';
+             play.onclick = () => { void listen(voice,play); };
++            play.hidden = voice.id === 'device';
+             row.append(choose,play);
+             list.append(row);
+         }
+         list.scrollTop = 0;
+         const chosen = list.querySelector<HTMLElement>('.bk-voice-choice[aria-pressed=true]');
+-        if (chosen) list.scrollTop = Math.max(0,chosen.offsetTop - list.clientHeight / 3);
++        if (chosen && !query) list.scrollTop = Math.max(0,chosen.offsetTop - list.clientHeight / 3);
+     }
+-    for (const group of ['中文女声','中文男声','英文']) {
+-        const count = voices.filter(item => item.group === group).length;
+-        if (!count) continue;
+-        const filter = document.createElement('button');
+-        filter.type = 'button';
+-        filter.textContent = group.replace('中文','') + ' ' + count;
+-        filter.onclick = () => showGroup(group);
+-        filters.set(group, filter);
+-        groups.append(filter);
+-    }
+-    button.onclick = () => {
++    model.onchange = search.oninput = () => { group = ''; render(); };
++    const open = () => {
+         pause();
+         dialog.showModal();
+-        showGroup(current().group);
++        group = '';
++        model.value = 'all';
++        search.value = '';
++        render();
+     };
+     dialog.querySelector<HTMLButtonElement>('.bk-voice-close')!.onclick = () => dialog.close();
+     dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+@@ -146,6 +173,9 @@
+     signal.addEventListener('abort', () => {
+         release();
+         dialog.remove();
++        if (button.onclick === open) button.onclick = null;
+     }, { once:true });
+     describe();
++    button.onclick = open;
++    return open;
+ }
+--- a/browser/books.ts
++++ b/browser/books.ts
+@@ -1069,6 +1069,7 @@
+         next: () => { if (!choosing && current) active < nodes.length - 1 ? seek(active + 1) : void jump(current.chapter + 1); },
+     };
+     const player = createPlayer({
++        cloud:() => book.voices?.some(v => v.id === voice && !!v.tier) ?? false,
+         start:book.start ?? 0,
+         async audio(at, cancel) {
+             if (!cache.has(at.chapter)) await fetchChapter(at.chapter);
+--- a/browser/close-listening.ts
++++ b/browser/close-listening.ts
+@@ -1,3 +1,4 @@
++import { practiceVoice } from './article-speech.js';
+ import { readSignal } from './navigation.js';
+ 
+ type Stamp = [number, number] | null;
+@@ -95,6 +96,7 @@
+     const duration = clip && Number((clip.end - clip.start).toFixed(2));
+     const tokens = phrase.match(words) ?? [];
+     const key = JSON.stringify([item.dataset.studyItem, start, end, phrase]);
++    const enVoice = practiceVoice('en'), zhVoice = practiceVoice('zh');
+     const button = (action: string, label: string, primary = false) =>
+         '<button type="button" class="' + (primary ? 'action primary' : 'small-button') + '" data-focus-action="' + action + '">' + label + '</button>';
+     panel.innerHTML = `<div class="study-heading"><strong>Close listening</strong>${button('close','Close')}</div>
+@@ -103,13 +105,13 @@
+             'No reliable timing for this selection. Use the voice demo or the full player.'}</p>
+         <div class="focus-actions">${clip ? button('normal','▶ Original',true) + button('slow','0.6×') + button('mid','0.8×') +
+             button('loop','Repeat ×3') + (end > start ? button('build','Build up') : '') + (context ? button('context','Full sentence') : '') : ''}
+-            ${button('demo','Voice demo')}${button('stop','Stop')}</div>
++            ${button('demo','Voice demo')}${button('voice-en','<span>英文音色</span>')}${button('stop','Stop')}</div>
+         <div class="focus-words">${tokens.slice(0,40).map((token, i) => button(String(i),escape(token))).join('')}</div>
+         <p class="meta">${clip ? 'Tap a word for slow replay. Untimed words use a voice demo.' : 'Tap a word for a voice demo.'}
+             ${clip && end > start ? 'Build up starts at the end and leaves time for you to repeat.' : ''}</p>
+         <p class="focus-tip">${escape(listeningTip(phrase))}</p>
+-        <div class="focus-actions">${button('ai','AI breakdown',true)}${button('read','Read aloud')}</div>
+-        <p class="meta">Chinese explanation based on selected text, context and estimated timing. Audio stays local.</p>
++        <div class="focus-actions">${button('ai','AI breakdown',true)}${button('read','Read aloud')}${button('voice-zh','<span>中文音色</span>')}</div>
++        <p class="meta">Chinese explanation based on selected text, context and estimated timing. Cloud voices send the selected text to Aliyun.</p>
+         <div data-focus-answer class="focus-answer" lang="zh-CN" aria-live="polite"></div>
+         <p class="meta" role="status" data-focus-status></p>`;
+     const status = panel.querySelector<HTMLElement>('[data-focus-status]')!;
+@@ -126,6 +128,8 @@
+     if (player && clip) audio.src = player.src;
+     const stop = () => {
+         generation++;
++        enVoice.stop();
++        zhVoice.stop();
+         clearTimeout(timer);
+         audio.pause();
+         if (speaking) window.speechSynthesis?.cancel();
+@@ -143,6 +147,8 @@
+     cancelAudio = close;
+     for (const media of mediaPlayers) media.addEventListener('play', stop);
+     const speak = (text: string, language: string) => {
++        const english = language === 'en-US';
++        if ((english ? enVoice : zhVoice).play(text,status,english ? .77 : .95)) return;
+         const synth = window.speechSynthesis;
+         if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
+             status.textContent = 'Speech is not available in this browser.';
+@@ -225,6 +231,10 @@
+         stop();
+         if (action === 'stop') return;
+         for (const media of mediaPlayers) media.pause();
++        if (action === 'voice-zh' || action === 'voice-en') {
++            const choice = action === 'voice-zh' ? zhVoice : enVoice;
++            return void choice.choose((event.target as Element).closest('button')!);
++        }
+         if (action === 'read') return speak(answer.textContent || '', 'zh-CN');
+         if (/^\d+$/.test(action)) {
+             const index = start + Number(action);
+--- a/browser/english-vocabulary.ts
++++ b/browser/english-vocabulary.ts
+@@ -1,3 +1,4 @@
++import { practiceVoice } from './article-speech.js';
+ import { account, available, personal } from './account.js';
+ import { escapeHtml as escape } from './page-ui.js';
+ 
+@@ -42,10 +43,13 @@
+     },
+ };
+ 
++const pronunciation = practiceVoice('en');
+ function pronunciationButton(term: string) {
+     return '<button type="button" class="word-speak" data-word-speak="' + escape(term) +
+         '" aria-label="Play the pronunciation of ' + escape(term) +
+-        '" title="Play pronunciation"><span aria-hidden="true">🔊</span></button>';
++        '" title="Play pronunciation"><span aria-hidden="true">🔊</span></button>' +
++        '<button type="button" class="small-button" data-word-voice aria-haspopup="dialog"><span>' +
++        escape(pronunciation.label) + '</span></button>';
+ }
+ 
+ function meaningList(meanings: string[], language: LookupLanguage) {
+@@ -215,6 +219,7 @@
+ 
+     function dismiss(restoreFocus = false) {
+         const trigger = anchor instanceof HTMLButtonElement ? anchor : undefined;
++        pronunciation.stop();
+         lookup?.abort();
+         shortcuts.hidden = true;
+         sourceLine = undefined;
+@@ -418,6 +423,7 @@
+     }
+ 
+     async function showLookup(text: string, context: string, sentence = false) {
++        pronunciation.stop();
+         lookup?.abort();
+         const controller = new AbortController();
+         lookup = controller;
+@@ -506,6 +512,7 @@
+ 
+     document.addEventListener('selectionchange', queueSelection);
+     document.addEventListener('pointerdown', event => {
++        if (event.target instanceof Element && event.target.closest('.bk-voices')) return;
+         if (event.target instanceof Node && (popup.contains(event.target) || launcher.contains(event.target))) return;
+         pointerDown = true;
+         dismiss();
+@@ -525,11 +532,12 @@
+     window.visualViewport?.addEventListener('resize', reposition, { passive: true });
+     window.visualViewport?.addEventListener('scroll', reposition, { passive: true });
+     document.addEventListener('keydown', event => {
+-        if (event.key === 'Escape' && !popup.hidden) dismiss(true);
++        if (event.key === 'Escape' && !popup.hidden && !document.querySelector('.bk-voices[open]')) dismiss(true);
+     });
+ 
+     function speakWord(term: string, status: Element | null) {
+         if (!status || !term) return;
++        if (pronunciation.play(term,status,.9)) return;
+         const speech = window.speechSynthesis;
+         if (!speech || typeof SpeechSynthesisUtterance !== 'function') {
+             status.textContent = 'Pronunciation is unavailable in this browser.';
+@@ -554,6 +562,7 @@
+     popup.addEventListener('click', async event => {
+         const button = event.target instanceof Element ? event.target.closest('button') : null;
+         if (!button) return;
++        if (button.hasAttribute('data-word-voice')) return pronunciation.choose(button);
+         if (button.hasAttribute('data-word-close')) return dismiss(true);
+         if (button.hasAttribute('data-translate-line') && sourceLine) return inspect(sourceLine,true);
+         if (button.hasAttribute('data-explain-word') && sourceLine) {
+@@ -616,6 +625,7 @@
+     view.addEventListener('click', async event => {
+         const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
+         if (!button) return;
++        if (button.hasAttribute('data-word-voice')) return pronunciation.choose(button);
+         if (button.hasAttribute('data-open-word-lookup')) return openSearch(button);
+         if (button.dataset.wordSpeak) {
+             return speakWord(button.dataset.wordSpeak, button.closest('.word-quiz')?.querySelector('[data-word-speech-status]') ?? null);
+--- a/browser/sw.ts
++++ b/browser/sw.ts
+@@ -1,6 +1,6 @@
+ const worker = self as unknown as ServiceWorkerGlobalScope;
+ const prefix = 'venus-perspective-shell:'+worker.registration.scope+':';
+-const cacheName = prefix+'55';
++const cacheName = prefix+'56';
+ const base = worker.registration.scope;
+ const assets = [
+     'journal.css','journal.js','navigation.js','page-ui.js','journal-actions.js','article-translation.js','books.css','books.js','zlibrary.js',
+--- a/dist/books.css
++++ b/dist/books.css
+@@ -401,3 +401,30 @@
+     .bk-player { top:var(--nav-offset,68px); }
+     .bk-reader aside:not(.bk-shown) { top:calc(var(--nav-offset,68px) + .75rem); max-height:calc(100dvh - var(--nav-offset,68px) - 1.5rem); }
+ }
++
++/* Shared by the article and shelf readers. The modal lives outside sticky toolbars. */
++.bk-voices :where(button,input,select) { font-family:var(--sans); color:inherit; }
++.bk-voices :is(h2,p) { margin:0; }
++.bk-voices :where(button) { background:transparent; border:0; }
++.bk-voices .bk-voice-groups button { border-bottom:3px solid transparent; }
++.bk-voices .bk-voice-groups button[aria-pressed=true] { border-color:var(--pine); }
++.bk-voice-groups { overflow-x:auto; flex:none; }
++.bk-voice-groups button { white-space:nowrap; padding-inline:.4rem; }
++.bk-voice-search { margin:0 1rem .65rem; display:flex; gap:.45rem; }
++.bk-voice-search :is(input,select) { min-width:0; background:var(--paper); border:1px solid var(--line); padding:.48rem; border-radius:8px; font-size:1rem; }
++.bk-voice-search input { flex:1; }
++.bk-voice-search select { max-width:50%; }
++.bk-voice-list { min-height:0; }
++.bk-voice-row .bk-voice-choice { grid-template-columns:auto minmax(0,1fr); overflow-wrap:anywhere; }
++.bk-voice-policy { padding:0 1.25rem .85rem; font:400 .78rem/1.4 var(--sans); color:var(--muted); }
++.bk-voice-note:has(+ .bk-voice-policy) { padding-bottom:.25rem; }
++[data-word-voice] { max-width:7rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:none; }
++.bk-voice-choice small { color:var(--muted); line-height:1.35; }
++.bk-voice-note { line-height:1.45; }
++.bk-voices [hidden],.article-translation [hidden] { display:none !important; }
++.article-translation { flex-wrap:wrap; }
++.article-translation .bk-voice-toggle span { max-width:8.5rem; }
++@media(max-width:480px) {
++    .article-translation .bk-voice-toggle { font-size:.8rem; padding-inline:.5rem; }
++    .article-translation .bk-voice-toggle span { max-width:5.5rem; }
++}
+--- a/README.md
++++ b/README.md
+@@ -41,7 +41,7 @@
+ - 使用「导入电子书」或直接拖入有权使用的文件，支持单本最多 256 MB 的未加密文字版 EPUB、AZW3（KF8）和 PDF。浏览器把超过 32 MB 的书分成每块最多 16 MB 上传。上传凭据仅对当前账户和文件有效，闲置 10 分钟后清理未完成的上传。服务器按目录和标题提取章节。AZW3 使用 `mobi` 解析，PDF 优先按书签分节。纯扫描件、受 DRM 保护的图书和旧版 MOBI 暂不支持。导入后可在同一账户的其他设备上阅读和听书。个人文件不进入公共书目，移出时会同时删除个人原始文件和章节。
+ - 点「加入书架」或「下载到书架」后部署机下载 EPUB，提取纯文字和目录。浏览器按章读取，在电脑左侧或手机工具栏的「目录」中可以查找章节。缺少目录的版本按标题或长度分节，原书的图片和复杂排版不在阅读页显示。
+ - 书架的「上次播放」卡片展示最近实际播放的书、章节、段落和语速。点「继续播放」从上次听到的段内位置接着听，点书名可打开那个位置。普通阅读、试听和预加载不会覆盖听书记录。听完全书后可重新播放。旧版只有保存过段内播放进度的书才能恢复为历史记录。
+-- 点正文选择起点，再点「听书」。可暂停、拖动段落进度、调速、改变字号和连续听下一章。语音在部署机离线合成，浏览器按需提前缓冲最多四段。首次启动模型需要几秒。
++- 点正文选择起点，再点「听书」。可暂停、拖动段落进度、调速、改变字号和连续听下一章。默认在部署机离线合成，也可以在声音选择器中切换到阿里云百炼。浏览器按需提前缓冲最多四段。首次启动模型需要几秒。
+ - 听书和站内英语听力使用浏览器原生媒体播放。切换标签页、最小化或在视角内切页时可以继续听。站内切页后可用底部播放器暂停、继续、停止，点标题可返回原页。支持媒体会话的设备还可使用系统播放控件。第三方嵌入播放器由原站控制。关闭页面、系统冻结浏览器或设备限制后台音频时，播放可能中断。
+ - 点语速旁的声音名称（初始为「经典女声」），可分组试听并切换声音。试听不改变读书进度。播放时换声会按原段落的播放比例继续，因音色语速不同，衔接处可能略有偏差。
+ - 书架、段落、段内播放位置、语速和朗读声音按账号写入 `data/perspective/books/shelves.sqlite`。同一账号多端阅读时，以最后打开该书的页面为准。移出书架会移除个人记录。仅公共书源的文件在服务器保留供复用。
+@@ -52,7 +52,7 @@
+ 
+ 路径相对于 Venus Remotes 根目录。原始 EPUB、AZW3 或 PDF、目录和分章文本在 `data/perspective/books/<书目 ID>/`，与书架数据库一起备份。请分开保管数据库备份和 `config/nginx/book_gateway.conf`。书源会话使用网关密钥按账户派生的密钥加密，轮换网关密钥后需要重新连接。书目索引和语音缓存在 `cache/perspective/books/`，语音缓存达到约 384 MiB 时淘汰较早使用的片段。打开书架时检查普通书目索引，约每周更新一次。Z-Library 快照需另行更新。某一来源不可用时保留该来源已有的索引。
+ 
+-默认的「经典女声」使用 MeloTTS。可选中文声音由 `scripts/book_voices.json` 统一配置。旧书保存的声音已不可用时自动使用经典女声，保留听书进度与语速。含英文字母的句子由 MeloTTS 朗读，接下来的纯中文句子恢复所选声音。单独的英语听力播放器不受影响。
++默认的「经典女声」使用 MeloTTS。可选中文声音由 `scripts/book_voices.json` 统一配置。旧书保存的声音已不可用时自动使用经典女声，保留听书进度与语速。使用本地模型时，含英文字母的句子由 MeloTTS 朗读，接下来的纯中文句子恢复所选声音。单独的英语听力播放器不受影响。
+ 
+ 可选模型从 [sherpa-onnx 语音模型](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models) 下载对应目录名的 `.tar.bz2` 压缩包，解压到 `data/perspective/`。Matcha 还需从[声码器发布页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/vocoder-models) 下载表中指定的文件，放在对应模型目录内。保留各包的词表、读音辞典和 FST 规则，重启 Perspective 后加载。缺文件的可选模型不会出现在列表里。使用前请核对各模型的用途限制，Baker 包说明限定非商业用途。
+ 
+@@ -115,7 +115,7 @@
+ 
+ 点「阅读模式」里的「听力练习与自评」可切换难度、练习听力和复习词汇。每日自评按听力成绩和练习量提交。
+ 
+-点「跟读原文」练习当前句，也可划选词组或句子后进入精听。Original、0.6× 和 0.8× 使用原声，Build up 从末尾开始逐步加词并留出跟读时间。时间点由模型估算。只有嵌入播放器或定位不可靠时，可继续使用文本解析和本机语音示范。Read aloud 需要设备有本地中文语音。
++点「跟读原文」练习当前句，也可划选词组或句子后进入精听。Original、0.6× 和 0.8× 使用原声，Build up 从末尾开始逐步加词并留出跟读时间。时间点由模型估算。只有嵌入播放器或定位不可靠时，可继续使用文本解析和本机语音示范。Read aloud 可使用设备中文语音或单独选择云端音色。
+ 
+ - 登录后保存反馈，`POST /venus_perspective/assistant` 的 `feedback` 操作按北京时间和账号保存当天各类反馈的最后一次提交。服务端只接收结构化自评、难度、练习量、难点与标记数量。笔记、标记原文和历史本地反馈留在浏览器。每次保存清理超过 30 天的记录。
+ - 每天北京时间 07:00，Dagu 校验英语听力素材。英语任务只选听力，已归档的阅读文章保留在原报告中，发布时会移除。Nginx Manager 根据前一天各账号的汇总反馈、近期主题、分级和音频可用性，从候选中为共享课程选出主推并提供练习建议。没有反馈时仍可选课，模型不可用时使用分级规则。个人的难度、反馈和指定的音频仍会影响默认打开的内容。
+@@ -189,11 +189,15 @@
+ 
+ 划词翻译调用同站 `POST /venus_perspective/translate`，文章按句分批调用 `POST /venus_perspective/translate/article`。翻译进程按需启动，空闲两分钟后释放。安装时从 Argos 下载英中、中英 1.9 和英日 1.1 模型并验证 SHA-256。署名及许可说明见 `data/perspective/translation` 下 `en_zh`、`zh_en` 和 `en_ja` 各自的 `README.md`。
+ 
+-全文朗读调用 `POST /venus_perspective/translate/speech`。三个语种均在本机合成，音频不写入书架缓存。翻译和朗读不向第三方发送文章。
++中文期刊、中文文本资源和单语译文都支持朗读和选声。点当前音色可按合成模型筛选、搜索声音和试听。文章按账号和语种在当前浏览器记住选择。英语精听、中文解析和查词保留设备语音选项，课程原声不变。
++
++默认朗读使用本机模型，沿用 `POST /venus_perspective/translate/speech`。网关登录用户可在配置百炼密钥后选择 Flash 或 Plus。选用云端音色后，试听样句或当前朗读的文字会分段发送至百炼并消耗额度。翻译仍在本机进行。通过网关的 `books/voices` 获取目录，`books/narrate` 合成自选音色的文章与练习，书架仍使用 `books/speech`。文章音频不写入书架缓存。
++
++服务启动时从 `config/nginx-manager/alicloud.json` 读取 apiKey 的可用状态。音色由 `scripts/aliyun-voices.json` 管理，每项依次为模型档位、音色 ID、名称、性别、适用语种和风格。修改后重启 Perspective。
+ 
+ - 英文使用 [Kokoro v1.0 的美式女声 Heart](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md)，由 eSpeak NG 生成美式英语音标。模型来自 [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html)。
+ - 日文使用 [VOICEVOX Nemo](https://voicevox.hiroshiba.jp/nemo/) 女声 5，采用 pyopenjtalk-plus 随包提供的日语词典。播放器显示 VOICEVOX Nemo 署名。分享音频时请保留署名，详见[使用条款](https://voicevox.hiroshiba.jp/nemo/term/)。日文单语翻译会同时预加载语音模型，首次启动可能需要几秒。
+-- 中文仍使用书架的 MeloTTS。书架的原书听书和英语训练保持原有声音。
++- 本地中文朗读默认使用书架的 MeloTTS。
+ 
+ 迁移时可直接保留 `data/perspective/article-voices`。在 Windows x64 上从本目录安装依赖和语音模型时，运行以下命令。安装脚本校验模型及运行库的 SHA-256，已有安装包可用 `--packages <目录>` 指定。
+ 

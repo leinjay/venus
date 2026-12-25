@@ -53,9 +53,11 @@ enum AliyunModels {
     struct Account: Codable, Equatable {
         let baseURL: String
         let credentialID: UUID
+        let venusOwner: String?
 
         // Decoded accounts retain their existing Keychain binding. Newly saved keys use the shared Beijing endpoint.
-        init() {
+        init(venusOwner: String? = nil) {
+            self.venusOwner = venusOwner
             baseURL = defaultBaseURL
             credentialID = UUID()
         }

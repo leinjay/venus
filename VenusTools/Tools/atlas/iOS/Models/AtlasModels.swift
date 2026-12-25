@@ -120,7 +120,7 @@ enum AtlasRoutingError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .transitNeedsKey: "配置高德 Web 服务 Key 后即可在四隅规划公交和换乘。"
+        case .transitNeedsKey: "登录 Venus 自动配置高德服务，或在设置中使用个人 Key，即可规划公交和换乘。"
         case .noRoute(let mode): "暂时没有可用的\(mode.label)路线，请重试或更换出行方式。"
         }
     }

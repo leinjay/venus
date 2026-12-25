@@ -86,7 +86,7 @@ struct PerspectiveService {
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw PerspectiveServiceError.invalidResponse }
-        if response.statusCode == 401 { throw RemoteFailure.expired }
+        if response.statusCode == 401, api != nil { throw RemoteFailure.expired }
         return (data, response)
     }
 

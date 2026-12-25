@@ -169,9 +169,12 @@
 		E32000000000000000000002 /* AppStorageAnalysisView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E32000000000000000000001 /* AppStorageAnalysisView.swift */; };
 		E32000000000000000000005 /* AppCacheMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = E32000000000000000000004 /* AppCacheMaintenance.swift */; };
 		C64000000000000000000011 /* PerspectiveContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000001 /* PerspectiveContent.swift */; };
+		C64000000000000000000018 /* PerspectiveSite.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000008 /* PerspectiveSite.swift */; };
 		C64000000000000000000012 /* PerspectiveService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000002 /* PerspectiveService.swift */; };
 		C64000000000000000000013 /* PerspectiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000003 /* PerspectiveStore.swift */; };
 		C64000000000000000000014 /* PerspectiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000004 /* PerspectiveView.swift */; };
+		C64000000000000000000017 /* PerspectiveWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000007 /* PerspectiveWebView.swift */; };
+		CD4000000000000000000019 /* PerspectiveDomestic.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD4000000000000000000009 /* PerspectiveDomestic.swift */; };
 		C64000000000000000000015 /* PerspectiveReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000005 /* PerspectiveReaderView.swift */; };
 		988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24431F5072A08720616871E5 /* AssistantEngine.swift */; };
 		CB762B02BC9E40DD99A82755 /* AssistantTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */; };
@@ -387,9 +390,12 @@
 		E32000000000000000000001 /* AppStorageAnalysisView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Settings/Views/AppStorageAnalysisView.swift; sourceTree = SOURCE_ROOT; };
 		E32000000000000000000004 /* AppCacheMaintenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Storage/AppCacheMaintenance.swift; sourceTree = SOURCE_ROOT; };
 		C64000000000000000000001 /* PerspectiveContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveContent.swift; path = iOS/Models/PerspectiveContent.swift; sourceTree = "<group>"; };
+		C64000000000000000000008 /* PerspectiveSite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveSite.swift; path = iOS/Models/PerspectiveSite.swift; sourceTree = "<group>"; };
 		C64000000000000000000002 /* PerspectiveService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveService.swift; path = iOS/Services/PerspectiveService.swift; sourceTree = "<group>"; };
 		C64000000000000000000003 /* PerspectiveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveStore.swift; path = iOS/Stores/PerspectiveStore.swift; sourceTree = "<group>"; };
 		C64000000000000000000004 /* PerspectiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveView.swift; path = iOS/Views/PerspectiveView.swift; sourceTree = "<group>"; };
+		C64000000000000000000007 /* PerspectiveWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveWebView.swift; path = iOS/Views/PerspectiveWebView.swift; sourceTree = "<group>"; };
+		CD4000000000000000000009 /* PerspectiveDomestic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveDomestic.swift; path = iOS/Views/PerspectiveDomestic.swift; sourceTree = "<group>"; };
 		C64000000000000000000005 /* PerspectiveReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveReaderView.swift; path = iOS/Views/PerspectiveReaderView.swift; sourceTree = "<group>"; };
 		C64000000000000000000006 /* requirements.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = requirements.md; sourceTree = "<group>"; };
 		24431F5072A08720616871E5 /* AssistantEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantEngine.swift; sourceTree = SOURCE_ROOT; };
@@ -585,10 +591,13 @@
 			isa = PBXGroup;
 			children = (
 				C64000000000000000000004 /* PerspectiveView.swift */,
+				C64000000000000000000007 /* PerspectiveWebView.swift */,
+				CD4000000000000000000009 /* PerspectiveDomestic.swift */,
 				C64000000000000000000005 /* PerspectiveReaderView.swift */,
 				C64000000000000000000003 /* PerspectiveStore.swift */,
 				C64000000000000000000002 /* PerspectiveService.swift */,
 				C64000000000000000000001 /* PerspectiveContent.swift */,
+				C64000000000000000000008 /* PerspectiveSite.swift */,
 				C64000000000000000000006 /* requirements.md */,
 			);
 			path = perspective;
@@ -1354,9 +1363,12 @@
 				F1BB00000000000000000005 /* RemoteLoginView.swift in Sources */,
 				F1BB00000000000000000006 /* RemoteSync.swift in Sources */,
 				C64000000000000000000011 /* PerspectiveContent.swift in Sources */,
+				C64000000000000000000018 /* PerspectiveSite.swift in Sources */,
 				C64000000000000000000012 /* PerspectiveService.swift in Sources */,
 				C64000000000000000000013 /* PerspectiveStore.swift in Sources */,
 				C64000000000000000000014 /* PerspectiveView.swift in Sources */,
+				C64000000000000000000017 /* PerspectiveWebView.swift in Sources */,
+				CD4000000000000000000019 /* PerspectiveDomestic.swift in Sources */,
 				C64000000000000000000015 /* PerspectiveReaderView.swift in Sources */,
 				C65000000000000000000011 /* AtlasView.swift in Sources */,
 				C65000000000000000000012 /* AtlasMap.swift in Sources */,

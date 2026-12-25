@@ -6,10 +6,52 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { aliyunKeyEnvelope, atlasKeyEnvelope } from './venus-account-keys.ts';
 import { modelKeyEnvelope } from './venus-model-keys.ts';
 import { relayGPT } from './venus-gpt.ts';
 
 const owner = 'U000042', model = 'gpt-5.4-mini';
+
+function decrypt(reply, device, csrf, scope) {
+    const shared = device.computeSecret(Buffer.from(reply.body.publicKey, 'base64'));
+    const info = Buffer.from(scope + '/' + owner);
+    const key = hkdfSync('sha256', shared, Buffer.from(csrf), info, 32);
+    const box = Buffer.from(reply.body.box, 'base64');
+    const decoder = createDecipheriv('aes-256-gcm', Buffer.from(key), box.subarray(0, 12));
+    decoder.setAuthTag(box.subarray(-16));
+    decoder.setAAD(info);
+    const clear = Buffer.concat([decoder.update(box.subarray(12, -16)), decoder.final()]);
+    return JSON.parse(clear.toString());
+}
+
+test('Atlas sends only the current AMap key to its authenticated device, independently of model setup', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'venus-atlas-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const config = join(dir, 'alimap.json');
+    const csrf = randomUUID(), device = createECDH('prime256v1');
+    const fields = new URLSearchParams({ device: device.generateKeys().toString('base64url'), csrf, accountId: owner });
+    const run = () => atlasKeyEnvelope(dir, owner, csrf, fields);
+    assert.equal(run().status, 503);
+    for (const invalid of ['{', '{}', '{"apiKey":"invalid"}', '{"apiKey":123}']) {
+        writeFileSync(config, invalid);
+        assert.deepEqual(run(), { status: 503, body: {} });
+    }
+    for (let i = 0; i < 2; ++i) {
+        const amap = randomUUID().replaceAll('-', '');
+        writeFileSync(config, '\uFEFF{"apiKey":" ' + amap + ' ","extra":"private",\r\n}');
+        const reply = run();
+        assert.equal(reply.status, 200);
+        assert(!JSON.stringify(reply).includes(amap));
+        assert.deepEqual(decrypt(reply, device, csrf, 'venus-atlas-key-v1'), { amap });
+        assert.throws(() => decrypt(reply, device, csrf, 'venus-model-keys-v1'));
+    }
+    assert.equal(atlasKeyEnvelope(dir, 'U000099', csrf, fields).status, 403);
+    assert.equal(atlasKeyEnvelope(dir, owner, 'wrong', fields).status, 403);
+    fields.set('device', 'invalid');
+    assert.equal(run().status, 400);
+    fields.append('accountId', owner);
+    assert.equal(run().status, 403);
+});
 
 test('setup binds the device and account, sends only Aliyun and model IDs', t => {
     const dir = mkdtempSync(join(tmpdir(), 'venus-keys-'));
@@ -20,18 +62,13 @@ test('setup binds the device and account, sends only Aliyun and model IDs', t =>
     const run = () => modelKeyEnvelope(dir, owner, csrf, fields, [model]);
     assert.equal(run().status, 503);
     writeFileSync(join(dir, 'alicloud.json'), '\uFEFF{"apiKey":"' + aliyun + '",\r\n}');
+    const independent = aliyunKeyEnvelope(dir, owner, csrf, fields);
+    assert.deepEqual(decrypt(independent, device, csrf, 'venus-aliyun-key-v1'), { aliyun });
+    assert.equal(atlasKeyEnvelope(dir, owner, csrf, fields).status, 503);
     const reply = run();
     assert.equal(reply.status, 200);
     assert(!JSON.stringify(reply).includes(aliyun));
-    const shared = device.computeSecret(Buffer.from(reply.body.publicKey, 'base64'));
-    const info = Buffer.from('venus-model-keys-v1/' + owner);
-    const key = hkdfSync('sha256', shared, Buffer.from(csrf), info, 32);
-    const box = Buffer.from(reply.body.box, 'base64');
-    const decoder = createDecipheriv('aes-256-gcm', Buffer.from(key), box.subarray(0, 12));
-    decoder.setAuthTag(box.subarray(-16));
-    decoder.setAAD(info);
-    const clear = Buffer.concat([decoder.update(box.subarray(12, -16)), decoder.final()]);
-    assert.deepEqual(JSON.parse(clear.toString()), { aliyun, models: [model] });
+    assert.deepEqual(decrypt(reply, device, csrf, 'venus-model-keys-v1'), { aliyun, models: [model] });
     assert.equal(modelKeyEnvelope(dir, 'U000099', csrf, fields, [model]).status, 403);
     assert.equal(modelKeyEnvelope(dir, owner, 'wrong', fields, [model]).status, 403);
     fields.set('device', 'invalid');

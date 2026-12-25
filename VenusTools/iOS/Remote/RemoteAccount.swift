@@ -17,6 +17,13 @@ final class RemoteAccount: ObservableObject {
     @Published private(set) var sessionID = UUID()
     @Published private(set) var conflicts: [URL] = []
 
+    enum AtlasSync { case idle, fetching, ready, retry }
+    @Published private(set) var atlasSync = AtlasSync.idle
+    private var atlasWork: Task<Void, Never>?
+    private var aliyunWork: Task<Void, Never>?
+    private var nextAliyunSync = Date.distantPast
+    private var nextAtlasSync = Date.distantPast
+
     private let monitor = NWPathMonitor()
     private var work: Task<Void, Never>?
     private var library: RemoteLibrary?
@@ -40,6 +47,9 @@ final class RemoteAccount: ObservableObject {
         } catch { status = "无法读取账号，数据保留在本机" }
         showLogin = owner == nil && !UserDefaults.standard.bool(forKey: Self.welcome)
         ModelRegistry.shared.setRemoteSession(api, owner: owner?.accountId)
+        AtlasRoutingSettings.boundAccount = owner?.accountId
+        refreshAtlasKey()
+        refreshAliyunKey()
         refreshConflicts()
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
@@ -82,16 +92,30 @@ final class RemoteAccount: ObservableObject {
         api = service
         ModelRegistry.shared.setRemoteSession(service, owner: profile.accountId)
         sessionID = UUID()
+        AtlasRoutingSettings.boundAccount = profile.accountId
+        atlasWork?.cancel()
+        atlasWork = nil
+        refreshAtlasKey(force: true)
+        aliyunWork?.cancel()
+        aliyunWork = nil
+        nextAliyunSync = .distantPast
+        refreshAliyunKey()
         closeWelcome()
         sync()
     }
 
     func signOut(expired: Bool = false) {
+        atlasWork?.cancel()
+        atlasWork = nil
+        aliyunWork?.cancel()
+        aliyunWork = nil
+        atlasSync = .idle
         work?.cancel()
         work = nil
         dirty = false
         syncing = false
         let old = api
+        if let old, let owner { PerspectiveWebSession.clear(old, owner: owner) }
         api = nil
         ModelRegistry.shared.setRemoteSession(nil, owner: nil)
         sessionID = UUID()
@@ -116,7 +140,48 @@ final class RemoteAccount: ObservableObject {
         sync()
     }
 
+    private func refreshAliyunKey() {
+        guard let api, let owner, aliyunWork == nil, Date() >= nextAliyunSync else { return }
+        let id = sessionID
+        aliyunWork = Task { [weak self] in
+            do {
+                let key = try await api.aliyunKey(for: owner)
+                guard let self, !Task.isCancelled, sessionID == id else { return }
+                try ModelRegistry.shared.installAliyunKey(key, owner: owner.accountId)
+                nextAliyunSync = Date().addingTimeInterval(6 * 3600)
+            } catch {
+                guard let self, !Task.isCancelled, sessionID == id else { return }
+                nextAliyunSync = Date().addingTimeInterval(180)
+            }
+            self?.aliyunWork = nil
+        }
+    }
+
+    func refreshAtlasKey(force: Bool = false) {
+        guard let api, let owner, atlasWork == nil, force || Date() >= nextAtlasSync else { return }
+        let id = sessionID
+        atlasSync = .fetching
+        atlasWork = Task { [weak self] in
+            do {
+                let key = try await api.atlasKey(for: owner)
+                guard let self, !Task.isCancelled, sessionID == id else { return }
+                try AtlasRoutingSettings.setManagedKey(key, owner: owner.accountId)
+                nextAtlasSync = Date().addingTimeInterval(6 * 3600)
+                atlasSync = .ready
+            } catch {
+                guard let self, !Task.isCancelled, sessionID == id else { return }
+                nextAtlasSync = Date().addingTimeInterval(180)
+                atlasSync = .retry
+            }
+            self?.atlasWork = nil
+        }
+    }
+
     func sync() {
+        if active && connected {
+            refreshAtlasKey()
+            refreshAliyunKey()
+        }
         guard active, let api, let owner, let library, !syncing else { return }
         guard connected else { status = "离线使用中，联网后自动同步"; return }
         status = "正在同步庶务和拾音"

@@ -2,7 +2,7 @@
 
 这是一个以 SwiftUI 编写的 iPhone + Apple Watch 多工具应用。iPhone 底栏提供庶务、拾音、视角、四隅和设置页签。
 
-首次打开可以直接离线使用，也可以登录 Venus Remotes。登录并确认账号后，庶务和拾音会与该账号双向同步，视角会读取网关提供的期刊。可在「设置 → Venus Remotes」查看状态、立即同步或退出。[同步范围、冲突处理与 Manager 安装](docs/development/venus-remote.md)
+首次打开可以直接离线使用，也可以登录 Venus Remotes。登录并确认账号后，庶务和拾音会与该账号双向同步。[视角](VenusTools/Tools/perspective/requirements.md)共用该账号，提供期刊、英语训练、书架、资源、反馈和网页 AI 助手。可在「设置 → Venus Remotes」查看状态、立即同步或退出。[同步范围、冲突处理与 Manager 安装](docs/development/venus-remote.md)
 
 ## 需求文档
 

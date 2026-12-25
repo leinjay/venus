@@ -2,6 +2,7 @@ import AuthenticationServices
 import Combine
 import SwiftUI
 import UIKit
+import WebKit
 
 enum SettingsRoute: Hashable { case models, gpt, aliyun, storage, atlasRouting }
 
@@ -208,7 +209,7 @@ private struct KeyboardOutsideTap: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             var view = touch.view
             while let current = view {
-                if current is UITextField || current is UITextView { return false }
+                if current is UITextField || current is UITextView || current is WKWebView { return false }
                 view = current.superview
             }
             return true

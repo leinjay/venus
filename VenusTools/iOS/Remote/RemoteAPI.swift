@@ -59,6 +59,23 @@ struct RemoteAPI {
     }
 
     func modelSetup(for owner: RemoteProfile) async throws -> ModelSetup {
+        let data = try await keyPayload(for: owner, service: "model-keys")
+        return try JSONDecoder().decode(ModelSetup.self, from: data)
+    }
+
+    func atlasKey(for owner: RemoteProfile) async throws -> String {
+        struct Payload: Decodable { let amap: String }
+        let data = try await keyPayload(for: owner, service: "atlas-key")
+        return try JSONDecoder().decode(Payload.self, from: data).amap
+    }
+
+    func aliyunKey(for owner: RemoteProfile) async throws -> String {
+        struct Payload: Decodable { let aliyun: String }
+        let data = try await keyPayload(for: owner, service: "aliyun-key")
+        return try JSONDecoder().decode(Payload.self, from: data).aliyun
+    }
+
+    private func keyPayload(for owner: RemoteProfile, service: String) async throws -> Data {
         struct Identity: Decodable {
             let accountId: String
             let username: String
@@ -81,7 +98,7 @@ struct RemoteAPI {
             URLQueryItem(name: "accountId", value: identity.accountId),
             URLQueryItem(name: "device", value: publicKey)
         ]
-        var req = request("oauth2/account/model-keys")
+        var req = request("oauth2/account/" + service)
         req.httpMethod = "POST"
         req.setValue(Self.origin, forHTTPHeaderField: "Origin")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -89,11 +106,10 @@ struct RemoteAPI {
         let envelope = try decoder.decode(Envelope.self, from: await send(req))
         let server = try P256.KeyAgreement.PublicKey(x963Representation: envelope.publicKey)
         let secret = try device.sharedSecretFromKeyAgreement(with: server)
-        let info = Data(("venus-model-keys-v1/" + owner.accountId).utf8)
+        let info = Data(("venus-" + service + "-v1/" + owner.accountId).utf8)
         let key = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(identity.csrf.utf8),
                                                 sharedInfo: info, outputByteCount: 32)
-        let clear = try AES.GCM.open(AES.GCM.SealedBox(combined: envelope.box), using: key, authenticating: info)
-        return try decoder.decode(ModelSetup.self, from: clear)
+        return try AES.GCM.open(AES.GCM.SealedBox(combined: envelope.box), using: key, authenticating: info)
     }
 
     func gptRequest(_ original: URLRequest) throws -> URLRequest {
@@ -152,7 +168,7 @@ struct RemoteAPI {
     }
 }
 
-private final class RemoteRedirectGuard: NSObject, URLSessionTaskDelegate {
+final class RemoteRedirectGuard: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)

@@ -182,12 +182,14 @@ private struct RemoteModelKeyButton: View {
 }
 
 struct AtlasRoutingSettingsView: View {
+    @EnvironmentObject private var remote: RemoteAccount
     @EnvironmentObject private var navigation: AppNavigation
     @AppStorage(AtlasRoutingSettings.trafficKey) private var refreshTraffic = true
     @AppStorage(AtlasRoutingSettings.preferDrivingKey) private var preferAmapDriving = false
     @AppStorage(AtlasRoutingSettings.lanesKey) private var showsLanes = true
     @State private var key = ""
     @State private var hasSavedKey: Bool?
+    @State private var managed = false
     @State private var error: String?
     @State private var confirmingRemoval = false
 
@@ -199,17 +201,38 @@ struct AtlasRoutingSettingsView: View {
         Form {
             Section {
                 LabeledContent("高德 Web 服务", value: status)
-                SecureField(hasSavedKey == true ? "更新 Web 服务 Key" : "高德 Web 服务 Key", text: $key)
-                    .textContentType(.password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("保存 Key") { save(key) }
-                    .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if hasSavedKey == true {
-                    Button("移除 Key", role: .destructive) { confirmingRemoval = true }
+                if remote.api != nil {
+                    if remote.atlasSync == .fetching {
+                        ProgressView("正在同步配置")
+                    } else {
+                        Button(remote.atlasSync == .retry ? "同步失败，重新获取" : "刷新 Venus 配置") {
+                            remote.refreshAtlasKey(force: true)
+                        }
+                    }
+                } else if !managed {
+                    Button("登录 Venus 自动配置") { remote.showLogin = true }
+                }
+                if managed {
+                    if remote.api == nil {
+                        Button("移除本机 Venus 配置", role: .destructive) { confirmingRemoval = true }
+                    }
+                } else if hasSavedKey != nil {
+                    DisclosureGroup("手动配置") {
+                        SecureField(hasSavedKey == true ? "更新 Web 服务 Key" : "高德 Web 服务 Key", text: $key)
+                            .textContentType(.password)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("保存 Key") { save(key) }
+                            .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if hasSavedKey == true {
+                            Button("移除个人 Key", role: .destructive) { confirmingRemoval = true }
+                        }
+                        Link("申请高德 Web 服务 Key",
+                             destination: URL(string: "https://lbs.amap.com/api/webservice/create-project-and-key")!)
+                    }
                 }
             } footer: {
-                Text("用于四隅在中国大陆查询公交换乘或补充路线。请求高德服务时会发送需要计算的起终点坐标，Key 保存在这台设备的钥匙串中。")
+                Text("登录 Venus 后自动同步，Key 保存在本机钥匙串，退出后仍可使用。四隅直接向高德发送路线所需的坐标。")
             }
             if hasSavedKey == true {
                 Section {
@@ -218,12 +241,6 @@ struct AtlasRoutingSettingsView: View {
                 } footer: {
                     Text("高德驾车导航每分钟向高德发送路线上的当前位置及剩余站点坐标。每段行程各消耗一次路径规划额度，必要时另需坐标转换。严重拥堵时提示更快路线，确认后才切换。")
                 }
-            }
-            Section {
-                Link("申请高德 Web 服务 Key",
-                     destination: URL(string: "https://lbs.amap.com/api/webservice/create-project-and-key")!)
-            } footer: {
-                Text("在高德开放平台添加 Key 时，将服务平台选为「Web 服务」。")
             }
             Section {
                 Toggle("路口车道示意", isOn: $showsLanes)
@@ -250,17 +267,32 @@ struct AtlasRoutingSettingsView: View {
                 }
             }
         }
-        .task {
-            do { hasSavedKey = try AtlasRoutingSettings.key() != nil }
-            catch { self.error = error.localizedDescription }
-        }
-        .confirmationDialog("移除高德 Web 服务 Key？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
-            Button("移除", role: .destructive) { save(nil) }
+        .task(id: remote.atlasSync) { readKeys() }
+        .confirmationDialog(managed ? "移除本机配置？下次登录会重新获取。" : "移除个人 Key？",
+                            isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("移除", role: .destructive) {
+                if managed, let owner = remote.owner, remote.api == nil {
+                    do {
+                        try AtlasRoutingSettings.setManagedKey(nil, owner: owner.accountId)
+                        readKeys()
+                    } catch { self.error = error.localizedDescription }
+                } else if !managed { save(nil) }
+            }
         }
     }
 
+    private func readKeys() {
+        do {
+            managed = try AtlasRoutingSettings.managedKey() != nil
+            hasSavedKey = try AtlasRoutingSettings.key() != nil
+            if managed { key = "" }
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
     private var status: String {
-        if let hasSavedKey { return hasSavedKey ? "Key 已保存" : "待配置" }
+        if managed { return remote.api == nil || remote.atlasSync == .retry ? "使用本机缓存" : "Venus 已配置" }
+        if let hasSavedKey { return hasSavedKey ? "使用个人 Key" : "待同步" }
         return error == nil ? "正在读取配置" : "无法读取配置"
     }
 

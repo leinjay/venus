@@ -1,12 +1,16 @@
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { directAssistantChanges } from './direct-assistant.mjs';
 import { randomUUID } from 'node:crypto';
 
-if (!process.argv[2]) throw new Error('Usage: node install.mjs <venus-remotes directory>');
+if (!process.argv[2]) throw new Error('Usage: node install.mjs <venus-remotes directory> [--direct-only]');
+if (process.argv[3] && process.argv[3] !== '--direct-only') throw new Error('Unknown install mode');
+const directOnly = process.argv[3] === '--direct-only';
 const root = resolve(process.argv[2]);
 const gateway = join(root, 'app/nginx/auth/gateway.mjs');
 const config = join(root, 'config/nginx/auth_local.conf');
 const modulePath = join(root, 'app/nginx/manager/venus-sync.ts');
+const accountPath = join(root, 'app/nginx/manager/venus-account-keys.ts');
 const keysPath = join(root, 'app/nginx/manager/venus-model-keys.ts');
 const gptPath = join(root, 'app/nginx/manager/venus-gpt.ts');
 const read = path => readFileSync(path, 'utf8');
@@ -16,7 +20,10 @@ function inject(text, before, insertion) {
     return text.replace(before, insertion + before);
 }
 
-let source = inject(read(gateway), "import { createHash }", "import { createVenusSync } from '../manager/venus-sync.ts';\n");
+let source = read(gateway);
+const changes = [[accountPath, read(new URL('venus-account-keys.ts', import.meta.url))]];
+if (!directOnly) {
+source = inject(source, "import { createHash }", "import { createVenusSync } from '../manager/venus-sync.ts';\n");
 source = inject(source, "import { createHash }", "import { modelKeyEnvelope } from '../manager/venus-model-keys.ts';\n");
 source = inject(source, "import { createHash }", `import { relayGPT } from '../manager/venus-gpt.ts';
 import { settingsFrom } from '../manager/assistant-openai.ts';
@@ -74,9 +81,29 @@ nginx = inject(nginx, 'location ^~ /oauth2/ {', `location ^~ /oauth2/venus-gpt/ 
 }
 
 `);
-for (const [file, next] of [[modulePath, read(new URL('venus-sync.ts', import.meta.url))],
+changes.push([modulePath, read(new URL('venus-sync.ts', import.meta.url))],
     [gptPath, read(new URL('venus-gpt.ts', import.meta.url))],
-    [keysPath, read(new URL('venus-model-keys.ts', import.meta.url))], [gateway, source], [config, nginx]]) {
+    [keysPath, read(new URL('venus-model-keys.ts', import.meta.url))], [config, nginx]);
+}
+
+if (!source.includes("import { atlasKeyEnvelope, aliyunKeyEnvelope }")) {
+    source = inject(source, "import { createHash }", "import { atlasKeyEnvelope, aliyunKeyEnvelope } from '../manager/venus-account-keys.ts';\n");
+}
+if (!source.includes("path === '/oauth2/account/atlas-key'")) {
+    source = inject(source, "        if (path === '/oauth2/account/model-keys') {", `        if (path === '/oauth2/account/atlas-key' || path === '/oauth2/account/aliyun-key') {
+            if (req.method !== 'POST') return res.writeHead(405, { Allow: 'POST' }).end();
+            if (!secure || req.headers.origin !== origin) return res.writeHead(403).end();
+            const fields = await readForm(req);
+            if (!fields) return res.writeHead(400).end();
+            if (currentUser(id, origin)?.session !== session) return res.writeHead(401).end();
+            const envelope = path === '/oauth2/account/atlas-key' ? atlasKeyEnvelope : aliyunKeyEnvelope;
+            const result = envelope(configFolder, actor.accountId, session.csrf, fields);
+            return json(res, result.status, result.body);
+        }
+`);
+}
+changes.push(...directAssistantChanges(join(root, 'app/nginx/manager')), [gateway, source]);
+for (const [file, next] of changes) {
     if (existsSync(file) && read(file) === next) continue;
     const temp = file + '.' + randomUUID() + '.tmp';
     writeFileSync(temp, next, { flag: 'wx' });

@@ -1,0 +1,64 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
+import {parseVoices, synthesizeCloud, cloudVoices} from '../src/aliyun-tts.ts';
+import {articleVoices} from '../dist/article-speech.js';
+import {createPerspectiveServer} from '../src/server.ts';
+
+const rows = JSON.parse(readFileSync(new URL('../scripts/aliyun-voices.json',import.meta.url),'utf8'));
+const extra = ['flash','demo_extra','新增音色','女','zh','清亮'];
+
+test('voices come from the catalogue and stay scoped to their model and language', () => {
+    const voices = parseVoices([...rows,extra,['plus',...extra.slice(1)]]);
+    const zh = articleVoices(voices,'zh');
+    assert.equal(zh[0].id,'melo');
+    assert.ok(zh.length > 7);
+    assert.deepEqual(zh.filter(v => v.name === extra[2]).map(v => v.id),['aliyun:flash:demo_extra','aliyun:plus:demo_extra']);
+    assert.ok(!articleVoices(voices,'ja').some(v => v.code === extra[1]));
+    assert.ok(articleVoices(voices,'en').some(v => v.tier === 'plus'));
+    assert.throws(() => parseVoices([extra,extra]));
+    assert.throws(() => parseVoices([['unknown',...extra.slice(1)]]));
+});
+
+test('MP3 synthesis checks model, speed, stream termination and broken responses', async () => {
+    const [voice] = parseVoices([extra]);
+    const frame = Buffer.alloc(400,0);
+    frame.write('ID3');
+    const part = JSON.stringify({output:{audio:{data:frame.toString('base64')}}});
+    const body = 'event:result\r\ndata:'+part+'\r\n\r\ndata: {"output":{"finish_reason":"stop"}}';
+    const synth = text => synthesizeCloud(voice,'风轻悄悄的。',1.15,AbortSignal.timeout(1000),async (url,request) => {
+        assert.equal(new URL(url).hostname,'dashscope.aliyuncs.com');
+        const {model,input} = JSON.parse(request.body);
+        assert.equal(model,'qwen-audio-3.1-tts-flash');
+        assert.deepEqual([input.voice,input.format,input.rate],['demo_extra','mp3',1.15]);
+        const stream = new ReadableStream({start(out) {
+            for (const block of [text.slice(0,45),text.slice(45)]) out.enqueue(Buffer.from(block));
+            out.close();
+        }});
+        return new Response(stream,{headers:{'Content-Type':'text/event-stream;charset=utf-8'}});
+    },'test-key');
+    assert.deepEqual(await synth(body),frame);
+    await assert.rejects(synth('data:'+part));
+    await assert.rejects(synth('data:{"code":"InvalidParameter"}'));
+});
+
+test('the cloud reader requires a matching gateway account and rejects foreign voices', async t => {
+    const token = 'b'.repeat(64);
+    const server = createPerspectiveServer({trustProxy:true,books:{token,refresh:false}});
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const post = (action,input,override={}) => fetch('http://127.0.0.1:'+server.address().port+'/venus_perspective/books/'+action,{
+        method:'POST',headers:{'Content-Type':'application/json','X-Venus-Reader':'U123456',
+            'X-Venus-Account-Id':'U123456','X-Venus-Book-Key':token,...override},body:JSON.stringify(input)});
+    assert.equal((await post('voices',{}, {'X-Venus-Book-Key':''})).status,403);
+    assert.equal((await post('narrate',{}, {'X-Venus-Reader':'U123457'})).status,412);
+    const {voices} = await (await post('voices',{})).json();
+    assert.deepEqual(voices.filter(v => v.tier),cloudVoices);
+    assert.ok(voices.every(v => !('apiKey' in v)));
+    for (const input of [{voice:'aliyun:plus:missing',lang:'zh',text:'测试'},
+        {voice:'melo',lang:'en',text:'test'},{voice:'melo',lang:'zh',text:'字'.repeat(161)}]) {
+        assert.equal((await post('narrate',input)).status,400);
+    }
+});

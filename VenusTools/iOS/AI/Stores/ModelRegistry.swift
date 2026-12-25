@@ -46,8 +46,30 @@ enum AtlasRoutingSettings {
     static let preferDrivingKey = "atlas.routing.preferAmapDriving"
     static let lanesKey = "atlas.navigation.laneDiagrams"
 
-    static func key() throws -> String? {
-        try ModelKeychain.read(keyReference)?.key
+    // The bound account survives logout. A signed-out launch may reuse its local
+    // cache, but a fresh install without an account cannot read a managed key.
+    @MainActor static var boundAccount: String?
+
+    @MainActor static func managedKey() throws -> String? {
+        guard let boundAccount else { return nil }
+        return try ModelKeychain.read(keyReference + ".venus." + boundAccount)?.key
+    }
+
+    @MainActor static func key() throws -> String? {
+        try managedKey() ?? ModelKeychain.read(keyReference)?.key
+    }
+
+    @MainActor static func setManagedKey(_ key: String?, owner: String) throws {
+        guard boundAccount == owner else { throw RemoteFailure.wrongOwner }
+        if let key {
+            guard key.utf8.count == 32, key.allSatisfy(\.isHexDigit) else { throw RemoteFailure.invalid }
+        }
+        let previous = try managedKey()
+        guard previous != key else { return }
+        try ModelKeychain.replace(key.map { ModelCredential(key: $0) }, reference: keyReference + ".venus." + owner)
+        if key != nil && UserDefaults.standard.object(forKey: preferDrivingKey) == nil {
+            UserDefaults.standard.set(true, forKey: preferDrivingKey)
+        }
     }
 
     static func setKey(_ input: String?) throws {
@@ -361,10 +383,17 @@ final class ModelRegistry: ObservableObject {
         return (url, credential.key, account.credentialID)
     }
 
-    func saveAliyunKey(_ input: String) throws {
+    func installAliyunKey(_ input: String, owner: String) throws {
+        guard sessionOwner == owner, managerAPI != nil else { throw RemoteFailure.wrongOwner }
+        // A personal credential has priority. Never silently replace it on login.
+        if let account = data.aliyunAccount, account.venusOwner != owner, hasAliyunKey { return }
+        try saveAliyunKey(input, venusOwner: owner)
+    }
+
+    func saveAliyunKey(_ input: String, venusOwner: String? = nil) throws {
         let key = try AliyunModels.validatedKey(input)
         if let saved = data.aliyunAccount, try ModelKeychain.read(saved.keychainReference)?.key == key { return }
-        let account = AliyunModels.Account()
+        let account = AliyunModels.Account(venusOwner: venusOwner)
         try ModelKeychain.write(ModelCredential(key: key), reference: account.keychainReference)
         do { try updateAliyunAccount(account) }
         catch {
@@ -424,7 +453,7 @@ final class ModelRegistry: ObservableObject {
         next.managedGPT = ManagedGPT(owner: owner, models: setup.models)
         let previous = data.aliyunAccount
         if try ModelKeychain.read(previous?.keychainReference)?.key != key {
-            let account = AliyunModels.Account()
+            let account = AliyunModels.Account(venusOwner: owner)
             try ModelKeychain.write(ModelCredential(key: key), reference: account.keychainReference)
             next.aliyunAccount = account
         }

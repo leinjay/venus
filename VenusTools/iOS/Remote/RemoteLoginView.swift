@@ -77,7 +77,7 @@ struct RemoteLoginView: View {
                                 Button("确认账号并开启同步", action: connect)
                                     .buttonStyle(.borderedProminent).controlSize(.large)
                             } else {
-                                Text("登录后可同步庶务和拾音，阅读最新一期视角。断网时可以继续使用本机数据。")
+                                Text("登录后可同步庶务和拾音，并在视角中使用期刊、英语训练、书架、资源和 AI 助手。高德和百炼服务自动配置到本机，退出后仍可直连使用。")
                                 if let owner = account.owner {
                                     Text("请使用已绑定的账号 \(owner.username) 登录。").font(.callout)
                                 }

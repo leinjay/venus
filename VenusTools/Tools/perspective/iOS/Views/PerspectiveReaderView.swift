@@ -32,7 +32,7 @@ struct PerspectiveReaderView: View {
                         .frame(height: 210)
                         .clipShape(.rect(cornerRadius: 17))
                 }
-                if item.kind != .poem || !hasBody {
+                if !item.summary.isEmpty && (item.kind != .poem || !hasBody) {
                     Text(verbatim: item.summary)
                         .font(.body)
                         .foregroundStyle(AppTheme.pineDark)
@@ -49,7 +49,7 @@ struct PerspectiveReaderView: View {
             .frame(maxWidth: .infinity, alignment: .top)
         }
         .background(AppTheme.canvas.ignoresSafeArea())
-        .navigationTitle(store.isPreview ? "\(item.kind.title) · 预览" : item.kind.title)
+        .navigationTitle(store.isOfflineLibrary ? "离线阅读" : (store.isPreview ? "\(item.kind.title) · 预览" : item.kind.title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .task(id: retryCount) { await load() }

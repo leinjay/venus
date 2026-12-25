@@ -2,18 +2,81 @@ import SwiftUI
 
 struct PerspectiveView: View {
     let isSelected: Bool
+    let api: RemoteAPI?
+    let owner: RemoteProfile?
 
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 40.0
     @EnvironmentObject private var account: RemoteAccount
     @StateObject private var store: PerspectiveStore
-    @State private var category: PerspectiveKind?
+    @State private var opened = false
+    @State private var phase = PerspectiveWebPhase.loading
+    @State private var attempt = 0
+    @State private var showOffline = false
 
     init(isSelected: Bool, api: RemoteAPI?, owner: RemoteProfile?) {
         self.isSelected = isSelected
+        self.api = api
+        self.owner = owner
         _store = StateObject(wrappedValue: PerspectiveStore(api: api, owner: owner))
     }
+
+    var body: some View {
+        if store.usesGateway, let api, let owner {
+            ZStack {
+                AppTheme.canvas.ignoresSafeArea()
+                if opened {
+                    PerspectiveWebView(api: api, owner: owner, phase: $phase,
+                                       onOffline: { showOffline = true }, onReading: store.remember,
+                                       onWithdrawal: store.forget)
+                        .id(attempt)
+                        .opacity(phase == .ready ? 1 : 0)
+                        .allowsHitTesting(phase == .ready)
+                        .accessibilityHidden(phase != .ready)
+                }
+                switch phase {
+                case .ready:
+                    EmptyView()
+                case .loading:
+                    ProgressView("正在打开视角")
+                case .failed(let message):
+                    ContentUnavailableView {
+                        Label("暂时无法打开视角", systemImage: "book.closed")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("重试") { phase = .loading; attempt += 1 }
+                            .buttonStyle(.borderedProminent)
+                        Button("离线阅读") { showOffline = true }
+                    }
+                case .expired:
+                    ProgressView("正在更新登录状态")
+                        .onAppear {
+                            guard account.api?.cookie == api.cookie else { return }
+                            account.signOut(expired: true)
+                        }
+                }
+            }
+            .onChange(of: isSelected, initial: true) { _, selected in
+                if selected { opened = true }
+            }
+            .sheet(isPresented: $showOffline) {
+                PerspectiveLibraryView(isSelected: true, store: store)
+                    .presentationDragIndicator(.visible)
+            }
+        } else {
+            PerspectiveLibraryView(isSelected: isSelected, store: store)
+        }
+    }
+}
+
+private struct PerspectiveLibraryView: View {
+    let isSelected: Bool
+    @ObservedObject var store: PerspectiveStore
+    @EnvironmentObject private var account: RemoteAccount
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 40.0
+    @State private var category: PerspectiveKind?
 
     var body: some View {
         NavigationStack {
@@ -21,15 +84,20 @@ struct PerspectiveView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     if store.needsLogin {
+                        Text("登录后可浏览完整期刊、练习英语、阅读和听书、查看资源，并使用页面中的 AI 助手。")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.pineDark)
                         Button {
                             if account.api != nil { account.signOut(expired: true) }
                             account.showLogin = true
                         } label: {
-                            Label("登录 Venus Remotes 阅读最新一期", systemImage: "person.crop.circle")
+                            Label("登录 Venus Remotes", systemImage: "person.crop.circle")
                         }
-                        .font(.subheadline)
+                        .buttonStyle(.borderedProminent)
                     }
-                    if let feed = store.feed {
+                    if store.isOfflineLibrary {
+                        offlineLibrary
+                    } else if let feed = store.feed {
                         filters
                         if store.refreshFailed {
                             Label("暂时无法更新，显示已缓存的一期", systemImage: "wifi.slash")
@@ -48,28 +116,51 @@ struct PerspectiveView: View {
                 .frame(maxWidth: .infinity, alignment: .top)
             }
             .background(AppTheme.canvas.ignoresSafeArea())
-            .refreshable { await store.refresh() }
+            .modifier(PerspectiveRefresh(store: store))
             .toolbar(.hidden, for: .navigationBar)
         }
         .task(id: isSelected && scenePhase == .active) {
-            if isSelected, scenePhase == .active { await store.refreshIfNeeded() }
+            if !store.usesGateway, isSelected, scenePhase == .active { await store.refreshIfNeeded() }
+        }
+    }
+
+    @ViewBuilder private var offlineLibrary: some View {
+        if store.recent.isEmpty {
+            ContentUnavailableView("还没有离线文章", systemImage: "book.closed",
+                                   description: Text("在期刊里打开文章后，可以在这里离线阅读。"))
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(store.recent) { item in
+                    NavigationLink {
+                        PerspectiveReaderView(item: item, store: store)
+                    } label: {
+                        recommendationRow(item)
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(AppTheme.line)
+                }
+            }
         }
     }
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                let date = store.feed?.editionDate ?? PerspectiveDate.edition()
-                Text(PerspectiveDate.heading(for: date))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(AppTheme.pine)
-                Text("视角")
+                if !store.isOfflineLibrary {
+                    let date = store.feed?.editionDate ?? PerspectiveDate.edition()
+                    Text(PerspectiveDate.heading(for: date))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.pine)
+                }
+                Text(store.isOfflineLibrary ? "离线阅读" : "视角")
                     .font(.system(size: titleSize, weight: .bold))
                     .foregroundStyle(AppTheme.ink)
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)
-            if store.isPreview {
+            if store.isOfflineLibrary && !store.needsLogin {
+                Button("完成") { dismiss() }
+            } else if store.isPreview {
                 Text("内容预览")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppTheme.pineDark)
@@ -295,6 +386,15 @@ struct PerspectiveView: View {
     }
 }
 
+private struct PerspectiveRefresh: ViewModifier {
+    let store: PerspectiveStore
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if store.usesGateway { content }
+        else { content.refreshable { await store.refresh() } }
+    }
+}
+
 struct PerspectiveCover: View {
     let item: PerspectiveItem
     let assetName: String?
@@ -310,7 +410,7 @@ struct PerspectiveCover: View {
                     fitted(Image(assetName), in: size)
                 } else if let localCover {
                     fitted(Image(uiImage: localCover), in: size)
-                } else if item.coverFile == nil, let url = PerspectiveService.httpsURL(item.coverUrl) {
+                } else if !store.isOfflineLibrary, item.coverFile == nil, let url = PerspectiveService.httpsURL(item.coverUrl) {
                     AsyncImage(url: url) { phase in
                         if let image = phase.image { fitted(image, in: size) }
                     }
