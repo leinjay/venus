@@ -2,6 +2,23 @@ import XCTest
 @testable import VenusModelCore
 
 final class GPTModelTests: XCTestCase {
+    func testManagerGPTUsesOnlyBuiltInRequestBodiesWithoutProviderCredential() throws {
+        for search in [false, true] {
+            let request = try ModelWire.request(GPTModel.configuration, key: nil, system: "说明", prompt: "问题",
+                                                webSearch: search, managerGPT: true)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertEqual(request.url?.path, search ? "/v1/responses" : "/v1/chat/completions")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(body["store"] as? Bool, false)
+        }
+        XCTAssertThrowsError(try ModelWire.request(GPTModel.configuration, key: "personal", system: "", prompt: "", managerGPT: true))
+        XCTAssertThrowsError(try ModelWire.request(AliyunModels.configurations[0], key: nil, system: "", prompt: "", managerGPT: true))
+        var settings = ModelSettingsData(configurations: [], bindings: [:])
+        settings.managedGPT = ManagedGPT(owner: "U000001", models: ["gpt-5.4-mini"])
+        let restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(restored.managedGPT, settings.managedGPT)
+    }
+
     func testGPTStaysSelectedAcrossDaysWhileAliyunOverridesExpire() throws {
         let day = 10_000
         var settings = ModelSettingsData(configurations: [], bindings: [:])

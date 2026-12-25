@@ -70,6 +70,11 @@ struct AtlasView: View {
     @State private var previewRequest: DirectionsRequest?
     @State private var navigationCamera = NavigationCamera.following
     @State private var showCamera = false
+    @State private var showDriveDemo = false
+    @State private var streetReady = false
+    @State private var streetFailed = false
+    @State private var expiredPose: Date?
+    @AppStorage("atlas.navigation.city") private var cityEnabled = true
     @AppStorage("atlas.navigation.3d") private var use3D = true
     @AppStorage("atlas.navigation.lighting") private var lighting = AtlasDriveSkin.Mode.automatic
     @AppStorage("atlas.navigation.weatherSkin") private var weatherSkin = true
@@ -136,6 +141,38 @@ struct AtlasView: View {
     private var driving3D: Bool {
         guidance.route?.mode == .driving && use3D && !showCamera && navigationCamera == .following
     }
+    private var streetEligible: Bool {
+        guard driving3D, isActive, cityEnabled, !streetFailed, store.isNavigating,
+              let fix = store.navigationFix, let pose = guidance.pose,
+              pose.timestamp != expiredPose, abs(pose.timestamp.timeIntervalSinceNow) < 16,
+              fix.timestamp == pose.timestamp, guidance.canRenderStreet else { return false }
+        return true
+    }
+    private var streetVisible: Bool { streetReady && streetEligible }
+
+    @ViewBuilder private var streetOverlay: some View {
+        if streetEligible,
+           let source = AtlasStreetScene.live(guidance, skin: driveSkin,
+               diagram: laneMatch.flatMap { $0.0 == laneQuery ? $0.1 : nil },
+               speed: store.navigationFix?.speed ?? -1, symbol: guidanceSymbol) {
+            AtlasStreetScene(source: source, onReady: { streetReady = true }, onFailure: { streetFailed = true })
+                .ignoresSafeArea()
+                .opacity(streetReady ? 1 : 0.01)
+                .allowsHitTesting(streetReady)
+                .onTapGesture { panel = .trip }
+                .simultaneousGesture(DragGesture(minimumDistance: 28).onEnded { _ in showNavigationOverview() })
+                .task(id: guidance.pose?.timestamp) {
+                    guard let stamp = guidance.pose?.timestamp else { return }
+                    try? await Task.sleep(for: .seconds(max(0, 16 + stamp.timeIntervalSinceNow)))
+                    if !Task.isCancelled { expiredPose = stamp }
+                }
+                .task {
+                    try? await Task.sleep(for: .seconds(12))
+                    if !Task.isCancelled && !streetReady { streetFailed = true }
+                }
+        }
+    }
+
     private var taskTarget: AtlasTaskTarget {
         if let route = routeOnMap, let destination = route.stops.last, place.isSamePlace(as: destination) {
             return AtlasTaskTarget(place: destination, route: route)
@@ -149,12 +186,13 @@ struct AtlasView: View {
                 mapCanvas(bottom: geometry.safeAreaInsets.bottom + dockHeight + 12,
                           top: guidance.route == nil && !planning ? 100 : geometry.safeAreaInsets.top + bannerHeight + 8)
                     .ignoresSafeArea()
-                if driving3D {
+                if driving3D && !streetVisible {
                     AtlasDriveSky(skin: driveSkin)
                         .frame(height: min(360, geometry.size.height * 0.45))
                         .frame(maxHeight: .infinity, alignment: .top)
                         .ignoresSafeArea()
                 }
+                streetOverlay
                 if cameraIsActive {
                     AtlasCameraNavigation(location: store.navigationFix, route: guidance.cameraRoute)
                         .ignoresSafeArea()
@@ -162,8 +200,10 @@ struct AtlasView: View {
                 }
                 VStack(spacing: 8) {
                     if guidance.route != nil {
-                        maneuverBanner
-                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { bannerHeight = $0 }
+                        if !streetVisible {
+                            maneuverBanner
+                                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { bannerHeight = $0 }
+                        }
                     } else if planning {
                         directionsHeader
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { bannerHeight = $0 }
@@ -171,7 +211,7 @@ struct AtlasView: View {
                         searchBar
                         if layer == .clouds && !isSearching { cloudStatus.frame(maxWidth: .infinity, alignment: .leading) }
                     }
-                    if guidance.route != nil && !cameraIsActive && !guidance.arrived {
+                    if guidance.route != nil && !cameraIsActive && !guidance.arrived && !streetVisible {
                         navigationReadouts
                     } else { Spacer(minLength: 0) }
                     if planning && !previewRoutes.isEmpty && geometry.size.height >= 470 {
@@ -205,6 +245,10 @@ struct AtlasView: View {
         .background(AppTheme.canvas.ignoresSafeArea())
         .toolbar(guidance.route == nil && directionsStops == nil ? .visible : .hidden, for: .tabBar)
         .toolbarBackground(.hidden, for: .tabBar)
+        .fullScreenCover(isPresented: $showDriveDemo) { AtlasStreetDemo() }
+        .onChange(of: streetEligible) { _, eligible in if !eligible { streetReady = false } }
+        .onChange(of: use3D) { _, _ in streetFailed = false }
+        .onChange(of: cityEnabled) { _, _ in streetFailed = false }
         .sheet(item: $panel, onDismiss: finishPresentation, content: sheet)
         .task(id: skinUpdates) { await updateDriveSkin(skinUpdates) }
         .task(id: weatherRequest) { if let request = weatherRequest { await loadWeather(request) } }
@@ -269,13 +313,13 @@ struct AtlasView: View {
         } else { ground = nil }
         return AtlasMap(focus: focus, layer: layer, cloud: layer == .clouds ? cloud : nil,
                  markers: markers, lines: lines, showsUserLocation: store.showsUserLocation && isSelected, bottomInset: bottom,
-                 topInset: top, navigationFrame: isActive ? guidance.pose.map {
+                 topInset: top, navigationFrame: isActive && !streetVisible ? guidance.pose.map {
                      AtlasNavigationMapCamera.Frame(pose: $0, distance: driving3D ? guidance.cameraDistance * 0.64 : guidance.cameraDistance,
                                                     pitch: use3D && !showCamera ? guidance.cameraPitch : 0,
                                                     driving: guidance.route?.mode == .driving,
                                                     skin: driving3D ? driveSkin : nil)
                  } : nil,
-                 showsTerrain: guidance.route != nil && use3D && !showCamera && navigationCamera != .overview,
+                 showsTerrain: !streetVisible && guidance.route != nil && use3D && !showCamera && navigationCamera != .overview,
                  drivingMap: guidance.route?.mode == .driving,
                  showsTraffic: (planning && mode == .driving) ||
                     (guidance.route?.mode == .driving && (!use3D || navigationCamera != .following)),
@@ -310,6 +354,17 @@ struct AtlasView: View {
     }
 
     @ViewBuilder private var floatingTools: some View {
+        Button { showDriveDemo = true } label: {
+            VStack(spacing: 0) {
+                Text("3D").font(.system(size: 17, weight: .heavy, design: .rounded))
+                Text("模拟").font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(.white).frame(width: 44, height: 44)
+            .background(LinearGradient(colors: [.blue, .teal], startPoint: .top, endPoint: .bottom),
+                        in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("3D 模拟驾驶")
         tool("AI 地图助手", symbol: "sparkles") { panel = .planner }
         tool("天气与地理信息", symbol: currentWeather?.current.condition.symbol ?? "cloud") { panel = .weather }
         tool("收藏与路线", symbol: "bookmark") { panel = .library }
@@ -743,7 +798,10 @@ struct AtlasView: View {
                             followNavigation()
                         }
                     }
-                    if driveScheme != nil { skinMenu }
+                    if driveScheme != nil {
+                        Toggle("城市 3D 示意", isOn: $cityEnabled)
+                        skinMenu
+                    }
                     if canOpenAmap, guidance.route?.mode == .driving, !guidance.destinations.isEmpty {
                         Button("用高德地图继续", systemImage: "arrow.up.forward.app") { openAmapNavigation() }
                     }
@@ -1035,6 +1093,8 @@ struct AtlasView: View {
     }
 
     private func stopGuidance() {
+        streetFailed = false
+        streetReady = false
         guard let route = guidance.route else { return }
         let end = guidance.pose?.coordinate ?? route.stops.last?.coordinate
         store.stopNavigation()

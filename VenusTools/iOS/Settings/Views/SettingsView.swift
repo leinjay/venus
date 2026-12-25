@@ -51,6 +51,7 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink("使用列表") { ModelBindingsView() }
+                    RemoteModelKeyButton()
                     NavigationLink(value: SettingsRoute.gpt) {
                         providerLabel("GPT", logo: "OpenAILogo", artworkSize: 40)
                     }
@@ -104,6 +105,78 @@ struct SettingsView: View {
                 .frame(width: artworkSize, height: artworkSize)
                 .frame(width: 27, height: 24)
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct RemoteModelKeyButton: View {
+    @EnvironmentObject private var remote: RemoteAccount
+    @ObservedObject private var registry = ModelRegistry.shared
+    @State private var confirming = false
+    @State private var importing = false
+    @State private var message: String?
+
+    var body: some View {
+        if remote.api != nil {
+            Button {
+                if registry.hasAliyunKey || (registry.hasGPTKey && !registry.usesManagerGPT) {
+                    confirming = true
+                } else {
+                    start()
+                }
+            } label: {
+                HStack {
+                    Label("一键配置 GPT 和阿里云", systemImage: "key.fill")
+                    if importing { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(importing)
+            .confirmationDialog("更新模型配置", isPresented: $confirming, titleVisibility: .visible) {
+                Button("确认更新") { start() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("阿里云密钥将替换本机已保存的密钥。GPT 将由 Manager 代为调用，原个人配置会保留。")
+            }
+            .onChange(of: remote.sessionID) { _, _ in message = nil }
+            if let message {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func start() {
+        guard !importing, let api = remote.api, let owner = remote.owner else { return }
+        let session = remote.sessionID
+        let epoch = registry.callEpoch
+        importing = true
+        message = nil
+        Task { @MainActor in
+            defer { importing = false }
+            do {
+                let setup = try await api.modelSetup(for: owner)
+                guard remote.sessionID == session else { return }
+                guard registry.callEpoch == epoch else {
+                    message = "模型设置已变更，请重新确认后再配置。"
+                    return
+                }
+                do {
+                    try registry.installRemoteModels(setup, owner: owner.accountId)
+                    message = "GPT 已由 Manager 代调。阿里云密钥已存入本机钥匙串，退出账号后仍可直连百炼。"
+                } catch {
+                    message = "无法保存模型设置，原配置已保留。请解锁设备后重试。"
+                }
+            } catch {
+                guard remote.sessionID == session else { return }
+                switch error {
+                case RemoteFailure.expired:
+                    remote.signOut(expired: true)
+                    remote.showLogin = true
+                case RemoteFailure.forbidden, RemoteFailure.wrongOwner:
+                    message = "当前账号无权导入密钥，请检查登录账号。"
+                default:
+                    message = "导入失败，原配置已保留。请检查网络和服务器的两份密钥配置。"
+                }
+            }
         }
     }
 }

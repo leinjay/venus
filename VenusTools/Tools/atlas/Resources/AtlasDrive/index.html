@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'">
+<title>四隅 · 城市驾驶</title>
+<link rel="stylesheet" href="drive.css">
+</head>
+<body>
+<main id="view">
+<canvas id="world"></canvas>
+<div id="haze"></div>
+<div id="weather"></div>
+<section id="hud" hidden>
+  <div class="demo" id="signals"></div>
+  <div id="turn"><div id="first"><svg viewBox="0 0 48 48" id="arrow"><path d="M39 42V23Q39 15 30 15H17V6L2 18L17 30V21H29Q32 21 32 25V42Z" fill="currentColor"/></svg><b id="meters"></b><span id="unit">米</span></div>
+    <div id="instruction"></div>
+    <div id="lanes"></div>
+  </div>
+  <div id="mode">模拟驾驶</div>
+  <div id="speed"><div id="dial"><b id="value"></b>km/h</div>
+   <div id="secondary"></div><div id="small"></div>
+   <div class="demo" id="wave"><i></i>通过绿灯</div>
+  </div>
+  <div id="progress"><div id="track"></div><div id="passed"></div><div id="position"></div><div id="scale">全程</div><div class="demo" id="jam">1.9km <b>堵</b></div></div>
+  <div class="demo" id="tools"><button id="pause" aria-label="暂停模拟">Ⅱ</button><button id="change">夜景</button><button id="restart" aria-label="重新模拟">↺</button></div>
+  <div id="road"></div>
+  <footer class="demo"><strong id="arrival"></strong><div id="eta"></div></footer>
+</section>
+<div id="failure" hidden>当前设备无法启动三维渲染</div>
+</main>
+<script src="three.min.js"></script>
+<script src="route.js"></script>
+<script src="drive.js"></script>
+</body></html>

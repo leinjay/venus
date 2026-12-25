@@ -10,6 +10,35 @@ struct GPTSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if registry.usesManagerGPT {
+                Form {
+                    Section {
+                        LabeledContent("调用方式", value: "Venus Remotes Manager")
+                        LabeledContent("可选模型", value: "\(registry.availableGPTModels.count) 个")
+                        if registry.managerAPI == nil {
+                            Text("请先登录 Venus Remotes。").foregroundStyle(.secondary)
+                        }
+                        Button("切换到个人 GPT 配置") {
+                            do { try registry.usePersonalGPT(); keyError = nil }
+                            catch { keyError = "切换失败，原配置已保留。" }
+                        }
+                        if let keyError { Text(keyError).foregroundStyle(.red) }
+                    } footer: {
+                        Text("GPT 请求由 Manager 转发，OpenAI 密钥保留在服务器。本机无需配置代理。")
+                    }
+                    GPTParametersSection()
+                    GPTUsageSection()
+                }
+            } else {
+                personalSettings
+            }
+        }
+        .navigationTitle("GPT")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var personalSettings: some View {
+        VStack(spacing: 0) {
             Picker("GPT 设置", selection: $tab) {
                 Text("代理订阅").tag(Tab.proxy)
                 Text("GPT").tag(Tab.gpt)
@@ -40,8 +69,6 @@ struct GPTSettingsView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .navigationTitle("GPT")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func saveKey() {
@@ -196,13 +223,14 @@ private struct GPTParametersSection: View {
                     Button("取消") { testTask.cancel() }.buttonStyle(.borderless)
                 }
             } else {
-                Button("测试 GPT", action: test).disabled(!registry.hasGPTKey)
+                Button("测试 GPT", action: test)
+                    .disabled(registry.usesManagerGPT ? registry.managerAPI == nil : !registry.hasGPTKey)
             }
             if let status = result ?? (matchesSaved ? registry.gptConfiguration.validTest : nil) {
                 ModelConnectionResult(result: status)
             }
         } footer: {
-            Text("使用已保存的代理和 API Key，自动选择一个模型发送固定测试消息。")
+            Text(registry.usesManagerGPT ? "通过 Manager 发送固定测试消息。" : "使用已保存的代理和 API Key，自动选择一个模型发送固定测试消息。")
         }
         .onChange(of: draft) { _, _ in result = nil; error = nil }
         .onChange(of: registry.gptProxySettings) { _, _ in cancelTest() }

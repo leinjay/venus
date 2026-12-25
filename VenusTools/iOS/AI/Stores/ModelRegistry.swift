@@ -145,7 +145,10 @@ final class ModelRegistry: ObservableObject {
     }
     var gptProxySettings: GPTProxySettings { data.gptProxy ?? GPTProxySettings() }
     var hasGPTKey: Bool { (try? credential(gptConfiguration))?.key.isEmpty == false }
-    var availableGPTModels: [String] { gptProxySnapshot?.activeNode == nil ? [] : gptModels }
+    var availableGPTModels: [String] {
+        if let managed = data.managedGPT { return managed.models }
+        return gptProxySnapshot?.activeNode == nil ? [] : gptModels
+    }
     var aliyunRequestOptions: AliyunRequestOptions { data.aliyunRequestOptions ?? AliyunRequestOptions() }
     var aliyunBaseURL: String { data.aliyunAccount?.baseURL ?? AliyunModels.defaultBaseURL }
     var aliyunCredentialID: UUID? { data.aliyunAccount?.credentialID }
@@ -309,8 +312,7 @@ final class ModelRegistry: ObservableObject {
     func gptWebSearchConfiguration(preferred: ModelConfiguration? = nil) -> ModelConfiguration? {
         let models = availableGPTModels
         let saved = gptConfiguration
-        // The catalog was loaded with the stored key and active proxy route.
-        guard !models.isEmpty, saved.credentialRef != nil else { return nil }
+        guard !models.isEmpty, usesManagerGPT || saved.credentialRef != nil else { return nil }
         if let preferred, models.contains(preferred.modelID), ModelWire.supportsWebSearch(preferred) { return preferred }
         if models.contains(saved.modelID), ModelWire.supportsWebSearch(saved) { return saved }
 
@@ -395,6 +397,67 @@ final class ModelRegistry: ObservableObject {
         callEpoch += 1
     }
 
+    @Published private(set) var managerAPI: RemoteAPI?
+    private var sessionOwner: String?
+    var usesManagerGPT: Bool { data.managedGPT != nil }
+
+    func setRemoteSession(_ api: RemoteAPI?, owner: String?) {
+        sessionOwner = owner
+        managerAPI = api
+        if usesManagerGPT { callEpoch += 1 }
+    }
+
+    func managerGPTRequest(_ original: URLRequest) throws -> URLRequest {
+        guard let managed = data.managedGPT, sessionOwner == managed.owner, let managerAPI else {
+            throw ModelFailure("请登录配置 GPT 的 Venus Remotes 账号")
+        }
+        return try managerAPI.gptRequest(original)
+    }
+
+    func installRemoteModels(_ setup: RemoteAPI.ModelSetup, owner: String) throws {
+        guard owner == sessionOwner, managerAPI != nil, !setup.models.isEmpty,
+              setup.models.allSatisfy({ $0.range(of: #"\Agpt-[a-zA-Z0-9._:-]{1,128}\z"#, options: .regularExpression) != nil })
+        else { throw RemoteFailure.invalid }
+        let key = try AliyunModels.validatedKey(setup.aliyun)
+        var next = data
+        next.managedGPT = ManagedGPT(owner: owner, models: setup.models)
+        let previous = data.aliyunAccount
+        if try ModelKeychain.read(previous?.keychainReference)?.key != key {
+            let account = AliyunModels.Account()
+            try ModelKeychain.write(ModelCredential(key: key), reference: account.keychainReference)
+            next.aliyunAccount = account
+        }
+        do { try switchGPTMode(next) }
+        catch {
+            if let added = next.aliyunAccount, added != previous { ModelKeychain.delete(added.keychainReference) }
+            throw error
+        }
+        if let previous, next.aliyunAccount != previous { ModelKeychain.delete(previous.keychainReference) }
+    }
+
+    func usePersonalGPT() throws {
+        var next = data
+        next.managedGPT = nil
+        try switchGPTMode(next)
+        Task { await refreshGPTProxy() }
+    }
+
+    private func switchGPTMode(_ settings: ModelSettingsData) throws {
+        var next = settings
+        if let index = next.configurations.firstIndex(where: { $0.id == GPTModel.id }) {
+            next.configurations[index].test = nil
+        } else { next.configurations.append(GPTModel.configuration) }
+        try write(next)
+        data = next
+        callEpoch += 1
+        resetGPTCatalog()
+        gptProxySnapshot = nil
+        gptProxyError = nil
+        gptRateLimits = [:]
+        UserDefaults.standard.removeObject(forKey: "models.gpt.rate-limits.v1")
+        UserDefaults.standard.removeObject(forKey: "models.gpt.rate-limits.v2")
+    }
+
     func saveGPTKey(_ input: String) throws {
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw ModelFailure("请填写 OpenAI API Key") }
@@ -422,6 +485,7 @@ final class ModelRegistry: ObservableObject {
     }
 
     func gptProxyRoute() throws -> GPTProxyRoute {
+        guard !usesManagerGPT else { throw ModelFailure("GPT 当前由 Manager 代为调用") }
         let regions = gptProxySettings.regions
         guard !regions.isEmpty else { throw ModelFailure("请至少选择一个代理地区") }
         guard let subscription = try storedGPTSubscription() else { throw ModelFailure("请配置代理订阅地址") }
@@ -472,7 +536,7 @@ final class ModelRegistry: ObservableObject {
     }
 
     func refreshGPTProxy(force: Bool = true) async {
-        guard !Task.isCancelled, !force || proxyProbeID == nil else { return }
+        guard !usesManagerGPT, !Task.isCancelled, !force || proxyProbeID == nil else { return }
         let route: GPTProxyRoute
         do { route = try gptProxyRoute() }
         catch {
@@ -546,6 +610,7 @@ final class ModelRegistry: ObservableObject {
         }
     }
     func credential(_ configuration: ModelConfiguration) throws -> ModelCredential? {
+        if configuration.id == GPTModel.id, usesManagerGPT { return nil }
         if AliyunModels.contains(configuration.id) {
             try AliyunModels.validateDestination(configuration, account: data.aliyunAccount)
             return try ModelCredential(key: aliyunCredentials().key)
@@ -557,6 +622,9 @@ final class ModelRegistry: ObservableObject {
     }
     func references(_ id: UUID) -> [ModelPurpose] { ModelPurpose.allCases.filter { data.bindings[$0.binding] == id } }
     func status(_ config: ModelConfiguration) -> String {
+        if config.id == GPTModel.id, usesManagerGPT {
+            return managerAPI == nil ? "请登录 Venus Remotes 后使用 GPT" : "通过 Venus Remotes Manager 调用"
+        }
         if !config.enabled { return config.execution == .onDevice && !config.textCapable ? "尚未接入运行能力" : "已禁用" }
         if config.execution == .onDevice { return "本机模型已停用" }
         if AliyunModels.contains(config.id) { return hasAliyunKey ? "阿里云 API Key 已保存" : "请在「设置 → 阿里云」中填写 API Key" }
@@ -574,7 +642,10 @@ final class ModelRegistry: ObservableObject {
         config.baseURL = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let old = configuration(config.id), previousCredential = try old.flatMap { try self.credential($0) }
         var addedReference: String?
-        if config.execution == .onDevice { config.credentialRef = nil }
+        if config.id == GPTModel.id && usesManagerGPT {
+            guard credential == nil else { throw ModelFailure("请先切换到个人 GPT 配置") }
+            config.credentialRef = old?.credentialRef
+        } else if config.execution == .onDevice { config.credentialRef = nil }
         else if let credential, !credential.key.isEmpty || !credential.headers.isEmpty {
             try Self.validateHeaders(credential.headers)
             try ModelValidation.validateKey(credential.key)

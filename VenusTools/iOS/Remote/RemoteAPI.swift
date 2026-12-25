@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum RemoteFailure: Error {
-    case expired, invalid, changed, unavailable, wrongOwner
+    case expired, invalid, changed, unavailable, wrongOwner, forbidden
 }
 
 struct RemoteProfile: Codable, Equatable {
@@ -39,6 +39,7 @@ struct RemoteAPI {
         let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw RemoteFailure.invalid }
         if http.statusCode == 401 { throw RemoteFailure.expired }
+        if http.statusCode == 403 { throw RemoteFailure.forbidden }
         if http.statusCode == 429 && canRetry {
             try await Task.sleep(for: .seconds(3))
             return try await send(request, canRetry: false)
@@ -50,6 +51,65 @@ struct RemoteAPI {
     func profile() async throws -> RemoteProfile {
         let data = try await send(request("oauth2/account"))
         return try JSONDecoder().decode(RemoteProfile.self, from: data)
+    }
+
+    struct ModelSetup: Decodable {
+        let models: [String]
+        let aliyun: String
+    }
+
+    func modelSetup(for owner: RemoteProfile) async throws -> ModelSetup {
+        struct Identity: Decodable {
+            let accountId: String
+            let username: String
+            let csrf: String
+        }
+        struct Envelope: Decodable {
+            let publicKey: Data
+            let box: Data
+        }
+        let decoder = JSONDecoder()
+        let identity = try decoder.decode(Identity.self, from: await send(request("oauth2/account")))
+        guard identity.accountId == owner.accountId, identity.username == owner.username else { throw RemoteFailure.wrongOwner }
+        let device = P256.KeyAgreement.PrivateKey()
+        let publicKey = device.publicKey.x963Representation.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        var form = URLComponents()
+        form.queryItems = [
+            URLQueryItem(name: "csrf", value: identity.csrf),
+            URLQueryItem(name: "accountId", value: identity.accountId),
+            URLQueryItem(name: "device", value: publicKey)
+        ]
+        var req = request("oauth2/account/model-keys")
+        req.httpMethod = "POST"
+        req.setValue(Self.origin, forHTTPHeaderField: "Origin")
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+        let envelope = try decoder.decode(Envelope.self, from: await send(req))
+        let server = try P256.KeyAgreement.PublicKey(x963Representation: envelope.publicKey)
+        let secret = try device.sharedSecretFromKeyAgreement(with: server)
+        let info = Data(("venus-model-keys-v1/" + owner.accountId).utf8)
+        let key = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(identity.csrf.utf8),
+                                                sharedInfo: info, outputByteCount: 32)
+        let clear = try AES.GCM.open(AES.GCM.SealedBox(combined: envelope.box), using: key, authenticating: info)
+        return try decoder.decode(ModelSetup.self, from: clear)
+    }
+
+    func gptRequest(_ original: URLRequest) throws -> URLRequest {
+        guard let path = ["chat/completions", "responses"].first(where: {
+            original.url?.absoluteString == GPTModel.baseURL + "/" + $0
+        }) else { throw ModelFailure("不支持的 GPT 接口") }
+        guard let body = original.httpBody, body.count <= 16 * 1024 * 1024 else {
+            throw ModelFailure("GPT 请求超过 16 MB，请减少图片或缩短内容")
+        }
+        var req = request("oauth2/venus-gpt/v1/" + path)
+        req.httpMethod = "POST"
+        req.setValue(Self.origin, forHTTPHeaderField: "Origin")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = original.timeoutInterval
+        req.httpBody = body
+        return req
     }
 
     func logout() async {

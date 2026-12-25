@@ -114,14 +114,16 @@ enum ModelWire {
     #endif
 
     static func request(_ config: ModelConfiguration, key: String?, system: String, prompt: String,
-                        imageJPEGs: [Data] = [], deadline: TimeInterval = 60, webSearch: Bool = false) throws -> URLRequest {
+                        imageJPEGs: [Data] = [], deadline: TimeInterval = 60, webSearch: Bool = false,
+                        managerGPT: Bool = false) throws -> URLRequest {
         try ModelValidation.validate(config, among: [])
         let aliyunWebSearch = webSearch && supportsAliyunWebSearch(config)
         if webSearch, !aliyunWebSearch, !supportsWebSearch(config) { throw ModelFailure("请选择支持联网搜索的模型") }
         guard config.execution != .onDevice else { throw ModelFailure("本机模型不使用网络请求") }
         guard imageJPEGs.isEmpty || config.adapter == .openAI else { throw ModelFailure("此接口不支持图片消息") }
         try ModelValidation.validateKey(key ?? "")
-        if config.requiresKey, key?.isEmpty != false {
+        guard !managerGPT || (config.id == GPTModel.id && key == nil) else { throw ModelFailure("Manager 仅代调内置 GPT") }
+        if config.requiresKey, !managerGPT, key?.isEmpty != false {
             throw ModelFailure(config.id == GPTModel.id ? "请在设置 → GPT 中填写 OpenAI API Key" : "此配置缺少密钥，请在设置中填写")
         }
         let root = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

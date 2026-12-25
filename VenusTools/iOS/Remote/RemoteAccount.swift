@@ -39,6 +39,7 @@ final class RemoteAccount: ObservableObject {
             }
         } catch { status = "无法读取账号，数据保留在本机" }
         showLogin = owner == nil && !UserDefaults.standard.bool(forKey: Self.welcome)
+        ModelRegistry.shared.setRemoteSession(api, owner: owner?.accountId)
         refreshConflicts()
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
@@ -79,6 +80,7 @@ final class RemoteAccount: ObservableObject {
         owner = profile
         try RemoteKeychain.save(service.cookie)
         api = service
+        ModelRegistry.shared.setRemoteSession(service, owner: profile.accountId)
         sessionID = UUID()
         closeWelcome()
         sync()
@@ -91,6 +93,7 @@ final class RemoteAccount: ObservableObject {
         syncing = false
         let old = api
         api = nil
+        ModelRegistry.shared.setRemoteSession(nil, owner: nil)
         sessionID = UUID()
         status = expired ? "登录已过期，重新登录后继续同步" : "已退出，数据保留在本机"
         do { try RemoteKeychain.remove() }

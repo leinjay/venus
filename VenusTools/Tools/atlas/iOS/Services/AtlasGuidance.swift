@@ -125,6 +125,36 @@ final class AtlasGuidance: ObservableObject {
         return traveled > 0 && !segments.isEmpty ? geometry(from: traveled, through: totalLength) : activeLine
     }
     var nextManeuver: AtlasRoute.Leg.Maneuver? { arrived ? nil : upcomingManeuver()?.element }
+    // Locally rebase each window in metres. No geographic coordinates enter WebKit.
+    private var streetMatched = false
+    struct StreetWindow {
+        let key: String
+        let base, progress, turn: Double
+        let points: [[Double]]
+    }
+
+    var canRenderStreet: Bool {
+        streetMatched && isOnRoute && !arrived && route?.mode == .driving &&
+        (currentLeg?.distance ?? 0) > 0 && traveled < totalLength && update != nil
+    }
+
+    var streetWindow: StreetWindow? {
+        guard canRenderStreet, let route, let leg = currentLeg else { return nil }
+        let base = floor(traveled / 80) * 80
+        let nearby = segments.drop { $0.totalBefore + $0.width < base - 85 }
+        guard let first = nearby.first else { return nil }
+        var x = 0.0, z = 0.0
+        var samples = [[first.totalBefore, x, z]]
+        for segment in nearby.prefix(while: { $0.totalBefore < base + 435 }) {
+            x += segment.dx * segment.scale
+            z += segment.dy * segment.scale
+            samples.append([segment.totalBefore + segment.width, x, z])
+        }
+        let turn = nextManeuver.map { totalLength * $0.afterMeters / leg.distance } ?? -1000
+        return StreetWindow(key: "\(route.id)-\(legIndex)", base: base, progress: traveled,
+                            turn: turn, points: samples)
+    }
+
     var isOnRoute: Bool { lastOnRoute != nil && offRouteSince == nil }
     var turnLine: [AtlasCoordinate] {
         guard isOnRoute, let distance = update?.nextDistance, distance < 210, let leg = currentLeg,
@@ -250,7 +280,12 @@ final class AtlasGuidance: ObservableObject {
         let furthest = traveled + max(85, min(850, elapsed * 55 + accuracy))
         let match = project(coordinate, through: furthest)
         updatePose(fix, coordinate: coordinate, match: match)
-        guard rerouting == nil else { return }
+        streetMatched = match.map {
+            fix.horizontalAccuracy <= 35 && $0.distance <= min(18, max(9, fix.horizontalAccuracy)) &&
+            $0.ahead >= traveled - 15 &&
+            (fix.speed < 3 || fix.course < 0 || abs((fix.course - $0.heading).remainder(dividingBy: 360)) < 75)
+        } ?? false
+        guard rerouting == nil else { streetMatched = false; return }
         guard let match, match.distance <= max(40, accuracy * 1.5) else {
             let since = offRouteSince ?? timestamp
             offRouteSince = since
@@ -519,6 +554,7 @@ final class AtlasGuidance: ObservableObject {
     }
 
     private func prepareGeometry(_ coordinates: [AtlasCoordinate]) {
+        streetMatched = false
         traveled = 0
         lastOnRoute = nil
         offRouteSince = nil

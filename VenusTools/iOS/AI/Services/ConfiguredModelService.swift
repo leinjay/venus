@@ -160,12 +160,14 @@ final class ConfiguredModelService {
         }
         let remaining = overallDeadline.timeIntervalSinceNow
         guard remaining > 0 else { throw ModelFailure("模型调用超时，输入已保留") }
+        let managed = config.id == GPTModel.id && ModelRegistry.shared.usesManagerGPT
         var request = try audio.map { try ModelTranscriptionWire.request(config, key: credential?.key, audio: $0, deadline: remaining, wav: wav) }
             ?? ModelWire.request(config, key: credential?.key, system: system, prompt: prompt, imageJPEGs: imageJPEGs,
-                                 deadline: remaining, webSearch: webSearch != nil)
+                                 deadline: remaining, webSearch: webSearch != nil, managerGPT: managed)
         try ModelRegistry.validateHeaders(credential?.headers ?? [:])
         if !(credential?.headers.isEmpty ?? true), request.url?.scheme != "https" { throw ModelFailure("携带敏感请求头的服务必须使用 HTTPS") }
         for (name, value) in credential?.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
+        if managed { request = try ModelRegistry.shared.managerGPTRequest(request) }
         let deadline = Date().addingTimeInterval(request.timeoutInterval)
         let aliyunWebSearch = webSearch != nil && ModelWire.supportsAliyunWebSearch(config)
 
@@ -217,7 +219,7 @@ final class ConfiguredModelService {
         }
 
         do {
-            if config.id == GPTModel.id {
+            if config.id == GPTModel.id && !managed {
                 let registry = ModelRegistry.shared
                 let route = try registry.gptProxyRoute()
                 defer {
@@ -234,6 +236,9 @@ final class ConfiguredModelService {
             settings.urlCache = nil; settings.httpCookieStorage = nil; settings.httpShouldSetCookies = false
             return try await ModelWire.readResponse(for: request, configuration: settings, delegate: NoModelRedirect()) { bytes, response in
                 guard let response = response as? HTTPURLResponse else { throw ModelFailure("服务没有返回 HTTP 响应") }
+                if managed, response.statusCode == 401 || response.statusCode == 403 {
+                    throw ModelFailure("请重新登录 Venus Remotes 后再使用 GPT")
+                }
                 var iterator = bytes.makeAsyncIterator()
                 return try await collect(status: response.statusCode, mimeType: response.mimeType) { try await iterator.next() }
             }

@@ -210,6 +210,11 @@ struct AliyunModelRotation: Codable {
     }
 }
 
+struct ManagedGPT: Codable, Equatable {
+    let owner: String
+    let models: [String]
+}
+
 struct ModelSettingsData: Codable {
     var schema = 1
     var configurations: [ModelConfiguration]
@@ -218,6 +223,7 @@ struct ModelSettingsData: Codable {
     var aliyunTaskModelsVersion: Int?
     var aliyunRotation: AliyunModelRotation?
     var gptProxy: GPTProxySettings?
+    var managedGPT: ManagedGPT?
     var aliyunAccount: AliyunModels.Account?
     var aliyunRequestOptions: AliyunRequestOptions?
     var conversationModels: [String: ConversationModelSelection]?
