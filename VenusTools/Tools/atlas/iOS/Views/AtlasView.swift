@@ -71,6 +71,8 @@ struct AtlasView: View {
     @State private var navigationCamera = NavigationCamera.following
     @State private var showCamera = false
     @State private var showDriveDemo = false
+    @ObservedObject private var cityDownloads = AtlasStreetDownloads.shared
+    @AppStorage(AtlasStreetDownloads.preference) private var automaticAreas = true
     @State private var neighborhood: AtlasStreetMap.Area?
     @State private var streetReady = false
     @State private var streetFailed = false
@@ -148,6 +150,10 @@ struct AtlasView: View {
               pose.timestamp != expiredPose, abs(pose.timestamp.timeIntervalSinceNow) < 16,
               fix.timestamp == pose.timestamp, guidance.canRenderStreet else { return false }
         return true
+    }
+    private var streetRequest: String {
+        guard let query = streetQuery else { return "" }
+        return query.key + "/\(cityDownloads.generation)/\(automaticAreas)"
     }
     private var streetQuery: AtlasStreetMap.Query? {
         guard streetEligible, let pose = guidance.pose else { return nil }
@@ -258,9 +264,11 @@ struct AtlasView: View {
         .toolbarBackground(.hidden, for: .tabBar)
         .fullScreenCover(isPresented: $showDriveDemo) { AtlasStreetDemo() }
         .onChange(of: nearby != nil) { _, available in if !available { streetReady = false } }
-        .task(id: streetQuery) {
+        .task(id: streetRequest) {
             guard let query = streetQuery else { neighborhood = nil; return }
-            let result = await AtlasStreetMap.shared.area(for: query)
+            let urls = await cityDownloads.packages(for: query, download: automaticAreas)
+            guard !Task.isCancelled else { return }
+            let result = await AtlasStreetMap.shared.area(for: query, files: urls)
             if !Task.isCancelled { neighborhood = result }
         }
         .onChange(of: use3D) { _, _ in streetFailed = false }
@@ -783,13 +791,17 @@ struct AtlasView: View {
 
     private var cityStatusTitle: String {
         if !streetEligible { return "待定位匹配" }
-        if streetQuery == nil || AtlasStreetMap.dataURL == nil || neighborhood?.features.isEmpty == true { return "系统 3D" }
+        if cityDownloads.busy { return "下载地图中" }
+        if streetQuery == nil || neighborhood?.features.isEmpty != false { return "系统 3D" }
         return "3D 加载中"
     }
 
     @ViewBuilder private var cityStatus: some View {
         if guidance.route?.mode == .driving, !showCamera, navigationCamera == .following, use3D {
-            if !cityEnabled || streetFailed {
+            if cityEnabled && cityDownloads.failure != nil && !cityDownloads.busy && automaticAreas {
+                Button("重试下载") { cityDownloads.retry() }
+                    .font(.caption.bold()).buttonStyle(.borderedProminent)
+            } else if !cityEnabled || streetFailed {
                 Button(streetFailed ? "重试 3D" : "城市 3D") {
                     streetFailed = false
                     cityEnabled = true

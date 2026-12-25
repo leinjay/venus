@@ -225,6 +225,7 @@ struct AtlasRoutingSettingsView: View {
             }
             Section {
                 Toggle("路口车道示意", isOn: $showsLanes)
+                AtlasRegionSettings()
                 Link("© OpenStreetMap 贡献者 · ODbL", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
                 if let city = AtlasStreetMap.dataURL {
                     ShareLink(item: city) { Label("导出离线街道与建筑数据", systemImage: "square.and.arrow.up") }
@@ -905,5 +906,32 @@ struct AliyunUsageCard: View {
             Text("仅统计此设备收到的调用用量，不代表账户余量；中断或未返回用量的请求可能未计入。")
                 .font(.caption2).foregroundStyle(AppTheme.secondary)
         }.padding(14).background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+private struct AtlasRegionSettings: View {
+    @ObservedObject private var storage = AtlasStreetDownloads.shared
+    @AppStorage(AtlasStreetDownloads.preference) private var automatic = true
+    @State private var confirming = false
+
+    var body: some View {
+        if AtlasStreetMap.dataURL == nil {
+            Toggle("按需下载 3D 地图", isOn: $automatic)
+            Text("3D 驾车时从 Venus Remote 下载附近区域并离线保存。可能使用蜂窝流量，下载地址对应大致区域。关闭后仍可使用已下载的地图。")
+                .font(.caption).foregroundStyle(.secondary)
+            LabeledContent("本地地图", value: storage.busy ? "下载中…" : storage.storage)
+                .onAppear { storage.refresh() }
+            if let failure = storage.failure {
+                Text(failure).font(.caption).foregroundStyle(.secondary)
+            }
+            if storage.hasFiles {
+                Button("清除下载的地图", role: .destructive) { confirming = true }
+                    .disabled(storage.busy)
+                    .confirmationDialog("清除所有已下载的 3D 地图？", isPresented: $confirming) {
+                        Button("清除地图", role: .destructive) { storage.clear() }
+                    }
+            }
+            Link("地图数据与许可", destination: AtlasStreetDownloads.license)
+        }
     }
 }
