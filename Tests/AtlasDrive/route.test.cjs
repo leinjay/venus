@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {streetPath,cityDemo,approachLayout} = require('../../VenusTools/Tools/atlas/Resources/AtlasDrive/route.js');
+const {streetPath,cityDemo,approachLayout,plannedTraffic,maneuverMarker} = require('../../VenusTools/Tools/atlas/Resources/AtlasDrive/route.js');
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6, a+' != '+b);
 
 test('northbound guidance extrapolates behind start, then turns east',()=>{
@@ -42,4 +42,24 @@ test('approach aligns with a marked turn lane and returns to the route',()=>{
     assert.ok(layout.center(count-1)<layout.half);
   }
   near(approachLayout([],0).offset(10),0);
+});
+
+test('the nearest planned jam moves relative to actual progress and disappears after it',()=>{
+  const sections=[['clear',200],['congested',100],['clear',200],['severe',100],['slow',400]];
+  const start=plannedTraffic(sections,2000,1900);
+  near(start.jam.ahead,300);near(start.jam.top,.8);
+  assert.equal(start.current,'clear');
+  const inside=plannedTraffic(sections,2000,1500);
+  near(inside.jam.ahead,0);assert.equal(inside.current,'congested');
+  near(plannedTraffic(sections,2000,1200).jam.ahead,200);
+  assert.equal(plannedTraffic(sections,2000,750).jam,undefined);
+  assert.deepEqual(plannedTraffic([],1000,900),{});
+});
+test('only real upcoming maneuver locations can produce floating turn markers',()=>{
+  const s={turnAt:520,turn:'left',next:42};
+  assert.equal(maneuverMarker(s,478),520);
+  assert.equal(maneuverMarker(s,521),null);
+  assert.equal(maneuverMarker(s,200),null);
+  assert.equal(maneuverMarker({...s,turn:'straight'},470),null);
+  assert.equal(maneuverMarker({...s,turnAt:-1000},470),null);
 });

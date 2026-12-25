@@ -49,4 +49,32 @@ function approachLayout(lanes,junction) {
   }
   return {half,center,offset};
 }
-if (typeof module !== 'undefined') module.exports = {streetPath,cityDemo,approachLayout};
+// Distances refer to the route plan. The first section sits at the foot of
+// the progress bar. No plan means no traffic claim or red congestion badge.
+function plannedTraffic(sections,total,remaining) {
+  const palette={clear:'#04ce81',slow:'#ffc244',congested:'#ff4945',severe:'#aa173c',unknown:'#8496ae'};
+  const lengths=(sections||[]).filter(([,m])=>Number.isFinite(m)&&m>0);
+  const length=lengths.reduce((sum,[,m])=>sum+m,0);
+  if(!(length>0&&total>0))return {};
+  const progress=Math.max(0,Math.min(1,1-remaining/total));
+  let start=0,jam,current;
+  const stops=lengths.map(([status,m])=>{
+    const end=start+m/length;
+    if(progress>=start && progress<end)current=status;
+    if(!jam && end>progress && (status==='severe'||status==='congested')){
+      jam={ahead:Math.max(0,(start-progress)*total),top:1-Math.max(start,progress)};
+    }
+    const stop=(palette[status]||palette.unknown)+' '+(start*100)+'% '+(end*100)+'%';
+    start=end;
+    return stop;
+  });
+  return {gradient:'linear-gradient(to top,'+stops.join(',')+')',current,jam};
+}
+
+function maneuverMarker(s,progress) {
+  if(!['left','right','slightLeft','slightRight','circle','reverse','flag'].includes(s.turn))return null;
+  const ahead=s.turnAt-progress;
+  if(!(ahead>4 && ahead<=200 && s.next>0))return null;
+  return s.turnAt;
+}
+if (typeof module !== 'undefined') module.exports = {streetPath,cityDemo,approachLayout,plannedTraffic,maneuverMarker};

@@ -743,10 +743,51 @@ struct AtlasView: View {
         .allowsHitTesting(false)
     }
 
+    // Match the city HUD without placing controls across the car or the road.
+    private var cityTools: some View {
+        let compact = verticalSizeClass == .compact
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 1))
+        return layout {
+            Button { use3D = false; followNavigation() } label: {
+                Text("2D").font(.headline.bold()).frame(width: 48, height: 46)
+            }.accessibilityLabel("切换到 2D 正北朝上")
+            Button { guidance.spoken.toggle() } label: {
+                Image(systemName: guidance.spoken ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .frame(width: 48, height: 46)
+            }.accessibilityLabel(guidance.spoken ? "静音" : "打开播报")
+            Button(action: showNavigationOverview) {
+                Image(systemName: "point.bottomleft.forward.to.point.topright.scurvepath")
+                    .frame(width: 48, height: 46)
+            }.accessibilityLabel("全览")
+        }
+        .buttonStyle(.plain).foregroundStyle(.white)
+        .background(AtlasNavigationStyle.banner.opacity(0.95), in: RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var cityStatus: some View {
+        if guidance.route?.mode == .driving, !showCamera, navigationCamera == .following, use3D {
+            if !cityEnabled || streetFailed {
+                Button(streetFailed ? "重试 3D" : "城市 3D") {
+                    streetFailed = false
+                    cityEnabled = true
+                }
+                .font(.caption.bold()).buttonStyle(.borderedProminent)
+            } else {
+                Text(streetEligible ? "3D 加载中" : "待定位匹配")
+                    .font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(7).background(.regularMaterial, in: Capsule())
+            }
+        }
+    }
+
     private var guidanceDock: some View {
         VStack(spacing: 7) {
-            if !guidance.arrived {
+            if streetVisible {
+                cityTools
+            } else if !guidance.arrived {
                 HStack(spacing: 8) {
+                    cityStatus
                     if cameraIsActive {
                         mapCanvas(bottom: 4, providesLocation: false)
                             .frame(width: 112, height: 82)
@@ -761,6 +802,7 @@ struct AtlasView: View {
                     if !cameraIsActive && guidance.transit == nil {
                         Button {
                             use3D.toggle()
+                            if use3D && guidance.route?.mode == .driving { cityEnabled = true }
                             followNavigation()
                         } label: {
                             Text(use3D ? "2D" : "3D")
@@ -789,6 +831,7 @@ struct AtlasView: View {
                         Button(use3D ? "切换到 2D 正北朝上" : "切换到 3D 行进方向朝上",
                                systemImage: use3D ? "view.2d" : "view.3d") {
                             use3D.toggle()
+                            if use3D && guidance.route?.mode == .driving { cityEnabled = true }
                             followNavigation()
                         }
                     }
@@ -799,7 +842,7 @@ struct AtlasView: View {
                         }
                     }
                     if driveScheme != nil {
-                        Toggle("城市 3D 示意", isOn: $cityEnabled)
+                        Toggle("城市 3D 跟车", isOn: $cityEnabled)
                         skinMenu
                     }
                     if canOpenAmap, guidance.route?.mode == .driving, !guidance.destinations.isEmpty {

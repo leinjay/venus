@@ -112,19 +112,22 @@ struct AtlasStreetScene: UIViewRepresentable {
         let lanes: [String] = (diagram?.lanes ?? []).map { lane in
             (lane.highlighted ? "*" : "") + lane.arrows.map(\.rawValue).joined(separator: "|")
         }
-        let ground = diagram?.carriageway.isEmpty == false && guidance.junction != nil
-        let road = guidance.nextManeuver?.roadAfterTurn.map { "前方 · " + $0 } ?? ""
+        let hasApproach = diagram?.carriageway.isEmpty == false && guidance.laneJunction != nil
+        let maneuver = guidance.nextManeuver
+        let road = maneuver?.roadName ?? maneuver?.roadAfterTurn.map { "前方 · " + $0 } ?? ""
+        let sections: [[Any]] = guidance.trafficSections.map { [$0.status.rawValue, $0.distance] }
         return .guidance([
             "key": window.key, "base": window.base, "progress": window.progress, "points": window.points,
             "time": pose.timestamp.timeIntervalSince1970, "reduce": UIAccessibility.isReduceMotionEnabled,
-            "junction": ground ? window.turn : -1000, "lanes": lanes,
+            "junction": hasApproach ? window.turn : -1000, "lanes": lanes,
+            "turnAt": window.turn, "sections": sections,
             "night": skin.isNight, "warm": skin.light == .dawn || skin.light == .dusk,
             "phase": skin.light.rawValue, "sky": skin.sky.rawValue, "festival": skin.festival?.rawValue ?? "",
             "guide": hex(skin.guide), "glow": hex(skin.glow), "car": hex(skin.carPaint),
             "horizon": hex(skin.horizon), "panel": hex(UIColor(skin.panel)),
-            "speed": speed, "turn": turn, "next": update.nextDistance ?? update.remainingDistance,
+            "speed": speed.isFinite ? speed : -1, "turn": turn, "next": update.nextDistance ?? update.remainingDistance,
             "remaining": update.remainingDistance, "total": max(1, route.distance),
-            "instruction": update.instruction, "road": road, "traffic": traffic(guidance.trafficSections)
+            "instruction": update.instruction, "road": road
         ])
     }
 
@@ -132,26 +135,6 @@ struct AtlasStreetScene: UIViewRepresentable {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         return String(format: "#%02x%02x%02x", Int(r * 255), Int(g * 255), Int(b * 255))
-    }
-
-    private static func traffic(_ sections: [AtlasRoute.Leg.TrafficSection]) -> String {
-        let total = sections.reduce(0) { $0 + $1.distance }
-        guard total > 0 else { return "" }
-        var start = 0.0
-        let stops = sections.map { section -> String in
-            let color: String
-            switch section.status {
-            case .unknown: color = "#8496ae"
-            case .clear: color = "#04ce81"
-            case .slow: color = "#ffc244"
-            case .congested: color = "#ff4945"
-            case .severe: color = "#aa173c"
-            }
-            let end = start + section.distance * 100 / total
-            defer { start = end }
-            return "\(color) \(start)% \(end)%"
-        }
-        return "linear-gradient(to top," + stops.joined(separator: ",") + ")"
     }
 }
 

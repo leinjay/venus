@@ -138,6 +138,7 @@ struct AtlasRoute: Identifiable, Codable, Equatable {
             let afterMeters: Double
             var action: String?
             var roadAfterTurn: String?
+            var roadName: String?
 
             var prompt: String {
                 guard let action, !action.isEmpty else { return instruction }

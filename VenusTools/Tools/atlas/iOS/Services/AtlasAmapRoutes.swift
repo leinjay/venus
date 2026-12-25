@@ -298,7 +298,8 @@ enum AtlasAmapRoutes {
                 let nextRoad = driving && index + 1 < steps.count ? text(steps[index + 1]["road_name"]) : nil
                 maneuvers.append(.init(instruction: instruction, afterMeters: driving ? offset + length : offset,
                                        action: driving ? action : nil,
-                                       roadAfterTurn: nextRoad == text(step["road_name"]) ? nil : nextRoad))
+                                       roadAfterTurn: nextRoad == text(step["road_name"]) ? nil : nextRoad,
+                                       roadName: driving ? text(step["road_name"]) : nil))
             }
             offset += length
         }

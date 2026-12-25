@@ -125,7 +125,7 @@ function buildWorld(base) {
   const edge=night?0x627292:0xd0d7db;
   const ground=night?0x202535:snow?0xe0eaf4:0xa7bbbf;
   const amber=night?0xe7ba62:0xfde06f;
-  const lanes=demo ? 3 : state.junction>=0 ? state.lanes.length : 0;
+  const lanes=demo ? 3 : state.junction>=0 && state.junction-base<=260 ? state.lanes.length : 0;
   // The centre is the route, not a measured lane. Only the demo models opposing traffic.
   const layout=approachLayout(demo||!lanes?[]:state.lanes,state.junction??0);
   const half=layout.half||5.2;
@@ -135,6 +135,23 @@ function buildWorld(base) {
     return {...f,x:f.x+f.dx*shift,z:f.z+f.dz*shift};
   }
   const left=demo?-15.5:-half-1.4, right=demo?6.8:half+1.4;
+  // Pavement, curb reflectors and street lighting provide moving depth cues
+  // even where we have no surveyed lane count or signal data.
+  function verge(f,g,r,d) {
+    const side=Math.sign(r),kerb=r+side*.32;
+    quad(pos(f,r,0),pos(g,r,0),pos(g,r,.18),pos(f,r,.18),night?0x19263c:0x738697);
+    strip(f,g,r,kerb,.18,d%8===0?(night?0x95bce1:0xe1eaf0):edge);
+    strip(f,g,kerb,r+side*3,.16,night?0x2b374e:0xa9b8c4);
+    if(d%28!==0)return;
+    const pole=r+side*1.3,tip=pole-side*1.65;
+    const steel=night?0x425b80:0x6f8294;
+    const bulb=night?0xffe5b1:0xf0f5ff;
+    quad(pos(f,pole-.07,.16),pos(f,pole+.07,.16),pos(f,pole+.07,6),pos(f,pole-.07,6),steel);
+    quad(pos(f,pole,5.85),pos(f,pole,6),pos(f,tip,6.46),pos(f,tip,6.31),steel);
+    patch(f,tip-side*.48,tip+side*.38,-.23,.23,6.32,bulb);
+    quad(pos(f,tip-side*.48,6.3),pos(f,tip+side*.38,6.3),pos(f,tip+side*.38,6.47),pos(f,tip-side*.48,6.47),bulb);
+    if(night)patch(f,pole-.14,pole+.14,-.17,.17,.21,0x81e2ff);
+  }
   const intersection = d=> demo ? Math.round((d-24)/102)*102+24 : Infinity;
   const roadSamples=[];
   const mid=path.frame(base);
@@ -156,6 +173,7 @@ function buildWorld(base) {
     strip(f,g,left,right,0,roadColor);
     if(gap>9) {
       for(const r of [left,right]) {
+        verge(f,g,r,d);
         const outer=r+(r<0?-2.9:2.9);
         strip(f,g,r,outer,.006,night?0x2c3448:0xa4b4be);
         strip(f,g,r-.11,r+.11,.02,edge);
@@ -205,9 +223,13 @@ function buildWorld(base) {
     strip(f,g,-.86,.86,.105,guide);
     strip(f,g,-.88,-.8,.11,accent);
     strip(f,g,.8,.88,.11,accent);
-    if (d%36===0 && (!layout.half || d<state.junction-50 || d>state.junction)) {
+    // Distance ticks sit inside the navigation ribbon, not on unverified lanes.
+    if(!demo && d%6===0) {
+      for(const side of [-1,1])strip(f,g,side*1.38,side*1.48,.098,night?0x6ac8c2:0xb6e1da);
+    }
+    if (d%24===0 && (!layout.half || d<state.junction-50 || d>state.junction)) {
       for(const direction of [-1,1]) {
-        quad(pos(f,0,.126,.3),pos(f,.63*direction,.126,-.46),pos(f,.63*direction,.126,-.87),pos(f,0,.126,-.1),accent);
+        quad(pos(f,0,.126,.3),pos(f,.63*direction,.126,-.46),pos(f,.63*direction,.126,-.87),pos(f,0,.126,-.1),night?0xebfff9:0xe0fffe);
       }
     }
     layer=baseLayer;
@@ -226,7 +248,8 @@ function buildWorld(base) {
       const radius=7+rand()*3.8;
       const top=10+Math.floor(rand()*16)*3;
       const [x,,z]=pos(f,(near+far)/2,0);
-      if (roadSamples.some(p=>Math.hypot(x-p.x,z-p.z)<(demo?16:14))) continue;
+      const clearance=Math.max(14,Math.hypot(radius,(far-near)/2)+2);
+      if (roadSamples.some(p=>Math.hypot(x-p.x,z-p.z)<clearance)) continue;
       const facade=night?[0x1a2135,0x18253e,0x192c4b,0x252a40]:[0x98b1ca,0xa4bac8,0x879eba,0xc4cfd2];
       const color=facade[Math.floor(rand()*4)];
       function wall(r1,r2,a,b,low,high,ink) {
@@ -234,9 +257,14 @@ function buildWorld(base) {
       }
       wall(near,near,-radius,radius,0,top,color);
       wall(far,far,-radius,radius,0,top,color);
+      const shop=near-side*.1;
+      wall(shop,shop,-radius,radius,.2,3.7,night?0x101c33:0x567088);
+      wall(shop,shop,-radius,radius,3.65,3.85,night?0x6680a7:0xd8e8f4);
+      for(let j=-radius+.45;j<radius-1.7;j+=2.2)
+        wall(shop-side*.02,shop-side*.02,j,j+1.8,.65,3.1,night?(rand()<.23?0xd1ad7a:0x384e70):0x8fb9d0);
       for(const j of [-radius,radius]) wall(near,far,j,j,0,top,night?0x121c33:0x7890a6);
       patch(f,near,far,-radius,radius,top,night?0x384762:0xd9e1e9);
-      for(let y=1.4;y<Math.min(top-1,36);y+=3.2) {
+      for(let y=4.6;y<Math.min(top-1,36);y+=3.2) {
         const edge=near-side*.055;
         wall(edge,edge,-radius,radius,y,y+.2,night?0x425473:0xd3e2ef);
         const lit=night?0xb89d74:0x7894a9;
@@ -263,7 +291,7 @@ function buildWorld(base) {
 
 const symbols={left:'↰',right:'↱',slight_left:'↖',slight_right:'↗',through:'↑',reverse:'↶',merge_to_left:'↖',merge_to_right:'↗',sharp_left:'↰',sharp_right:'↱'};
 function hud(s) {
-  $('mode').textContent=demo?'模拟驾驶':s.lanes.length?'车道示意 · OSM':'3D 示意';
+  $('mode').textContent=demo?'模拟驾驶':s.lanes.length?'车道示意 · OSM':'城市 3D 示意';
   $('instruction').textContent=s.instruction;
   $('arrow').style.transform=s.turn==='right'?'scaleX(-1)':s.turn==='slightRight'?'rotate(45deg)':s.turn==='slightLeft'?'rotate(-45deg)':'none';
   const arrows={straight:'<path fill="currentColor" d="M20 45V19H7L24 2L41 19H28V45Z"/>',reverse:'<path d="M37 44V18A12 12 0 0 0 13 18V27M3 20L13 30L23 20" stroke="currentColor" fill="none" stroke-width="6"/>'};
@@ -271,6 +299,11 @@ function hud(s) {
   arrows.flag='<path fill="currentColor" d="M8 45V4h32l-6 11 6 11H13v19z"/>';
   arrows.circle='<path d="M25 45V38A15 15 0 1 1 39 21M30 15L39 23L47 14" stroke="currentColor" stroke-width="5" fill="none"/>';
   $('arrow').innerHTML=arrows[s.turn]||'<path d="M39 42V23Q39 15 30 15H17V6L2 18L17 30V21H29Q32 21 32 25V42Z" fill="currentColor"/>';
+  if(!demo) {
+    $('wayArrow').innerHTML=$('arrow').innerHTML;
+    $('wayArrow').style.transform=$('arrow').style.transform;
+    $('waypoint').querySelector('span').textContent=Math.round(s.next)+' 米';
+  }
   $('lanes').replaceChildren();
   for(const text of s.lanes) {
     const el=document.createElement('span');
@@ -285,8 +318,23 @@ function hud(s) {
   $('small').textContent=demo?'绿波车速':s.festival||s.phase;
   $('small').hidden=!demo&&!s.sky&&!s.festival;
   if(!demo) $('road').textContent=s.road;
-  $('track').style.background=s.traffic||'linear-gradient(#04d1a0,#00a2c9)';
-  $('scale').textContent=demo||!s.traffic?'全程':'规划路况';
+  const plan=demo?{gradient:s.traffic,jam:{ahead:1900,top:.67}}:plannedTraffic(s.sections,s.total,s.remaining);
+  $('track').style.background=plan.gradient||'linear-gradient(#04d1a0,#00a2c9)';
+  $('scale').textContent=demo||!plan.gradient?'全程':'规划路况';
+  const label={clear:'畅通',slow:'缓行',congested:'拥堵',severe:'严重拥堵'}[plan.current];
+  $('conditions').hidden=!label;
+  if(label){
+    $('conditions').textContent='规划路况';
+    const b=document.createElement('b');b.textContent=label;$('conditions').append(b);
+  }
+  const jam=plan.jam;
+  $('jam').hidden=!jam;
+  if(jam){
+    const meters=Math.round(jam.ahead);
+    $('jam').querySelector('span').textContent=meters===0?'当前':meters<1000?meters+'米':(meters/1000).toFixed(1)+'km';
+    $('jam').style.top=(jam.top*100)+'%';
+    $('jam').style.right=demo?'-9px':'22px';
+  }
   $('progress').style.top=Math.max($('mode').offsetTop+45,innerHeight*.215)+'px';
   $('view').style.setProperty('--speedTop',($('turn').offsetTop+$('turn').offsetHeight+12)+'px');
   metrics(s.next,s.remaining/s.total);
@@ -320,6 +368,21 @@ function resize() {
   camera.aspect=w/h;camera.fov=w>h?48:54;camera.updateProjectionMatrix();
   if(state){hud(state);if(!frameID)tick(performance.now())}
 }
+// Project a real maneuver into the scene. Hide it when behind the camera,
+// beyond the current window, or overlapping the fixed turn panel.
+const markerPoint=new T.Vector3();
+function updateWaypoint() {
+  const el=$('waypoint');
+  const at=maneuverMarker(state,distance);
+  if(at===null || at>path.end){el.hidden=true;return}
+  const f=path.frame(at);
+  const p=markerPoint.set(f.x,.5,f.z).project(camera);
+  const w=$('view').clientWidth,h=$('view').clientHeight;
+  const x=(p.x+1)*w*.5,y=(1-p.y)*h*.5;
+  el.hidden=p.z>=1 || x<60 || x>w-65 || y<$('turn').offsetTop+$('turn').offsetHeight+77 ||
+    (x<135 && y<$('speed').offsetTop+$('speed').offsetHeight+70) || y>h*.73;
+  if(!el.hidden)el.style.transform='translate('+x+'px,'+(y-23)+'px) translate(-50%,-100%)';
+}
 function tick(t) {
   frameID=0;
   if(!state)return;
@@ -339,8 +402,10 @@ function tick(t) {
   const back=horizontal?20:25;
   camera.position.set(f.x-eye.dz*back,horizontal?10.5:13.6,f.z+eye.dx*back);
   camera.rotation.order='YXZ';
-  camera.rotation.set(horizontal?-.36:demo?-.233:-.302,-eye.yaw,0);
+  // Use the same chase camera in both modes, allowing clearance on short phones.
+  camera.rotation.set(horizontal?-.36:innerHeight<760?-.295:-.233,-eye.yaw,0);
   renderer.render(scene,camera);
+  if(!demo)updateWaypoint();
   if(!lastPaint)send('ready');
   lastPaint=t;
   if(demo) {
