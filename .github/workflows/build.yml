@@ -16,7 +16,7 @@ permissions:
 jobs:
   build:
     name: Build unsigned iOS app
-    runs-on: xcode-27
+    runs-on: macos-26
 
     steps:
       - name: Check out source
