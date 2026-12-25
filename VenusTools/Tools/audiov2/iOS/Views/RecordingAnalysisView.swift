@@ -159,11 +159,11 @@ struct RecordingAnalysisView: View {
         let context = item.analysisContext
         let notes = item.note
         let prior = messages.dropLast()
-        let history = zip(prior, prior.dropFirst())
-            .filter { $0.0.role == .user && $0.1.role == .assistant }
-            .suffix(8).flatMap { [$0.0, $0.1] }.map {
-            "\($0.role == .user ? "用户" : "助手")：\($0.text)"
-        }.joined(separator: "\n")
+        var exchanges: [String] = []
+        for (user, reply) in zip(prior, prior.dropFirst()) where user.role == .user && reply.role == .assistant {
+            exchanges.append("用户：\(user.text)\n助手：\(reply.text)")
+        }
+        let history = exchanges.suffix(8).joined(separator: "\n")
         let instruction = initial ? "\n第一行写“标题：具体简短标题”，下一行开始写摘要。" : ""
         let searchWeb = webSearchEnabled && !initial
         let run = ConversationRun(.dialogue, modelConversation)

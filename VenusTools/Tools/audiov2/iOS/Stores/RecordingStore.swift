@@ -1473,7 +1473,7 @@ private final class RecordingCaptureFile: @unchecked Sendable {
     }
 
     private func writeConverted(file: AVAudioFile, converter: AVAudioConverter, output: AVAudioPCMBuffer,
-                                input: AVAudioConverterInputBlock) throws {
+                                input: @escaping AVAudioConverterInputBlock) throws {
         var status: AVAudioConverterOutputStatus
         repeat {
             output.frameLength = 0
