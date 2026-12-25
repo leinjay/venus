@@ -48,7 +48,7 @@ enum TaskAI {
     static func propose(input: String, imageJPEGs: [Data], draft: ReminderItem, candidates: [ReminderItem], dialogue: [TaskMessage] = [],
                         run: ConversationRun,
                         onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> TaskAIProposal {
-        guard input.count <= 2000 else { throw TaskFailure("本轮文字最多 2,000 字，请选择相关部分或分次输入") }
+        guard input.count <= ChatInput.limit else { throw TaskFailure("本轮文字最多 8,000 字，请选择相关部分或分次输入") }
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         var context = draft
         context.mapLink = nil
@@ -63,7 +63,7 @@ enum TaskAI {
         let output = try await run.respond(system: singleSystem, prompt: prompt, images: imageJPEGs, onProgress: onProgress)
         let object = try parseObject(output)
         guard let changes = object["changes"] as? [String: Any] else { throw TaskFailure("模型返回了不支持的属性，请重试或手动编辑") }
-        let (result, fields) = try applyChanges(changes, input: input, to: draft, available: Array(available))
+        let (result, fields) = try applyChanges(changes, input: ChatInput(input).question, to: draft, available: Array(available))
         try validateDraft(result, among: candidates, previous: draft)
         return TaskAIProposal(task: result, fields: fields, message: replyMessage(object))
     }
@@ -72,7 +72,7 @@ enum TaskAI {
     static func proposeBatch(input: String, imageJPEGs: [Data], drafts: [ReminderItem], selectedID: UUID,
                              candidates: [ReminderItem], dialogue: [TaskMessage], run: ConversationRun,
                              onProgress: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> TaskAIBatchProposal {
-        guard input.count <= 2000 else { throw TaskFailure("本轮文字最多 2,000 字，请选择相关部分或分次输入") }
+        guard input.count <= ChatInput.limit else { throw TaskFailure("本轮文字最多 8,000 字，请选择相关部分或分次输入") }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let context = drafts.map { task in
@@ -104,9 +104,10 @@ enum TaskAI {
         guard let edits = object["tasks"] as? [[String: Any]],
               let removed = (object["removeTaskIDs"] ?? []) as? [String] else { throw TaskFailure("模型未返回有效的任务草稿列表，请重试") }
         let removedIDs = Set(removed.compactMap(UUID.init(uuidString:)))
+        let question = ChatInput(input).question
         let draftIDs = Set(drafts.map(\.id))
         guard removedIDs.count == removed.count, removedIDs.isSubset(of: draftIDs),
-              removedIDs.isEmpty || allowsBatchRemoval(input) else {
+              removedIDs.isEmpty || allowsBatchRemoval(question) else {
             throw TaskFailure("模型请求移除未明确指定的草稿，请重试或手动调整")
         }
         var result = drafts.filter { !removedIDs.contains($0.id) }
@@ -117,7 +118,7 @@ enum TaskAI {
                 throw TaskFailure("模型返回的单条草稿结构无效，请重试")
             }
             if id is NSNull {
-                let task = try applyChanges(changes, input: input, to: ReminderItem(), available: available).0
+                let task = try applyChanges(changes, input: question, to: ReminderItem(), available: available).0
                 guard !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw TaskFailure("模型返回了缺少标题的新任务，请重试")
                 }
@@ -129,7 +130,7 @@ enum TaskAI {
                       let index = result.firstIndex(where: { $0.id == uuid }), changed.insert(uuid).inserted else {
                     throw TaskFailure("模型引用了不存在或重复的草稿，请重试")
                 }
-                result[index] = try applyChanges(changes, input: input, to: result[index], available: available).0
+                result[index] = try applyChanges(changes, input: question, to: result[index], available: available).0
             }
         }
         if hasNewTasks, drafts.count == 1, let first = drafts.first, first.isBlankDraftTask {

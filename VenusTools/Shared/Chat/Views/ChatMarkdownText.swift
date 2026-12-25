@@ -6,21 +6,39 @@ struct ChatMarkdownText: UIViewRepresentable {
     let text: String
     var streaming = false
     var compact = false
+    var allowsLinks = true
+    var plain = false
+    var quote: ((String) -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    final class Coordinator {
+    final class Coordinator: NSObject, UITextViewDelegate {
         var document = ChatMarkdownDocument("")
         var font = UIFont.systemFont(ofSize: 15)
         var width: CGFloat = 330
         var source = ""
+        var quote: ((String) -> Void)?
+
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let quote, range.location != NSNotFound, range.length > 0,
+                  NSMaxRange(range) <= textView.attributedText.length else { return nil }
+            let selection = (textView.attributedText.string as NSString).substring(with: range)
+            guard !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let action = UIAction(title: "引用到当前对话", image: UIImage(systemName: "text.quote")) { [weak textView] _ in
+                textView?.resignFirstResponder()
+                quote(selection)
+            }
+            return UIMenu(children: [action] + suggestedActions)
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> PlainCopyTextView {
         let view = PlainCopyTextView()
+        view.delegate = context.coordinator
         view.isEditable = false
         view.isSelectable = true
         view.isScrollEnabled = false
@@ -34,14 +52,15 @@ struct ChatMarkdownText: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PlainCopyTextView, context: Context) {
+        context.coordinator.quote = quote
         let category = UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory)
         let baseFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 15), compatibleWith: category)
-        if context.coordinator.source != text {
+        if !plain && context.coordinator.source != text {
             context.coordinator.document = ChatMarkdownDocument(text)
             context.coordinator.source = text
         }
         context.coordinator.font = baseFont
-        let rendered = Self.render(context.coordinator.document, font: baseFont, width: context.coordinator.width)
+        let rendered = render(context.coordinator.document, font: baseFont, width: context.coordinator.width)
         view.setRenderedText(rendered)
         view.linkTextAttributes = [.foregroundColor: UIColor(AppTheme.pine), .underlineStyle: NSUnderlineStyle.single.rawValue]
         view.setStreamingCaret(active: streaming, reduceMotion: reduceMotion)
@@ -49,7 +68,7 @@ struct ChatMarkdownText: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PlainCopyTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
-        if context.coordinator.source != text {
+        if !plain && context.coordinator.source != text {
             context.coordinator.document = ChatMarkdownDocument(text)
             context.coordinator.source = text
         }
@@ -57,7 +76,7 @@ struct ChatMarkdownText: UIViewRepresentable {
         let category = UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory)
         let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 15), compatibleWith: category)
         context.coordinator.font = font
-        let rendered = Self.render(context.coordinator.document, font: font, width: width)
+        let rendered = render(context.coordinator.document, font: font, width: width)
         // Measurement must not replace the live UITextView's text or invalidate layout.
         // SwiftUI can probe several widths in one pass, especially for the first reply.
         let storage = NSTextStorage(attributedString: rendered)
@@ -72,7 +91,14 @@ struct ChatMarkdownText: UIViewRepresentable {
         return CGSize(width: fittedWidth, height: ceil(max(font.lineHeight, bounds.height)))
     }
 
-    private static func render(_ document: ChatMarkdownDocument, font: UIFont, width: CGFloat) -> NSAttributedString {
+    private func render(_ document: ChatMarkdownDocument, font: UIFont, width: CGFloat) -> NSAttributedString {
+        if plain {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = 4
+            return NSAttributedString(string: text, attributes: [
+                .font: font, .foregroundColor: UIColor(AppTheme.ink), .paragraphStyle: paragraph
+            ])
+        }
         let output = NSMutableAttributedString(string: "")
         for run in document.text.runs {
             let intents = run.presentationIntent?.components ?? []
@@ -90,7 +116,7 @@ struct ChatMarkdownText: UIViewRepresentable {
             for component in intents {
                 switch component.kind {
                 case .header(let level):
-                    size = font.pointSize * (level == 1 ? 1.45 : level == 2 ? 1.25 : 1.1)
+                    size = font.pointSize * (level <= 2 ? 1.14 : 1.06)
                     weight = .bold
                 case .codeBlock:
                     monospaced = true
@@ -125,7 +151,7 @@ struct ChatMarkdownText: UIViewRepresentable {
             ]
             if monospaced { attributes[.backgroundColor] = UIColor(AppTheme.line).withAlphaComponent(codeBlock ? 0.65 : 0.4) }
             if inline.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            if let link = run.link, ["https", "http", "mailto", "tel"].contains(link.scheme?.lowercased() ?? "") {
+            if allowsLinks, let link = run.link, ["https", "http", "mailto", "tel"].contains(link.scheme?.lowercased() ?? "") {
                 attributes[.link] = link
             }
             output.append(NSAttributedString(string: String(document.text[run.range].characters), attributes: attributes))

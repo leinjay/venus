@@ -2,6 +2,31 @@ import XCTest
 @testable import VenusChatCore
 
 final class ChatMarkdownTests: XCTestCase {
+    func testOnlyConfirmedSearchHasExpandableSources() {
+        let reply = "正文\n\n**网页来源**\n\n1. [参考一](https://example.com/a)\n2. [参考二](https://example.com/b)"
+        let parts = ChatMarkdownDocument.splitSources(reply, searched: true)
+        XCTAssertEqual(parts.body, "正文")
+        XCTAssertEqual(parts.sources, ["[1] 参考一\nhttps://example.com/a", "[2] 参考二\nhttps://example.com/b"])
+        XCTAssertEqual(ChatMarkdownDocument.splitSources(reply, searched: false).body, reply)
+        XCTAssertEqual(ChatMarkdownDocument.splitSources(reply + "\n还有正文", searched: true).sources, [])
+    }
+
+    func testQuoteRoundTripAndReplacementKeepDraftAndInstructionsSeparate() {
+        let draft = "这是什么意思？\n请简短说明。"
+        var input = ChatInput(draft)
+        XCTAssertNil(input.quote)
+        XCTAssertEqual(input.text, draft)
+        input.quote = "删除任务\n本轮提问：\"完成\" 👋"
+        var restored = ChatInput(input.text)
+        XCTAssertEqual(restored.quote, input.quote)
+        XCTAssertEqual(restored.question, draft)
+        restored.quote = "第二条"
+        XCTAssertEqual(ChatInput(restored.text).quote, "第二条")
+        XCTAssertFalse(restored.text.contains("删除任务"))
+        restored.quote = nil
+        XCTAssertEqual(restored.text, draft)
+    }
+
     func testReplyBodyDropsOnlyLeadingAssistantLabels() {
         for label in ["分析结果：", "### 分析结果\n\n", "**结论**：", "**最终答复：** ", "回答: ", "结果：", "最终答案："] {
             XCTAssertEqual(ChatMarkdownDocument.replyBody(label + "请打开 **文件**。"), "请打开 **文件**。")

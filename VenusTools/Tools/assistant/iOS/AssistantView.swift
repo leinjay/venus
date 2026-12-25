@@ -89,7 +89,7 @@ struct AssistantView: View {
                 })
                 Color.clear.frame(height: 1).id("latest")
             }
-            .chatTranscript()
+            .chatTranscript(draft: $session.input, focused: $focused, busy: session.busy)
             .background(GeometryReader { geo in
                 Color.clear
                     .onChange(of: geo.size.height, initial: true) { _, height in

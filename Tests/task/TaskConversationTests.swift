@@ -2,6 +2,16 @@ import XCTest
 @testable import VenusTaskCore
 
 final class TaskConversationTests: XCTestCase {
+    func testFailedTurnSkipsItsRequestAndPreservesEarlierAnswer() {
+        let messages = [
+            TaskMessage(isUser: true, text: "先前的问题", state: .complete),
+            TaskMessage(isUser: false, text: "有效回答", state: .complete),
+            TaskMessage(isUser: true, text: "中断的操作", state: .complete),
+            TaskMessage(isUser: false, text: "半截回复", state: .failed)
+        ]
+        XCTAssertEqual(TaskConversationMemory.context(messages), "用户：先前的问题\n助手：有效回答")
+    }
+
     func testRestoresPublicAnalysisSeparatelyFromConversationText() throws {
         let details = Data("工具结果摘要".utf8)
         let message = TaskMessage(isUser: false, text: "一条答复", state: .complete, analysisData: details)

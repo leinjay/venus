@@ -1,7 +1,6 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
-import AIElementsUI
 
 struct ChatStreamHeightKey: PreferenceKey {
     static var defaultValue: CGFloat { 0 }
@@ -44,7 +43,57 @@ struct ChatJumpToLatestButton: View {
     }
 }
 
+private struct ChatDraftActions {
+    let quote: (String) -> Void
+    let repeatQuestion: ((String) -> Void)?
+}
+
+private struct ChatDraftKey: EnvironmentKey {
+    static let defaultValue: ChatDraftActions? = nil
+}
+
+private extension EnvironmentValues {
+    var chatDraft: ChatDraftActions? {
+        get { self[ChatDraftKey.self] }
+        set { self[ChatDraftKey.self] = newValue }
+    }
+}
+
+private struct ChatQuotePreview: View {
+    let text: String
+    var remove: (() -> Void)?
+    @State private var expanded = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if expanded && remove != nil {
+                ScrollView {
+                    Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 76)
+                Button("收起引用", systemImage: "chevron.up") { expanded = false }.labelStyle(.iconOnly)
+            } else {
+                Button { expanded.toggle() } label: {
+                    Text(verbatim: text).lineLimit(expanded ? nil : 2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityHint(expanded ? "收起引用" : "展开引用")
+            }
+            if let remove {
+                Button("移除引用", systemImage: "xmark", action: remove).labelStyle(.iconOnly)
+                    .frame(minWidth: 28, minHeight: 28)
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.footnote).foregroundStyle(AppTheme.ink.opacity(0.75))
+        .padding(9)
+        .background(Color(hex: 0xE9EBF0), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
 struct ChatMessageCard<Footer: View>: View {
+    @Environment(\.chatDraft) private var draft
     let text: String
     let isUser: Bool
     var state: TaskMessageState? = nil
@@ -52,8 +101,10 @@ struct ChatMessageCard<Footer: View>: View {
     var links: [Int: [AssistantDestination]] = [:]
     var open: ((AssistantDestination) -> Void)?
     @ViewBuilder var footer: () -> Footer
-    @State private var expanded = true
-    @State private var copied = false
+    @State private var disclosure: Bool?
+    @State private var details = Set<Int>()
+    @State private var copyFeedback: String?
+    private var expanded: Bool { disclosure ?? trace?.initiallyExpanded ?? false }
 
     private var generating: Bool { trace?.active ?? (state == .receiving) }
     private var interrupted: Bool {
@@ -63,76 +114,100 @@ struct ChatMessageCard<Footer: View>: View {
 
     var body: some View {
         Group {
-            if isUser {
-                VStack(alignment: .trailing, spacing: 7) {
-                    if !text.isEmpty {
-                        ChatMarkdownText(text: text, compact: true).textSelection(.enabled)
-                    }
-                    footer()
-                }
-                .foregroundStyle(AppTheme.ink)
-                .padding(.horizontal, 15).padding(.vertical, 11)
-                .background(Color(hex: 0xF2F2F4), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .padding(.leading, 44)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .contextMenu { if !text.isEmpty { Button("复制", systemImage: "doc.on.doc", action: copy) } }
-            } else {
-                let reply = message
-                VStack(alignment: .leading, spacing: 12) {
-                    assistantHeader
-                    if let trace {
-                        activity(trace)
-                    } else if generating {
-                        ProgressView("正在回复").font(.subheadline)
-                    } else if interrupted {
-                        Label(state == .stopped ? "已停止" : "未完成", systemImage: "exclamationmark.circle")
-                            .font(.subheadline).foregroundStyle(AppTheme.terracotta)
-                    }
-                    if !reply.isEmpty {
-                        // AIResponse does not lay out tables; preserve the native column renderer.
-                        if reply.contains("|") && reply.contains("---") {
-                            ChatMarkdownText(text: reply, streaming: generating)
-                        } else {
-                            AIResponse(reply)
-                                .font(.callout)
-                                .foregroundStyle(AppTheme.ink)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        if !expanded { destinations(shortcuts) }
-                    }
-                    footer()
-                    if !reply.isEmpty && !generating {
-                        HStack {
-                            Spacer()
-                            Button(action: copy) {
-                                Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                                    .frame(minHeight: 32)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("复制消息纯文本")
-                            .task(id: copied) {
-                                guard copied else { return }
-                                try? await Task.sleep(for: .seconds(2))
-                                copied = false
-                            }
-                        }
-                        .font(.caption).foregroundStyle(AppTheme.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(GeometryReader { geo in
-                    Color.clear.preference(key: ChatStreamHeightKey.self, value: generating ? geo.size.height : 0)
-                })
-            }
+            if isUser { userBubble } else { answer }
         }
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(isUser ? "你" : "助手")
     }
 
+    private var userBubble: some View {
+        let input = ChatInput(text)
+        return HStack(alignment: .center, spacing: 4) {
+            if !text.isEmpty, let repeatQuestion = draft?.repeatQuestion {
+                Button { repeatQuestion(text) } label: {
+                    Image(systemName: "arrow.uturn.backward").font(.footnote)
+                        .frame(width: 40, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(AppTheme.secondary)
+                .accessibilityLabel("再次提问")
+            } else {
+                Color.clear.frame(width: 40, height: 1)
+            }
+            VStack(alignment: .trailing, spacing: 7) {
+                if let quote = input.quote { ChatQuotePreview(text: quote) }
+                if !input.question.isEmpty {
+                    ChatMarkdownText(text: input.question, compact: true, plain: true, quote: draft?.quote)
+                }
+                footer()
+            }
+            .foregroundStyle(AppTheme.ink)
+            .padding(.horizontal, 15).padding(.vertical, 11)
+            .background(Color(hex: 0xF2F2F4), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .accessibilityAction(named: Text("复制问题")) { copy() }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var answer: some View {
+        let reply = ChatMarkdownDocument.splitSources(message, searched:
+            !generating && trace?.steps.contains { $0.title == "联网搜索" && !$0.failed } == true)
+        return VStack(alignment: .leading, spacing: 12) {
+            assistantHeader
+            if let trace {
+                if trace.hasDetails || trace.active || interrupted { activity(trace) }
+            } else if generating {
+                ProgressView("正在回复").font(.subheadline)
+            } else if interrupted {
+                Label(state == .stopped ? "已停止" : "未完成", systemImage: "exclamationmark.circle")
+                    .font(.subheadline).foregroundStyle(AppTheme.terracotta)
+            }
+            if !reply.body.isEmpty {
+                ChatMarkdownText(text: reply.body, streaming: generating, allowsLinks: false, quote: draft?.quote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !expanded { destinations(shortcuts) }
+            }
+            if !reply.sources.isEmpty {
+                DisclosureGroup("\(reply.sources.count) 条参考资料") {
+                    ForEach(reply.sources, id: \.self) { source in
+                        Text(verbatim: source).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
+                    }
+                }
+                .font(.footnote).foregroundStyle(AppTheme.secondary)
+            }
+            footer()
+            if !reply.body.isEmpty && !generating {
+                Button(action: copy) {
+                    HStack(spacing: 6) {
+                        Image(systemName: copyFeedback == "已复制" ? "checkmark" : "doc.on.doc")
+                        if let copyFeedback { Text(copyFeedback) }
+                    }
+                    .frame(minWidth: 32, minHeight: 32, alignment: .leading)
+                }
+                .font(.caption).foregroundStyle(AppTheme.secondary)
+                .buttonStyle(.plain)
+                .accessibilityLabel(copyFeedback ?? "复制回答")
+                .task(id: copyFeedback) {
+                    guard copyFeedback != nil else { return }
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    copyFeedback = nil
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: ChatStreamHeightKey.self, value: generating ? geo.size.height : 0)
+        })
+    }
+
     private func copy() {
-        UIPasteboard.general.string = ChatMarkdownDocument(message).plainText
-        copied = true
+        let board = UIPasteboard.general
+        let previous = board.changeCount
+        board.string = isUser ? text : ChatMarkdownDocument(message).plainText
+        copyFeedback = board.changeCount != previous ? "已复制" : "复制失败，请选择文字复制"
     }
 
     private var assistantHeader: some View {
@@ -151,10 +226,9 @@ struct ChatMessageCard<Footer: View>: View {
     }
 
     private func activity(_ trace: AssistantTrace) -> some View {
-        let hasDetails = trace.active || !trace.steps.isEmpty || !trace.basis.isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
-            if hasDetails {
-                Button { expanded.toggle() } label: {
+        VStack(alignment: .leading, spacing: 10) {
+            if trace.hasDetails {
+                Button { disclosure = !expanded } label: {
                     HStack(spacing: 6) {
                         summary(trace)
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
@@ -168,21 +242,20 @@ struct ChatMessageCard<Footer: View>: View {
             } else {
                 summary(trace)
             }
-            if expanded {
-                if !trace.basis.isEmpty {
-                    note(trace.basis)
-                } else if let first = trace.steps.first, !first.failed, let description = first.searchDescription {
-                    note(description)
-                }
-                ForEach(Array(trace.steps.enumerated()), id: \.offset) { index, step in
-                    operation(step, index: index)
-                }
-                if let progress = trace.progress { note(progress) }
-                ForEach(Array(trace.plan.enumerated()), id: \.offset) { index, title in
-                    if !(index == 0 && trace.state == .working && title == trace.activity) {
-                        Label(title, systemImage: index == 0 ? "circle.dotted" : "circle")
+            if expanded && trace.hasDetails {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(trace.steps.enumerated()), id: \.offset) { index, step in
+                        if let caption = step.caption,
+                           step.progress != nil || index == 0 || caption != trace.steps[index - 1].caption {
+                            note(caption)
+                        }
+                        operation(step, index: index)
                     }
+                    if let progress = trace.pendingProgress { note(progress) }
+                    if !trace.plan.isEmpty { plan(trace) }
+                    if !trace.basis.isEmpty { note(ChatMarkdownDocument.replyBody(trace.basis)) }
                 }
+                .padding(.bottom, 4)
             }
         }
         .font(.footnote)
@@ -201,24 +274,76 @@ struct ChatMessageCard<Footer: View>: View {
         }
         .monospacedDigit()
         .multilineTextAlignment(.leading)
-        .foregroundStyle(interrupted ? AppTheme.terracotta : AppTheme.secondary)
+        .foregroundStyle(interrupted || trace.failureCount > 0 ? AppTheme.terracotta : AppTheme.secondary)
     }
 
     private func note(_ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 11) {
             Image(systemName: "text.alignleft").frame(width: 20).accessibilityHidden(true)
-            Text(text).lineSpacing(4).foregroundStyle(AppTheme.ink.opacity(0.8)).textSelection(.enabled)
+            Text(verbatim: text).lineSpacing(4).foregroundStyle(AppTheme.ink.opacity(0.8)).textSelection(.enabled)
+        }
+    }
+
+    private func plan(_ trace: AssistantTrace) -> some View {
+        let done = trace.steps.filter { !$0.failed }.count
+        return HStack(alignment: .firstTextBaseline, spacing: 11) {
+            Image(systemName: "list.bullet").frame(width: 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("任务计划 · \(done)/\(done + trace.plan.count)").foregroundStyle(AppTheme.ink)
+                ForEach(Array(trace.plan.enumerated()), id: \.offset) { index, title in
+                    HStack {
+                        Image(systemName: index == 0 ? "circle.inset.filled" : "circle")
+                            .font(.caption2).accessibilityHidden(true)
+                        Text(title)
+                        if index == 0 {
+                            Text(trace.state == .waiting ? "等待确认" : trace.state == .working ? "进行中" : "待执行")
+                                .font(.caption)
+                        }
+                    }
+                }
+            }
         }
     }
 
     private func operation(_ step: AssistantTrace.Step, index: Int) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 11) {
+        let shown = details.contains(index)
+        let targets = links[index] ?? []
+        let canInspect = step.sent != nil || !targets.isEmpty || step.summary.count > 32
+        return HStack(alignment: .firstTextBaseline, spacing: 11) {
             Image(systemName: step.failed ? "exclamationmark.circle" : step.symbol)
                 .frame(width: 20).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                Text(step.title).foregroundStyle(step.failed ? AppTheme.terracotta : AppTheme.ink)
-                if !step.summary.isEmpty { Text(step.summary).font(.caption).lineSpacing(3) }
-                destinations(links[index] ?? [])
+                Button {
+                    disclosure = true
+                    if shown { details.remove(index) } else { details.insert(index) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(step.title).foregroundStyle(step.failed ? AppTheme.terracotta : AppTheme.ink)
+                        if step.failed { Text(step.stopped == true ? "已停止" : "失败").font(.caption) }
+                        if let duration = step.duration, duration >= 1 {
+                            Text("\(duration, specifier: "%.1f") 秒").font(.caption).monospacedDigit()
+                        }
+                        if canInspect {
+                            Image(systemName: shown ? "chevron.down" : "chevron.right").font(.caption2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canInspect)
+                .accessibilityValue(canInspect ? (shown ? "已展开" : "已折叠") : "")
+                if !step.summary.isEmpty {
+                    Text(step.summary).font(.caption).lineSpacing(3)
+                        .lineLimit(shown || !canInspect || step.failed ? nil : 1).textSelection(.enabled)
+                }
+                if shown {
+                    if let sent = step.sent {
+                        Label(sent ? "已发送给对话模型" : "仅本机", systemImage: sent ? "paperplane" : "iphone")
+                            .font(.caption)
+                    }
+                    destinations(targets)
+                }
             }
         }
         .foregroundStyle(step.failed ? AppTheme.terracotta : AppTheme.secondary)
@@ -253,16 +378,6 @@ struct ChatMessageCard<Footer: View>: View {
 }
 
 private extension AssistantTrace.Step {
-    var searchDescription: String? {
-        switch title {
-        case "联网搜索": return "在网页中查找与问题相关的资料。"
-        case "查询庶务", "查询已保存任务": return "在已保存的任务中查找匹配项。"
-        case "查找录音": return "在拾音中查找相关录音。"
-        case "搜索地图": return "在地图中查找符合条件的地点。"
-        default: return nil
-        }
-    }
-
     var symbol: String {
         switch title {
         case "联网搜索", "读取选定资料", "读取会议转写", "核对当前录音": return "book"
@@ -281,6 +396,8 @@ private struct ConversationApprovalCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Label(item.title, systemImage: item.symbol)
                 .font(.headline).foregroundStyle(AppTheme.pine)
+            Text("本轮模型 · \(run.trace.model) · \(run.modelRecipient)")
+                .font(.caption).foregroundStyle(AppTheme.secondary)
             ViewThatFits(in: .vertical) {
                 Text(item.detail).fixedSize(horizontal: false, vertical: true)
                 ScrollView { Text(item.detail).frame(maxWidth: .infinity, alignment: .leading) }
@@ -310,8 +427,22 @@ private struct ConversationApprovalCard: View {
 }
 
 extension View {
-    func chatTranscript() -> some View {
-        scrollDismissesKeyboard(.interactively)
+    func chatTranscript(draft: Binding<String>, focused: FocusState<Bool>.Binding,
+                        busy: Bool, prepare: @escaping () -> Void = {}) -> some View {
+        let actions = ChatDraftActions(quote: { selection in
+            var value = ChatInput(draft.wrappedValue)
+            value.quote = selection
+            draft.wrappedValue = value.text
+            prepare()
+            focused.wrappedValue = true
+        }, repeatQuestion: draft.wrappedValue.isEmpty ? { question in
+            guard draft.wrappedValue.isEmpty else { return }
+            draft.wrappedValue = question
+            prepare()
+            focused.wrappedValue = true
+        } : nil)
+        return scrollDismissesKeyboard(.interactively)
+            .environment(\.chatDraft, busy ? nil : actions)
             .background(Color.white)
     }
 
@@ -393,10 +524,16 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
     @State private var choosingFile = false
 
     var body: some View {
+        let draft = ChatInput(draftText)
+        let needsQuestion = draft.quote != nil && draft.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         VStack(alignment: .leading, spacing: 4) {
             ConversationModelControl(purpose: purpose, conversation: conversation, onModelChanged: onModelChanged)
                 .disabled(generating || optionsDisabled)
             header()
+            if let quote = draft.quote {
+                ChatQuotePreview(text: quote) { draftText = draft.question }
+                    .frame(maxHeight: 96)
+            }
             HStack(alignment: .bottom, spacing: 4) {
                 Menu {
                     actions()
@@ -418,7 +555,7 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if showsSend {
                     ChatSendButton(generating: generating, compact: true, action: onSend)
-                        .disabled(!canSend)
+                        .disabled(!canSend || (!generating && (inputCount > ChatInput.limit || needsQuestion)))
                 }
             }
             .padding(2)
@@ -428,10 +565,10 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
                     .strokeBorder(AppTheme.line, lineWidth: 1)
                     .allowsHitTesting(false)
             }
-            if inputCount >= 1800 {
-                Text("\(inputCount) / 2,000 字")
+            if inputCount >= ChatInput.limit - 200 {
+                Text("\(inputCount) / 8,000 字")
                     .font(.caption2)
-                    .foregroundStyle(inputCount > 2000 ? AppTheme.terracotta : AppTheme.secondary)
+                    .foregroundStyle(inputCount > ChatInput.limit ? AppTheme.terracotta : AppTheme.secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, 8)
             }
@@ -439,7 +576,7 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 3)
         .background(AppTheme.canvas)
-        .chatFileImporter(isPresented: $choosingFile, input: $draftText, limit: 2000, didImport: didImport)
+        .chatFileImporter(isPresented: $choosingFile, input: $draftText, limit: ChatInput.limit, didImport: didImport)
     }
 }
 
@@ -541,7 +678,7 @@ struct ChatComposerField: View {
     let placeholder: String
     @Binding var text: String
     let focused: FocusState<Bool>.Binding
-    var maximumLines = 5
+    var maximumLines = 6
     var voiceEnabled = true
     var usesSharedVoice = true
 
@@ -554,7 +691,11 @@ struct ChatComposerField: View {
     }
 
     private var field: some View {
-        TextField(placeholder, text: $text, axis: .vertical)
+        TextField(placeholder, text: Binding(get: { ChatInput(text).question }, set: { value in
+            var draft = ChatInput(text)
+            draft.question = value
+            text = draft.text
+        }), axis: .vertical)
             .lineLimit(1...maximumLines)
             .focused(focused)
             .padding(.vertical, 9)

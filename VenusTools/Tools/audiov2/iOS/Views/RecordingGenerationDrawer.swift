@@ -45,7 +45,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
     @State private var pending: Pending?
     @Environment(\.assistantWorkspace) private var workspace
     @State private var follow = true
-    @State private var interruption: AssistantTrace?
+    @State private var interruption: Pending?
     @State private var applying = false
     @State private var webSearchEnabled = false
     @State private var error: String?
@@ -74,7 +74,8 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                                 ChatMessageCard(text: pending.instruction, isUser: true) { EmptyView() }
                                 ChatMessageCard(text: pending.run.preview, isUser: false, trace: pending.run.trace) { EmptyView() }
                             } else if let interruption {
-                                ChatMessageCard(text: "", isUser: false, trace: interruption) { EmptyView() }
+                                ChatMessageCard(text: interruption.instruction, isUser: true) { EmptyView() }
+                                ChatMessageCard(text: interruption.run.preview, isUser: false, trace: interruption.run.trace) { EmptyView() }
                             }
                             if let error {
                                 Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
@@ -84,7 +85,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
                     }
-                    .chatTranscript()
+                    .chatTranscript(draft: $dialogue.input, focused: $focused, busy: pending != nil || applying)
                     .simultaneousGesture(DragGesture().onChanged { _ in follow = false })
                     .onPreferenceChange(ChatStreamHeightKey.self) { _ in
                         if follow && pending != nil { scroll.scrollTo("generation-bottom", anchor: .bottom) }
@@ -104,7 +105,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                         if follow, let id { scroll.scrollTo(id, anchor: .top) }
                     }
                     .onChange(of: error) { _, message in
-                        if message != nil { scroll.scrollTo("generation-bottom", anchor: .bottom) }
+                        if follow && message != nil { scroll.scrollTo("generation-bottom", anchor: .bottom) }
                     }
                 }
                 composer.conversationControls(pending?.run)
@@ -159,12 +160,12 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
             }
             ChatComposer(purpose: .dialogue, conversation: modelConversation, draftText: $dialogue.input,
                          online: $webSearchEnabled, generating: pending != nil,
-                         canSend: !applying && (pending != nil || (!input.isEmpty && dialogue.input.count <= 2000)),
+                         canSend: !applying && (pending != nil || (!input.isEmpty && dialogue.input.count <= ChatInput.limit)),
                          optionsDisabled: pending != nil || applying, onSend: sendOrStop) {
                 EmptyView()
             } actions: { EmptyView() } input: {
                 ChatComposerField(placeholder: "输入要求或继续修改…", text: $dialogue.input, focused: $focused,
-                                  maximumLines: 3, voiceEnabled: pending == nil && !applying)
+                                  voiceEnabled: pending == nil && !applying)
                     .disabled(pending != nil || applying)
             }
         }
@@ -173,7 +174,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
     private func sendOrStop() {
         if pending != nil { stop(); return }
         let instruction = dialogue.input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !applying, !instruction.isEmpty, instruction.count <= 2000 else { return }
+        guard !applying, !instruction.isEmpty, instruction.count <= ChatInput.limit else { return }
         let agent = ConversationRun(.dialogue, modelConversation)
         let run = Pending(instruction: instruction, run: agent)
         let guidance = RecordingGenerationGuidance(instruction: instruction,
@@ -196,7 +197,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                 try Task.checkCancellation()
                 guard pending?.id == run.id else { return }
                 let message = agent.web?.appendingSources(to: reply.message) ?? reply.message
-                agent.record("校验草稿", "内容可预览，等待你确认")
+                agent.record("校验草稿", "内容可预览，等待你确认", localOnly: true)
                 dialogue.turns.append(.init(id: run.id, instruction: instruction, reply: .init(draft: reply.draft, message: message),
                                             trace: agent.finish(.complete)))
                 pending = nil
@@ -213,7 +214,8 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
     private func stop() {
         guard let pending else { return }
         self.pending = nil
-        interruption = pending.run.finish(.stopped)
+        pending.run.finish(.stopped)
+        interruption = pending
         request?.cancel()
         request = nil
         if dialogue.input.isEmpty { dialogue.input = pending.instruction }

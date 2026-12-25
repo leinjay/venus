@@ -20,7 +20,7 @@ final class AssistantSession: ObservableObject {
     private var active: Task<Void, Never>?
     var busy: Bool { turns.last?.run.trace.active == true }
     var canSend: Bool {
-        !busy && input.count <= 2000 && (!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || image != nil)
+        !busy && input.count <= ChatInput.limit && (!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || image != nil)
     }
 
     func send(tasks: TaskStore, recordings: RecordingStore, atlas: AtlasStore) {
@@ -29,7 +29,7 @@ final class AssistantSession: ObservableObject {
         let run = ConversationRun(.dialogue, .assistant)
         let turn = AssistantTurn(question: question.isEmpty ? "请分析这张图片。" : question,
                                  image: image, hadImage: image != nil, run: run)
-        let history = turns.suffix(4).filter { $0.run.trace.state == .complete && $0.run.fingerprint == run.fingerprint }
+        let history = turns.filter { $0.run.trace.state == .complete && $0.run.fingerprint == run.fingerprint }.suffix(4)
             .map { "用户：\($0.question.prefix(450))\n助手：\($0.answer.prefix(900))" }.joined(separator: "\n")
         input = ""
         image = nil

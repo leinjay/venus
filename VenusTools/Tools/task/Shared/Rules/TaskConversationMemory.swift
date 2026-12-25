@@ -5,7 +5,15 @@ import Foundation
 enum TaskConversationMemory {
     static func context(_ messages: [TaskMessage], budget: Int = 16_000) -> String {
         guard budget > 0 else { return "" }
-        let completed = messages.filter { $0.state == nil || $0.state == .complete }
+        // Preserve legacy standalone messages, but drop both halves of a known
+        // interrupted turn so a later prompt cannot pick up its abandoned request.
+        let completed = messages.indices.compactMap { index -> TaskMessage? in
+            let message = messages[index]
+            guard message.state == nil || message.state == .complete else { return nil }
+            if message.isUser, index + 1 < messages.count, !messages[index + 1].isUser,
+               let state = messages[index + 1].state, state != .complete { return nil }
+            return message
+        }
         let lines = completed.map { message in
             let images = message.images?.count ?? 0
             let attachment = images > 0 ? "（附 \(images) 张图片）" : ""

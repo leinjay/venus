@@ -65,6 +65,9 @@ struct SmartSearchSheet: View {
                                 ChatMessageCard(text: message.state == .receiving && message.searchedWeb ? (conversation.agent?.preview ?? "") : message.text,
                                                 isUser: message.isUser, state: message.state,
                                                 trace: message.state == .receiving ? conversation.agent?.trace : message.trace) {
+                                    if let error = message.error {
+                                        Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
+                                    }
                                     if let results = message.results, !results.isEmpty {
                                         SmartSearchResultList(results: results, onOpen: onOpen)
                                     }
@@ -80,7 +83,7 @@ struct SmartSearchSheet: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                .chatTranscript()
+                .chatTranscript(draft: $conversation.input, focused: $focused, busy: conversation.generating)
                 .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
                 .onPreferenceChange(ChatStreamHeightKey.self) { _ in
                     if followReply && conversation.generating { proxy.scrollTo("smart-search-bottom", anchor: .bottom) }
@@ -130,7 +133,7 @@ struct SmartSearchSheet: View {
         let hasText = !conversation.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return ChatComposer(purpose: .search, conversation: conversation.modelConversation, draftText: $conversation.input,
                             online: $webSearchEnabled, generating: conversation.generating,
-                            canSend: conversation.generating || (hasText && conversation.input.count <= 2000),
+                            canSend: conversation.generating || (hasText && conversation.input.count <= ChatInput.limit),
                             onSend: sendOrStop) {
             EmptyView()
         } actions: {

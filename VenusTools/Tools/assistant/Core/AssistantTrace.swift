@@ -46,6 +46,27 @@ struct AssistantTrace: Codable, Equatable, Sendable {
         let title: String
         let summary: String
         let failed: Bool
+        var progress: String?
+        var duration: TimeInterval?
+        var sent: Bool?
+        var stopped: Bool?
+
+        var caption: String? {
+            if let progress { return progress }
+            guard !failed else { return nil }
+            switch title {
+            case "联网搜索": return "在网页中查找与问题相关的资料。"
+            case "查询庶务", "查询已保存任务": return "在已保存的任务中查找匹配项。"
+            case "查找录音": return "在拾音中查找相关录音。"
+            case "读取录音转写", "读取会议转写", "核对当前录音": return "查阅录音转写，核对发言内容。"
+            case "搜索地图": return "在地图中查找符合条件的地点。"
+            case "规划路线": return "根据起点、途经点和终点计算路线。"
+            case "读取任务草稿": return "核对当前草稿和本轮提供的材料。"
+            case "汇总今日任务": return "查看今天的待办、逾期和已完成任务。"
+            case "读取选定资料": return "查阅你选中的录音资料。"
+            default: return nil
+            }
+        }
     }
 
     let model: String
@@ -56,6 +77,8 @@ struct AssistantTrace: Codable, Equatable, Sendable {
     private(set) var plan: [String] = []
     private(set) var activity = ""
     private(set) var started = Date()
+    private(set) var pendingProgress: String?
+    private var operationStarted: Date?
 
     private enum CodingKeys: String, CodingKey { case model, state, steps, elapsed, basis }
 
@@ -66,49 +89,71 @@ struct AssistantTrace: Codable, Equatable, Sendable {
 
     var active: Bool { [.planning, .waiting, .working, .answering].contains(state) }
 
+    var failureCount: Int { steps.filter { $0.failed && $0.stopped != true }.count }
+    var initiallyExpanded: Bool { active || state == .failed || state == .stopped || failureCount > 0 }
+    var hasDetails: Bool { !steps.isEmpty || !basis.isEmpty || !plan.isEmpty }
+
     func summary(at now: Date) -> String {
         let seconds = active ? max(0, Int(now.timeIntervalSince(started))) : elapsed
-        var parts = ["已用时 \(seconds) 秒"]
-        if !steps.isEmpty { parts.append("\(steps.count) 项操作") }
+        let time = seconds >= 60 ? "\(seconds / 60) 分 \(seconds % 60) 秒" : "\(seconds) 秒"
+        let title: String
         switch state {
-        case .failed: parts.append("未完成")
-        case .stopped: parts.append("已停止")
-        case .waiting: parts.append("等待确认")
-        case .complete where steps.contains(where: \.failed): parts.append("有操作未完成")
-        default: break
+        case .planning: title = steps.isEmpty ? "正在思考" : "正在核对资料"
+        case .waiting: title = "等待确认"
+        case .working: title = activity.isEmpty ? "正在处理" : "正在\(activity)"
+        case .answering: title = activity.isEmpty ? "正在回复" : activity
+        case .failed: title = "处理失败"
+        case .stopped: title = "已停止"
+        case .complete, .local: title = "已用时 \(time)"
         }
+        var parts = [title]
+        if seconds > 0 && state != .complete && state != .local { parts.append(time) }
+        let count = steps.count + (state == .working ? 1 : 0)
+        if count > 0 { parts.append("\(count) 项操作") }
+        if failureCount > 0 { parts.append("\(failureCount) 项失败") }
         return parts.joined(separator: " · ")
     }
 
-    var progress: String? {
-        switch state {
-        case .planning: return steps.isEmpty ? "正在规划" : "正在核对资料"
-        case .working: return activity.isEmpty ? "正在处理" : "正在\(activity)"
-        case .answering: return activity.isEmpty ? "正在回复" : activity
-        default: return nil
-        }
-    }
-
-    mutating func move(to value: State, activity: String = "", plan: [String] = []) {
+    mutating func move(to value: State, activity: String = "", plan: [String] = [],
+                       progress: String? = nil, now: Date = .now) {
         guard active, [.planning, .waiting, .working, .answering].contains(value) else { return }
+        if value == .planning || value == .answering { pendingProgress = progress }
+        operationStarted = value == .working ? now : nil
         state = value
         self.activity = activity
         self.plan = plan
     }
 
-    mutating func record(_ title: String, _ summary: String, failed: Bool = false) {
+    mutating func record(_ title: String, _ summary: String, failed: Bool = false,
+                         localOnly: Bool = false, stopped: Bool = false, now: Date = .now) {
         guard active else { return }
-        steps.append(Step(title: title, summary: String(summary.prefix(220)), failed: failed))
+        let duration = activity == title ? operationStarted.map { max(0, now.timeIntervalSince($0)) } : nil
+        steps.append(Step(title: title, summary: String(summary.prefix(220)), failed: failed,
+                          progress: pendingProgress, duration: duration, sent: localOnly ? false : nil,
+                          stopped: stopped ? true : nil))
         if plan.first == title { plan.removeFirst() }
         state = .planning
         activity = ""
+        pendingProgress = nil
+        operationStarted = nil
+    }
+
+    // Called only after a response confirms the model received this request.
+    mutating func confirmDelivery(of indices: [Int], remote: Bool) {
+        guard active else { return }
+        for index in indices where steps.indices.contains(index) && steps[index].sent == nil {
+            steps[index].sent = remote
+        }
     }
 
     mutating func finish(_ value: State, basis: String = "", now: Date = .now) {
         guard active, [.complete, .stopped, .failed, .local].contains(value) else { return }
         if (value == .failed || value == .stopped), (state == .working || state == .waiting), let title = plan.first {
-            record(title, state == .waiting ? "已取消确认，未执行" : "操作中断，请核对结果", failed: true)
+            record(title, state == .waiting ? "已取消确认，未执行" : "操作中断，请核对结果",
+                   failed: true, stopped: value == .stopped, now: now)
         }
+        pendingProgress = nil
+        operationStarted = nil
         state = value
         self.basis = value == .complete || value == .local ? String(basis.prefix(120)) : ""
         elapsed = max(1, Int(now.timeIntervalSince(started)))

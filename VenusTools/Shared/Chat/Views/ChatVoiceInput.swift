@@ -184,7 +184,7 @@ struct ChatVoiceInput<Field: View>: View {
                 guard fileURL == url else { return }
                 guard !speech.isEmpty else { throw ModelFailure("没有识别到文字，可以重试或重新录音。") }
                 let draft = text.isEmpty ? speech : text + "\n" + speech
-                guard draft.count <= 2000 else { throw ModelFailure("转写后超过 2,000 字。请删减当前文字后再试。") }
+                guard draft.count <= ChatInput.limit else { throw ModelFailure("转写后超过 8,000 字。请删减当前文字后再试。") }
                 text = draft
                 discardFile()
                 transcription = nil

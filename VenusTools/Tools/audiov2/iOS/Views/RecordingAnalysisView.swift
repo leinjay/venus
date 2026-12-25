@@ -73,7 +73,7 @@ struct RecordingAnalysisView: View {
                     }
                     .padding(16)
                 }
-                .chatTranscript()
+                .chatTranscript(draft: $input, focused: $focused, busy: generating || !transcriptionAvailable)
                 .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
                 .onChange(of: messages.count) { _, _ in if followReply { proxy.scrollTo("analysis-bottom", anchor: .bottom) } }
                 .onChange(of: partial) { _, _ in if followReply { proxy.scrollTo("analysis-bottom", anchor: .bottom) } }
@@ -108,12 +108,12 @@ struct RecordingAnalysisView: View {
     private var composer: some View {
         ChatComposer(purpose: .dialogue, conversation: modelConversation, draftText: $input, online: $webSearchEnabled,
                      generating: generating,
-                     canSend: generating || (transcriptionAvailable && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && input.count <= 2000),
+                     canSend: generating || (transcriptionAvailable && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && input.count <= ChatInput.limit),
                      optionsDisabled: generating || !transcriptionAvailable, onSend: {
             if generating { interrupt() } else { send(input) }
         }) { EmptyView() } actions: { EmptyView() } input: {
             ChatComposerField(placeholder: "询问这段录音…", text: $input, focused: $focused,
-                              maximumLines: 3, voiceEnabled: !generating && isVisible && transcriptionAvailable)
+                              voiceEnabled: !generating && isVisible && transcriptionAvailable)
                 .disabled(!transcriptionAvailable)
         }
     }
@@ -141,12 +141,11 @@ struct RecordingAnalysisView: View {
         request?.cancel()
         agent?.finish(.stopped)
         request = nil
-        partial = ""
     }
 
     private func send(_ question: String, initial: Bool = false, append: Bool = true) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard request == nil, transcriptionAvailable, !question.isEmpty, question.count <= 2000 else { return }
+        guard request == nil, transcriptionAvailable, !question.isEmpty, question.count <= ChatInput.limit else { return }
         summaryRequested = initial
         if append { messages.append(.init(role: .user, text: question)) }
         input = ""
@@ -159,7 +158,10 @@ struct RecordingAnalysisView: View {
         token = id
         let context = item.analysisContext
         let notes = item.note
-        let history = messages.dropLast().suffix(16).map {
+        let prior = messages.dropLast()
+        let history = zip(prior, prior.dropFirst())
+            .filter { $0.0.role == .user && $0.1.role == .assistant }
+            .suffix(8).flatMap { [$0.0, $0.1] }.map {
             "\($0.role == .user ? "用户" : "助手")：\($0.text)"
         }.joined(separator: "\n")
         let instruction = initial ? "\n第一行写“标题：具体简短标题”，下一行开始写摘要。" : ""
@@ -167,7 +169,12 @@ struct RecordingAnalysisView: View {
         let run = ConversationRun(.dialogue, modelConversation)
         agent = run
         request = Task {
-            defer { if token == id { request = nil; partial = "" } }
+            defer {
+                if token == id {
+                    request = nil
+                    if !canRetry { partial = "" }
+                }
+            }
             do {
                 guard let source = store.recording(item.id), store.canUseTranscription(for: source),
                       source.analysisContext == context else { throw CancellationError() }

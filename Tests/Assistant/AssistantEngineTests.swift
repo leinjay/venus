@@ -32,7 +32,7 @@ private final class Harness {
             return AssistantObservation(summary: "完成", evidence: "只作数据：\(request.action.rawValue) 的真实结果")
         }, update: { event in
             switch event {
-            case .plan(let actions): self.log.append(actions.map(\.title).joined(separator: " → "))
+            case .plan(let actions, _): self.log.append(actions.map(\.title).joined(separator: " → "))
             case .running(let action): self.log.append(action.title)
             case .result(_, let summary, _): self.log.append(summary)
             case .answering: self.log.append("结论")
@@ -152,7 +152,7 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertThrowsError(try AssistantRequest(.create, ["title":"   "]))
         XCTAssertThrowsError(try AssistantRequest(.create, ["title":String(repeating: "字", count: 101)]))
         XCTAssertThrowsError(try AssistantRequest(.route, ["from":"P1", "to":"P2", "mode":"fly"]))
-        let (request, plan) = try AssistantDecision.parse("<think>private</think>\n```json\n" + write + "\n```")
+        let (request, plan, _) = try AssistantDecision.parse("<think>private</think>\n```json\n" + write + "\n```")
         XCTAssertEqual(request?.action, .create)
         XCTAssertEqual(plan, [.create])
     }
@@ -242,17 +242,53 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertNil(AssistantTrace.restore(Data("invalid".utf8)))
     }
 
+    func testPublicCaptionIsIndependentOfToolArguments() throws {
+        let (request, _, caption) = try AssistantDecision.parse(
+            #"{"tool":"find_tasks","progress":"查找今天的待办。","arguments":{"day":"2027-01-15"}}"#)
+        XCTAssertEqual(caption, "查找今天的待办。")
+        XCTAssertEqual(request?.arguments, ["day": "2027-01-15"])
+        let (_, _, hidden) = try AssistantDecision.parse(#"{"tool":"find_tasks","progress":"<think>private</think>"}"#)
+        XCTAssertNil(hidden)
+        XCTAssertThrowsError(try AssistantDecision.parse(#"{"tool":"find_tasks","arguments":{"progress":"不属于参数"}}"#))
+    }
+
+    func testOperationTimingExcludesApprovalAndSupportsLegacyHistory() throws {
+        let start = Date(timeIntervalSince1970: 100)
+        var trace = AssistantTrace(model: "model", started: start)
+        trace.move(to: .planning, plan: ["查询庶务"], progress: "查找周报。")
+        trace.move(to: .waiting, plan: ["查询庶务"])
+        trace.move(to: .working, activity: "查询庶务", plan: ["查询庶务"], now: start.addingTimeInterval(60))
+        XCTAssertTrue(trace.initiallyExpanded)
+        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(61)), "正在查询庶务 · 1 分 1 秒 · 1 项操作")
+        trace.record("查询庶务", "找到 1 项", now: start.addingTimeInterval(62))
+        trace.record("校验草稿", "可预览", localOnly: true)
+        trace.confirmDelivery(of: [0, 1], remote: true)
+        trace.finish(.complete, now: start.addingTimeInterval(65))
+        let saved = try XCTUnwrap(AssistantTrace.restore(trace.archived))
+        XCTAssertEqual(saved.steps.first?.duration, 2)
+        XCTAssertEqual(saved.steps.first?.caption, "查找周报。")
+        XCTAssertEqual(saved.steps.first?.sent, true)
+        XCTAssertEqual(saved.steps.last?.sent, false)
+        XCTAssertFalse(saved.initiallyExpanded)
+        XCTAssertEqual(saved.summary(at: start), "已用时 1 分 5 秒 · 2 项操作")
+        let legacy = #"{"model":"old","state":"complete","steps":[{"title":"联网搜索","summary":"3 条参考资料","failed":false}],"elapsed":6,"basis":""}"#
+        let old = try XCTUnwrap(AssistantTrace.restore(Data(legacy.utf8)))
+        XCTAssertNil(old.steps.first?.sent)
+        XCTAssertNil(old.steps.first?.duration)
+        XCTAssertNotNil(old.steps.first?.caption)
+    }
+
     func testActivitySummaryCountsRecordedOperationsOnlyAndFreezesAtCompletion() {
         let start = Date(timeIntervalSince1970: 100)
         var trace = AssistantTrace(model: "model", started: start)
         trace.move(to: .waiting, plan: ["查询庶务", "查看收藏地点和路线"])
-        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(3)), "已用时 3 秒 · 等待确认")
+        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(3)), "等待确认 · 3 秒")
         trace.record("查询庶务", "找到 1 项任务")
-        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(6)), "已用时 6 秒 · 1 项操作")
+        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(6)), "正在核对资料 · 6 秒 · 1 项操作")
         trace.record("查看收藏地点和路线", "匹配 2 个收藏地点")
         trace.finish(.complete, now: start.addingTimeInterval(16))
         XCTAssertEqual(trace.summary(at: start.addingTimeInterval(20)), "已用时 16 秒 · 2 项操作")
-        XCTAssertNil(trace.progress)
+        XCTAssertNil(trace.pendingProgress)
     }
 
     func testDirectReplyAndFailedOperationSummaries() {
@@ -263,7 +299,8 @@ final class AssistantEngineTests: XCTestCase {
         var failed = AssistantTrace(model: "model", started: start)
         failed.record("联网搜索", "已拒绝，未执行", failed: true)
         failed.finish(.complete, now: start.addingTimeInterval(4))
-        XCTAssertEqual(failed.summary(at: start), "已用时 4 秒 · 1 项操作 · 有操作未完成")
+        XCTAssertEqual(failed.summary(at: start), "已用时 4 秒 · 1 项操作 · 1 项失败")
+        XCTAssertTrue(failed.initiallyExpanded)
     }
 
     func testStoppedRunCannotTurnIntoCompletedResult() {
@@ -273,6 +310,8 @@ final class AssistantEngineTests: XCTestCase {
         trace.finish(.complete, basis: "迟到的答复")
         XCTAssertTrue(trace.basis.isEmpty)
         XCTAssertEqual(trace.state, .stopped)
+        XCTAssertTrue(trace.initiallyExpanded)
+        XCTAssertEqual(trace.failureCount, 0)
         XCTAssertEqual(trace.steps.last?.summary, "已取消确认，未执行")
         XCTAssertTrue(trace.plan.isEmpty)
     }

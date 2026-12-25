@@ -390,7 +390,7 @@ struct TaskEditorView: View {
                     Color.clear.preference(key: ChatScrollMetricsKey.self, value: ChatScrollMetrics(viewportHeight: geometry.size.height))
                 }
             }
-            .chatTranscript()
+            .chatTranscript(draft: $draft.input, focused: $inputFocused, busy: processing || voiceHold.isActive || isRecording || transcribing, prepare: { voiceMode = false; voiceReviewOriginal = nil })
             .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
             .onPreferenceChange(ChatScrollMetricsKey.self) { metrics in
                 let grew = metrics.contentHeight > conversationHeight + 0.5
@@ -978,7 +978,7 @@ struct TaskEditorView: View {
         guard voiceHold.phase == .released, registry.selected(.transcription) == nil,
               !text.isEmpty, editorVisible, !finished, draft.input == lastVoiceInput else { return }
         let combined = voicePrefix + text
-        guard combined.count <= 2000 else { speechError = "语音识别结果超过 2,000 字，请缩短录音后重试。"; return }
+        guard combined.count <= ChatInput.limit else { speechError = "语音识别结果超过 8,000 字，请缩短录音后重试。"; return }
         if voiceReviewOriginal == nil { voiceReviewOriginal = lastVoiceInput }
         draft.input = combined; lastVoiceInput = draft.input; voiceMode = false
     }
@@ -1068,7 +1068,7 @@ struct TaskEditorView: View {
         guard let audio = draft.audioClips.first(where: { $0.id == id }),
               let text = audio.transcript?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
         let combined = draft.input + (draft.input.isEmpty ? "" : "\n") + text
-        guard combined.count <= 2000 else { speechError = "转写文字与当前输入超过 2,000 字，请编辑后再插入。"; showRetainedAudio = true; persistDraft(); return }
+        guard combined.count <= ChatInput.limit else { speechError = "转写文字与当前输入超过 8,000 字，请编辑后再插入。"; showRetainedAudio = true; persistDraft(); return }
         let originalInput = draft.input
         guard removeAudio(id, replacingInput: combined) else { return }
         voiceReviewOriginal = originalInput
@@ -1101,7 +1101,7 @@ struct TaskEditorView: View {
         voiceHold.cancel(); voice.cancel(); voiceReviewOriginal = nil
         let input = draft.input.trimmingCharacters(in: .whitespacesAndNewlines)
         let images = draft.images
-        guard input.count <= 2000 else { error = "本轮文字最多 2,000 字"; return }
+        guard input.count <= ChatInput.limit else { error = "本轮文字最多 8,000 字"; return }
         guard !input.isEmpty || !images.isEmpty else { return }
         let imageJPEGs: [Data]
         do { imageJPEGs = try images.map { try Data(contentsOf: store.imageURL($0), options: .mappedIfSafe) } }
@@ -1162,9 +1162,9 @@ struct TaskEditorView: View {
                 }
                 if let batch {
                     let changed = batch != draft.tasks
-                    run.record("核对草稿", changed ? "当前有 \(draft.tasks.count) 条草稿，等待手动保存" : "草稿没有变化")
+                    run.record("核对草稿", changed ? "当前有 \(draft.tasks.count) 条草稿，等待手动保存" : "草稿没有变化", localOnly: true)
                 } else {
-                    run.record("核对任务属性", "已更新 \(appliedFields.count) 项草稿属性，\(conflicts.count) 项冲突")
+                    run.record("核对任务属性", "已更新 \(appliedFields.count) 项草稿属性，\(conflicts.count) 项冲突", localOnly: true)
                 }
                 completedResponseID = assistant.id
                 if let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) {

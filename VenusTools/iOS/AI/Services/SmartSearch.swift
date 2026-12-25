@@ -191,6 +191,7 @@ final class SmartSearchConversation: ObservableObject {
         var results: [SmartSearchMatch]?
         var searchedWeb = false
         var trace: AssistantTrace?
+        var error: String?
     }
 
     @Published var input = ""
@@ -238,7 +239,8 @@ final class SmartSearchConversation: ObservableObject {
 
     private func finishWithError(_ text: String, state: TaskMessageState) {
         guard generating, let index = messages.indices.last else { return }
-        messages[index].text = text
+        if messages[index].searchedWeb { messages[index].text = agent?.preview ?? "" }
+        messages[index].error = state == .failed ? text : nil
         messages[index].state = state
         messages[index].trace = agent?.finish(state == .stopped ? .stopped : .failed)
         if input.isEmpty { input = questionInFlight }
@@ -247,11 +249,13 @@ final class SmartSearchConversation: ObservableObject {
     func send(scope: SmartSearchScope, calendar: Calendar, online: Bool = false,
               match: @escaping (SmartSearchFilters, Date) throws -> [SmartSearchMatch]) {
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !generating, !question.isEmpty, question.count <= 2000 else { return }
+        guard !generating, !question.isEmpty, question.count <= ChatInput.limit else { return }
         let retry = messages.count >= 2 && messages.last?.state != .complete && messages[messages.count - 2].text == question
         if retry { messages.removeLast() }
         let prior = retry ? messages.dropLast() : messages[...]
-        let history = prior.filter { $0.state == .complete && !$0.searchedWeb }.suffix(8)
+        let history = zip(prior, prior.dropFirst())
+            .filter { $0.0.isUser && !$0.1.isUser && $0.1.state == .complete && !$0.1.searchedWeb }
+            .suffix(4).flatMap { [$0.0, $0.1] }
             .map { "\($0.isUser ? "用户" : "查找结果")：\($0.text.prefix(1000))" }.joined(separator: "\n")
         let filters = latestFilters.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? "无"
         let now = Date()
@@ -290,17 +294,17 @@ final class SmartSearchConversation: ObservableObject {
                 guard let index = self.messages.indices.last, self.messages[index].id == assistant.id else { return }
                 switch try SmartSearchPlan.parse(output, scope: scope) {
                 case .clarify(let text):
-                    run.record("解析查找条件", "还需要补充条件")
+                    run.record("解析查找条件", "还需要补充条件", localOnly: true)
                     self.messages[index].text = text
                 case .match(let filters):
                     let description = filters.description(for: scope)
-                    run.record("解析查找条件", description)
+                    run.record("解析查找条件", description, localOnly: true)
                     let title = "查找本机\(scope.itemName)"
                     try await run.require(title: title, symbol: "magnifyingglass",
                                           detail: "\(description)\n匹配在本机进行，条目内容不会发给模型。")
                     guard self.messages.last?.id == assistant.id, self.generating else { return }
                     let results = try match(filters, now)
-                    run.record(title, "匹配到 \(results.count) 条\(scope.itemName)")
+                    run.record(title, "匹配到 \(results.count) 条\(scope.itemName)", localOnly: true)
                     self.latestFilters = filters
                     let count = results.isEmpty ? "没有找到匹配的\(scope.itemName)" : "找到 \(results.count) 条\(scope.itemName)"
                     self.messages[index].text = "\(count)\n\n\(filters.description(for: scope))"

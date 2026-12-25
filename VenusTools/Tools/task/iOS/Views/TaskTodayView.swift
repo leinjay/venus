@@ -79,7 +79,7 @@ struct TaskTodayView: View {
                         }.padding(16)
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: messages.count)
                     }
-                    .chatTranscript()
+                    .chatTranscript(draft: $input, focused: $focused, busy: generating)
                     .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
                     .onChange(of: messages.last?.text) { _, _ in
                         if followReply, let id = messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
@@ -101,12 +101,12 @@ struct TaskTodayView: View {
                     }
                 }
                 ChatComposer(purpose: .summary, conversation: modelConversation, draftText: $input, online: $webSearchEnabled,
-                             generating: generating, canSend: generating || (input.count <= 2000 && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
+                             generating: generating, canSend: generating || (input.count <= ChatInput.limit && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
                              optionsDisabled: generating, onSend: {
                     if generating { cancel() } else { generate(question: input) }
                 }) { EmptyView() } actions: { EmptyView() } input: {
                     ChatComposerField(placeholder: "问问今天的安排…", text: $input, focused: $focused,
-                                      maximumLines: 3, voiceEnabled: !generating)
+                                      voiceEnabled: !generating)
                         .id(modelConversation.storageKey)
                 }
                 .conversationControls(agent)
@@ -182,7 +182,7 @@ struct TaskTodayView: View {
 
     private func generate(question: String = "", appendUserMessage: Bool = true) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard question.count <= 2000 else { return }
+        guard question.count <= ChatInput.limit else { return }
         cancel(); now = Date(); fallback = false; focused = false; followReply = true
         restoreConversation()
         failureReason = nil; failedQuestion = nil
@@ -230,12 +230,14 @@ struct TaskTodayView: View {
                     return
                 }
                 failureReason = error.localizedDescription
-                let localReply = TaskOverviewReply.failure(question: question, reason: error.localizedDescription, overview: snapshot)
-                messages[index].text = localReply
-                if question.isEmpty { run.record("生成本机摘要", "模型不可用，使用本机任务统计") }
-                messages[index].analysisData = run.finish(question.isEmpty ? .local : .failed).archived
-                messages[index].state = question.isEmpty ? .complete : .failed
-                generating = false; fallback = question.isEmpty
+                fallback = question.isEmpty && messages[index].text.isEmpty
+                if fallback {
+                    messages[index].text = TaskOverviewReply.failure(question: question, reason: error.localizedDescription, overview: snapshot)
+                    run.record("生成本机摘要", "模型不可用，使用本机任务统计", localOnly: true)
+                }
+                messages[index].analysisData = run.finish(fallback ? .local : .failed).archived
+                messages[index].state = fallback ? .complete : .failed
+                generating = false
                 if !question.isEmpty {
                     failedQuestion = question
                     if input.isEmpty { input = question }

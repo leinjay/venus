@@ -24,7 +24,12 @@ struct AtlasPlannerSheet: View {
                         ForEach(planner.messages) { message in
                             ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
                                             trace: message.state == .receiving ? planner.agent?.trace : message.trace) {
-                                if let web = message.web { AtlasWebSources(reply: web) }
+                                if let error = message.error {
+                                    Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
+                                }
+                                if let web = message.web {
+                                    DisclosureGroup("参考资料") { AtlasWebSources(reply: web) }.font(.footnote)
+                                }
                                 if !message.places.isEmpty { placeMatches(message.places) }
                                 if let route = message.route { routeCard(route) }
                             }
@@ -35,7 +40,7 @@ struct AtlasPlannerSheet: View {
                     .frame(maxWidth: 680)
                     .frame(maxWidth: .infinity)
                 }
-                .chatTranscript()
+                .chatTranscript(draft: $planner.input, focused: $focused, busy: planner.isGenerating)
                 .simultaneousGesture(DragGesture().onChanged { _ in follow = false })
                 .onPreferenceChange(ChatStreamHeightKey.self) { _ in
                     if follow, planner.isGenerating, let id = planner.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
@@ -107,7 +112,7 @@ struct AtlasPlannerSheet: View {
         let text = planner.input.trimmingCharacters(in: .whitespacesAndNewlines)
         return ChatComposer(purpose: .routePlanning, conversation: planner.conversation, draftText: $planner.input,
                             online: $planner.webEnabled, generating: planner.isGenerating,
-                            canSend: planner.isGenerating || (!text.isEmpty && planner.input.count <= 2000 && !(includesLocation && store.isLocating)),
+                            canSend: planner.isGenerating || (!text.isEmpty && planner.input.count <= ChatInput.limit && !(includesLocation && store.isLocating)),
                             optionsDisabled: planner.isGenerating, onSend: sendOrStop) {
             locationControl
         } actions: { EmptyView() } input: {

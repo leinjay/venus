@@ -43,6 +43,7 @@ final class AtlasPlanner: ObservableObject {
         var web: ModelWebReply?
         var places: [Match] = []
         var trace: AssistantTrace?
+        var error: String?
     }
 
     private struct Plan: Decodable {
@@ -120,10 +121,12 @@ final class AtlasPlanner: ObservableObject {
 
     func send(context: AtlasPlannerContext, workspace: AssistantWorkspace?) {
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isGenerating, !question.isEmpty, question.count <= 2000 else { return }
+        guard !isGenerating, !question.isEmpty, question.count <= ChatInput.limit else { return }
         let retry = messages.count >= 2 && messages.last?.state != .complete && messages[messages.count - 2].text == question
         if retry { messages.removeLast(2) }
-        let prior = messages.filter { $0.state == .complete }.suffix(8).map {
+        let prior = zip(messages, messages.dropFirst())
+            .filter { $0.0.isUser && !$0.1.isUser && $0.1.state == .complete }
+            .suffix(4).flatMap { [$0.0, $0.1] }.map {
             "\($0.isUser ? "用户" : "助手")：\($0.text.prefix(650))"
         }.joined(separator: "\n")
         let lastRoute = messages.last { $0.route != nil }?.route
@@ -169,7 +172,7 @@ final class AtlasPlanner: ObservableObject {
                 var route: AtlasRoute?
                 if let plan = proposal.plan {
                     route = try await Self.resolve(plan, context: context, hits: hits, run: run)
-                    if let route { run.record("规划路线", route.metrics) }
+                    if let route { run.record("规划路线", route.metrics, localOnly: true) }
                     route?.note = text
                 }
                 try Task.checkCancellation()
@@ -276,7 +279,7 @@ final class AtlasPlanner: ObservableObject {
 
     private func fail(_ text: String, state: TaskMessageState) {
         guard isGenerating, let index = messages.indices.last else { return }
-        messages[index].text = text
+        messages[index].error = state == .failed ? text : nil
         messages[index].trace = agent?.finish(state == .stopped ? .stopped : .failed)
         messages[index].state = state
         if input.isEmpty { input = questionInFlight }
