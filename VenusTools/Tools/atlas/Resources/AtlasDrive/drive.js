@@ -127,23 +127,30 @@ function buildWorld(base) {
   const amber=night?0xe7ba62:0xfde06f;
   const lanes=demo ? 3 : state.junction>=0 ? state.lanes.length : 0;
   // The centre is the route, not a measured lane. Only the demo models opposing traffic.
-  const half=lanes ? Math.min(7,lanes)*1.72 : 5.2;
+  const layout=approachLayout(demo||!lanes?[]:state.lanes,state.junction??0);
+  const half=layout.half||5.2;
+  function roadFrame(f,d) {
+    if(!layout.half)return f;
+    const shift=layout.offset(d);
+    return {...f,x:f.x+f.dx*shift,z:f.z+f.dz*shift};
+  }
   const left=demo?-15.5:-half-1.4, right=demo?6.8:half+1.4;
   const intersection = d=> demo ? Math.round((d-24)/102)*102+24 : Infinity;
   const roadSamples=[];
   const mid=path.frame(base);
   patch(mid,-550,550,-550,550,-.4,ground);
   function arrows(f,r,turn) {
-    patch(f,r-.1,r+.1,-1.7,.62,.058,white);
+    patch(f,r-.1,r+.1,-1.7,.62,.14,white);
     if (!turn) {
-      quad(pos(f,r-.52,.06,.3),pos(f,r,.06,1.68),pos(f,r+.52,.06,.3),pos(f,r,.06,.58),white);
+      quad(pos(f,r-.52,.14,.3),pos(f,r,.14,1.68),pos(f,r+.52,.14,.3),pos(f,r,.14,.58),white);
     } else {
-      patch(f,r-.72,r,.5,.74,.058,white);
-      quad(pos(f,r-.64,.06,.03),pos(f,r-1.2,.06,.62),pos(f,r-.64,.06,1.21),pos(f,r-.64,.06,.65),white);
+      patch(f,r+.72*turn,r,.5,.74,.14,white);
+      quad(pos(f,r+.64*turn,.14,.03),pos(f,r+1.2*turn,.14,.62),pos(f,r+.64*turn,.14,1.21),pos(f,r+.64*turn,.14,.65),white);
     }
   }
   for(let d=startAt; d<finish; d+=2) {
-    const f=path.frame(d), g=path.frame(Math.min(finish,d+2));
+    const routeA=path.frame(d),routeB=path.frame(Math.min(finish,d+2));
+    let f=roadFrame(routeA,d),g=roadFrame(routeB,d+2);
     if(d%6===0) roadSamples.push(f);
     const cross=intersection(d), gap=Math.abs(d+1-cross);
     strip(f,g,left,right,0,roadColor);
@@ -157,11 +164,20 @@ function buildWorld(base) {
         for(const x of [-5.25,-4.96]) strip(f,g,x,x+.11,.044,amber);
         for(const x of [-12.2,-8.7,-1.72,1.72]) if(d%6===0) strip(f,g,x,x+.12,.045,white);
         strip(f,g,5.12,5.23,.044,white);
-        if(d===cross-18 || d===cross-38) for(const k of [-1,0,1]) arrows(f,k*3.45,k<0);
+        if(d===cross-18 || d===cross-38) for(const k of [-1,0,1]) arrows(f,k*3.45,k<0?-1:0);
       } else {
         for(const x of [-half,half]) strip(f,g,x,x+.12,.044,white);
-        if(lanes && d%6===0 && d>=state.junction-50 && d<state.junction) {
-          for(let i=1;i<lanes;i++) strip(f,g,-half+i*3.44,-half+i*3.44+.12,.045,white);
+        if(lanes && d>=state.junction-50 && d<state.junction-3) {
+          for(let i=0;i<lanes;i++) {
+            const x=layout.center(i),mark=state.lanes[i];
+            if(i>0 && d%6===0)strip(f,g,x-1.72,x-1.6,.045,white);
+            if(mark.startsWith('*'))strip(f,g,x-1.61,x+1.61,.038,night?0x196962:0x498a89);
+            if(Math.abs(d-(state.junction-17))<1 || Math.abs(d-(state.junction-38))<1) {
+              for(const a of mark.replace('*','').split('|')) {
+                if(['left','right','through'].includes(a))arrows(f,x,a==='left'?-1:a==='right'?1:0);
+              }
+            }
+          }
         }
       }
     }
@@ -182,13 +198,14 @@ function buildWorld(base) {
       signals.push({d:d+28,point:new T.Vector3(...pos(path.frame(d+28),-3,4)),el:sign});
     }
     // A luminous ribbon lies above the markings, with perspective-correct edges.
+    f=routeA;g=routeB;
     layer=routeLayer;
     offsets.push(layer.vertices.length/3);
     strip(f,g,-1.65,1.65,.082,night?0x146c70:0x418998);
     strip(f,g,-.86,.86,.105,guide);
     strip(f,g,-.88,-.8,.11,accent);
     strip(f,g,.8,.88,.11,accent);
-    if (d%36===0) {
+    if (d%36===0 && (!layout.half || d<state.junction-50 || d>state.junction)) {
       for(const direction of [-1,1]) {
         quad(pos(f,0,.126,.3),pos(f,.63*direction,.126,-.46),pos(f,.63*direction,.126,-.87),pos(f,0,.126,-.1),accent);
       }
@@ -200,7 +217,7 @@ function buildWorld(base) {
   for(let i=Math.floor(startAt/23); i*23<finish;i++) {
     const d=i*23;
     if(Math.abs(intersection(d)-d)<17) continue;
-    const f=path.frame(d,8);
+    const f=roadFrame(path.frame(d,8),d);
     for(const side of [-1,1]) {
       let seed=Math.imul(i+12523,731)+side;
       function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
@@ -261,7 +278,7 @@ function hud(s) {
     el.textContent=text.replace('*','').split('|').map(a=>symbols[a]||'').join('')||'│';
     $('lanes').append(el);
   }
-  $('lanes').style.fontSize=Math.min(32,190/Math.max(1,s.lanes.join('').split('|').length+s.lanes.length-1))+'px';
+  $('lanes').style.fontSize=Math.min(32,(Math.min(282,$('view').clientWidth*.72)-24-5*s.lanes.length)/Math.max(1,s.lanes.join('').split('|').length+s.lanes.length-1))+'px';
   if(demo)$('lanes').insertAdjacentHTML('beforeend','<em>可<br>变</em>');
   $('value').textContent=s.speed<0?'—':Math.round(s.speed*3.6);
   $('secondary').textContent=demo?'25~40':s.sky||s.phase;
@@ -286,7 +303,7 @@ function setState(s) {
   const delta=s.progress-distance;
   const gap=changed?0:s.time-state.time;
   const theme=[s.night,s.sky,s.phase,s.festival].join('/');
-  if(changed||themeKey!==theme||state.lanes.length!==s.lanes.length||s.junction!==state.junction)chunk=null;
+  if(changed||themeKey!==theme||state.lanes.join()!==s.lanes.join()||s.junction!==state.junction)chunk=null;
   if(changed || chunk===null || s.base!==state.base)path=streetPath(s.points);
   if(themeKey!==theme) {applyTheme(s);themeKey=theme}
   state=s;

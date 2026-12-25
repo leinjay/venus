@@ -35,4 +35,18 @@ function cityDemo() {
   }
   return points;
 }
-if (typeof module !== 'undefined') module.exports = {streetPath,cityDemo};
+// Shift the schematic road around the route, keeping the car on its measured
+// path. The indicated lane is a turn option, never a GPS lane measurement.
+function approachLayout(lanes,junction) {
+  const half=lanes.length*1.72;
+  const center=i=>-half+(i+.5)*3.44;
+  const options=lanes.map((lane,i)=>lane.startsWith('*')?center(i):null).filter(v=>v!==null);
+  const selected=options.sort((a,b)=>Math.abs(a)-Math.abs(b))[0]??0;
+  function offset(d) {
+    const away=Math.max(0,Math.abs(d-(junction-25))-25);
+    const t=Math.max(0,1-away/Math.max(25,Math.abs(selected)*6));
+    return -selected*t*t*(3-2*t);
+  }
+  return {half,center,offset};
+}
+if (typeof module !== 'undefined') module.exports = {streetPath,cityDemo,approachLayout};

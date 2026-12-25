@@ -14,7 +14,14 @@
 | 拾音 | 录音、补录音轨、标题、笔记、转写、说话人、分析归档、会议成果和生成的 PDF 或 Word 文档 |
 | 视角 | 从受保护的期刊接口读取，按账号缓存列表、已打开的详情和站内封面 |
 
-临时编辑草稿、Watch 通信回执、转写队列、处理日志、模型和 API 凭据留在设备上。
+临时编辑草稿、Watch 通信回执、转写队列、处理日志和设备凭据不参与资料同步。
+
+## 一键配置模型
+
+登录后打开「设置 → 一键配置 GPT 和阿里云」。已有本机密钥时先确认更新。按钮不会更改默认模型选择。更新服务器配置后可再次点击，刷新手机上的阿里云密钥和 GPT 模型列表。
+
+- 阿里云百炼使用 `config/nginx-manager/alicloud.json` 中的 `apiKey`。所有已登录账号都可通过 `POST /oauth2/account/model-keys` 领取。Manager 校验登录会话、来源、账号和 CSRF 令牌，使用设备本次请求生成的公钥加密下发配置。Venus 将阿里云密钥写入设备钥匙串，直连百炼完成对话、搜索和转写。退出后仍保留该密钥，可在「设置 → 阿里云」移除。停用账号无法撤回已下发的密钥，需要撤销时请在百炼轮换。
+- GPT 使用 `config/nginx-manager/openai.json` 中的模型配置和服务端密钥。设备只接收可用模型名称。对话、测试和搜索经 `/oauth2/venus-gpt/v1/chat/completions` 或 `/oauth2/venus-gpt/v1/responses` 交给 Manager。请求体最大 16 MiB。Manager 按账号统计调用，只接受配置列表内的模型。退出登录后需重新登录才能使用代调。既有个人 GPT 密钥和代理订阅保留，可在「设置 → GPT」切换回个人配置。
 
 ## 一致性与恢复
 
@@ -29,7 +36,7 @@ Windows 部署目录为 `D:\software\venus-remotes`。现有 Nginx Manager 在 `
 从 Venus 仓库根目录执行以下命令可验证模块，或将它安装到兼容的 Venus Remotes 目录。安装器会检查插入位置，重复运行不会重复插入。它不重启服务。
 
 ```powershell
-node --test remote/manager/venus-sync.test.mjs
+node --test remote/manager/*.test.mjs
 node remote/manager/install.mjs D:\software\venus-remotes
 ```
 
@@ -42,3 +49,4 @@ node remote/manager/install.mjs D:\software\venus-remotes
 3. 联网登录并确认账号。用另一台设备登录同一账号，确认能打开同步的任务、原音和文档。
 4. 两端离线分别编辑同一任务，再依次联网，确认版本收敛且冲突副本可导出。测试永久删除后旧设备重新联网不会复活记录。
 5. 在传输大录音期间切换网络，确认恢复后能完整播放。打开视角正文，再离线阅读缓存。退出登录后检查同步停止。
+6. 使用普通账号登录并一键配置，检查 GPT 显示 Manager 调用，阿里云显示密钥已保存。退出后验证 GPT 代调需要登录，阿里云本机配置仍在。

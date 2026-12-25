@@ -27,7 +27,9 @@ struct GPTSettingsView: View {
                         Text("GPT 请求由 Manager 转发，OpenAI 密钥保留在服务器。本机无需配置代理。")
                     }
                     GPTParametersSection()
-                    GPTUsageSection()
+                    Section("用量") {
+                        LabeledContent("本机累计 Token", value: registry.gptUsage.total.formatted())
+                    }
                 }
             } else {
                 personalSettings

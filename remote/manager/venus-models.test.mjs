@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createDecipheriv, createECDH, hkdfSync, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { modelKeyEnvelope } from './venus-model-keys.ts';
+import { relayGPT } from './venus-gpt.ts';
+
+const owner = 'U000042', model = 'gpt-5.4-mini';
+
+test('setup binds the device and account, sends only Aliyun and model IDs', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'venus-keys-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const aliyun = randomUUID(), csrf = randomUUID();
+    const device = createECDH('prime256v1');
+    const fields = new URLSearchParams({ device: device.generateKeys().toString('base64url'), csrf, accountId: owner });
+    const run = () => modelKeyEnvelope(dir, owner, csrf, fields, [model]);
+    assert.equal(run().status, 503);
+    writeFileSync(join(dir, 'alicloud.json'), '\uFEFF{"apiKey":"' + aliyun + '",\r\n}');
+    const reply = run();
+    assert.equal(reply.status, 200);
+    assert(!JSON.stringify(reply).includes(aliyun));
+    const shared = device.computeSecret(Buffer.from(reply.body.publicKey, 'base64'));
+    const info = Buffer.from('venus-model-keys-v1/' + owner);
+    const key = hkdfSync('sha256', shared, Buffer.from(csrf), info, 32);
+    const box = Buffer.from(reply.body.box, 'base64');
+    const decoder = createDecipheriv('aes-256-gcm', Buffer.from(key), box.subarray(0, 12));
+    decoder.setAuthTag(box.subarray(-16));
+    decoder.setAAD(info);
+    const clear = Buffer.concat([decoder.update(box.subarray(12, -16)), decoder.final()]);
+    assert.deepEqual(JSON.parse(clear.toString()), { aliyun, models: [model] });
+    assert.equal(modelKeyEnvelope(dir, 'U000099', csrf, fields, [model]).status, 403);
+    assert.equal(modelKeyEnvelope(dir, owner, 'wrong', fields, [model]).status, 403);
+    fields.set('device', 'invalid');
+    assert.equal(run().status, 400);
+});
+
+test('Manager forwards only approved GPT calls, streams replies and attributes token totals', async t => {
+    const apiKey = randomUUID();
+    const calls = [], usage = [];
+    let live = true, reject = false;
+    const provider = async (url, options) => {
+        calls.push({ url, options, body: JSON.parse(options.body) });
+        if (reject) return new Response('sensitive provider error ' + apiKey, { status: 401 });
+        if (options.body.includes('"stream":true')) {
+            return new Response('data: {"response":{"usage":{"total_tokens":21}}}\n\n', {
+                headers: { 'Content-Type': 'text/event-stream', 'X-Private': apiKey },
+            });
+        }
+        return Response.json({ choices: [{message:{content:'ok'}}], usage: { total_tokens: 15 } });
+    };
+    const server = createServer((req, res) => relayGPT(req, res, owner, { apiKey, models: [{ id: model }] },
+        () => live, (_, ok, data, id) => usage.push({ id, ok, tokens: data.usage?.total_tokens }), provider));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const call = (path, data) => fetch('http://127.0.0.1:' + server.address().port + '/oauth2/venus-gpt/v1/' + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: 'private', authorization: 'untrusted' },
+        body: JSON.stringify(data),
+    });
+    const chat = { model, store: false, stream: false, max_completion_tokens: 100,
+        messages: [{ role: 'developer', content: 'instructions' }, { role: 'user', content: 'question' }] };
+    const search = { model, store: false, stream: true, instructions: 'system', reasoning: {effort:'high'},
+        tools: [{type:'web_search'}], input: [{role:'user',content:[{type:'input_text',text:'question'},
+            {type:'input_image',image_url:'data:image/jpeg;base64,QQ=='}]}] };
+    assert.equal((await call('other', chat)).status, 404);
+    assert.equal((await call('chat/completions', {...chat, model:'unknown'})).status, 400);
+    assert.equal((await call('responses', {...search, tools:[{type:'mcp'}]})).status, 400);
+    live = false;
+    assert.equal((await call('chat/completions', chat)).status, 401);
+    assert.equal(calls.length, 0);
+    live = true;
+    const reply = await call('chat/completions', {...chat, url:'https://invalid.example', previous_response_id:'other'});
+    assert.equal((await reply.json()).choices[0].message.content, 'ok');
+    assert.equal(calls[0].url, 'https://api.openai.com/v1/chat/completions');
+    assert.deepEqual(calls[0].body, chat);
+    assert.deepEqual(calls[0].options.headers, { 'Content-Type':'application/json', Authorization:'Bearer ' + apiKey });
+    assert.equal(calls[0].options.redirect, 'error');
+    const stream = await call('responses', search);
+    assert.equal(stream.headers.get('x-private'), null);
+    assert.match(stream.headers.get('content-type'), /event-stream/);
+    assert.match(await stream.text(), /total_tokens/);
+    assert.equal(calls[1].url, 'https://api.openai.com/v1/responses');
+    assert.equal(calls[1].body.tool_choice, 'required');
+    assert.deepEqual(usage, [{id:owner,ok:true,tokens:15},{id:owner,ok:true,tokens:21}]);
+    reject = true;
+    const error = await call('chat/completions', chat);
+    assert.equal(error.status, 502);
+    assert(!(await error.text()).includes(apiKey));
+});

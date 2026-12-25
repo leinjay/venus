@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {streetPath,cityDemo} = require('../../VenusTools/Tools/atlas/Resources/AtlasDrive/route.js');
+const {streetPath,cityDemo,approachLayout} = require('../../VenusTools/Tools/atlas/Resources/AtlasDrive/route.js');
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6, a+' != '+b);
 
 test('northbound guidance extrapolates behind start, then turns east',()=>{
@@ -29,4 +29,17 @@ test('rebasing between local route windows preserves pose and camera bearing',()
 test('short legs and sharp reversals keep finite tangents',()=>{
   const path=streetPath([[0,0,0],[1,0,1],[2,0,0]]);
   for(let d=-60;d<3;d+=.1)assert.ok(Object.values(path.frame(d)).every(Number.isFinite));
+});
+
+test('approach aligns with a marked turn lane and returns to the route',()=>{
+  for(const count of [2,3,6,12]){
+    const marks=Array(count).fill('through');
+    marks[count-1]='*right';
+    const layout=approachLayout(marks,200);
+    near(layout.offset(180)+layout.center(count-1),0);
+    near(layout.offset(20),0);
+    near(layout.offset(340),0);
+    assert.ok(layout.center(count-1)<layout.half);
+  }
+  near(approachLayout([],0).offset(10),0);
 });
