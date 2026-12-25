@@ -169,6 +169,7 @@ struct AtlasRoute: Identifiable, Codable, Equatable {
         var transitStages: [AtlasTransitStage]?
         var source: Source?
         var traffic: [TrafficSection]?
+        var trafficLights: Int?
     }
 
     var id = UUID()
@@ -187,6 +188,10 @@ struct AtlasRoute: Identifiable, Codable, Equatable {
     }
     var distance: Double { legs.compactMap { $0?.distance }.reduce(0, +) }
     var travelTime: TimeInterval { legs.compactMap { $0?.travelTime }.reduce(0, +) }
+    var trafficLights: Int? {
+        let counts = legs.compactMap { $0?.trafficLights }
+        return !counts.isEmpty && counts.count == legs.count ? counts.reduce(0, +) : nil
+    }
     var trafficSections: [Leg.TrafficSection] {
         let legs = legs.compactMap { $0 }
         guard legs.contains(where: { $0.traffic?.contains { $0.status != .unknown } == true }) else { return [] }

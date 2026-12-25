@@ -64,55 +64,67 @@ enum AtlasMaps {
 
     static func route(title: String, mode: AtlasTransit, stops: [AtlasPlace], requireGuidance: Bool = false,
                       startsAtUser: Bool = false) async throws -> AtlasRoute {
+        let results = try await routes(title: title, mode: mode, stops: stops, requireGuidance: requireGuidance,
+                                       startsAtUser: startsAtUser, alternatives: false)
+        guard let first = results.first else { throw AtlasRoutingError.noRoute(mode) }
+        return first
+    }
+
+    static func routes(title: String, mode: AtlasTransit, stops: [AtlasPlace], requireGuidance: Bool,
+                       startsAtUser: Bool, alternatives: Bool) async throws -> [AtlasRoute] {
         let key = mode == .transit ? try AtlasRoutingSettings.key() : (try? AtlasRoutingSettings.key())
         if mode == .transit, requireGuidance, key == nil { throw AtlasRoutingError.transitNeedsKey }
 
-        var legs: [AtlasRoute.Leg?] = []
+        var options: [[AtlasRoute.Leg]] = []
         for (index, pair) in zip(stops, stops.dropFirst()).enumerated() {
             try Task.checkCancellation()
             let (source, destination) = pair
+            let prefersAmap = mode == .driving && key != nil &&
+                UserDefaults.standard.bool(forKey: AtlasRoutingSettings.preferDrivingKey) &&
+                AtlasGCJ02.isWithinBounds(source.coordinate) && AtlasGCJ02.isWithinBounds(destination.coordinate)
+            @MainActor func apple() async throws -> [AtlasRoute.Leg] {
+                try await appleLegs(from: source, to: destination, mode: mode,
+                                    startsAtUser: startsAtUser && index == 0, alternatives: alternatives)
+            }
+            @MainActor func amap() async throws -> [AtlasRoute.Leg] {
+                try Task.checkCancellation()
+                guard let key else { throw mode == .transit ? AtlasRoutingError.transitNeedsKey : .noRoute(mode) }
+                return try await AtlasAmapRoutes.legs(from: source, to: destination, mode: mode, key: key,
+                                                       datum: mainlandDatum ?? .gps, alternatives: alternatives)
+            }
             do {
-                let prefersAmap = mode == .driving && key != nil &&
-                    UserDefaults.standard.bool(forKey: AtlasRoutingSettings.preferDrivingKey) &&
-                    AtlasGCJ02.isWithinBounds(source.coordinate) && AtlasGCJ02.isWithinBounds(destination.coordinate)
-                if prefersAmap, let key {
-                    do {
-                        legs.append(try await AtlasAmapRoutes.leg(from: source, to: destination, mode: mode, key: key,
-                                                                  datum: mainlandDatum ?? .gps))
-                    } catch {
+                if prefersAmap {
+                    do { options.append(try await amap()) }
+                    catch {
                         try Task.checkCancellation()
-                        legs.append(try await appleLeg(from: source, to: destination, mode: mode,
-                                                      startsAtUser: startsAtUser && index == 0))
+                        options.append(try await apple())
                     }
-                } else if mode != .transit, let leg = try? await appleLeg(from: source, to: destination, mode: mode,
-                                                                 startsAtUser: startsAtUser && index == 0) {
-                    legs.append(leg)
-                } else if let key {
-                    try Task.checkCancellation()
-                    let leg = try await AtlasAmapRoutes.leg(from: source, to: destination, mode: mode, key: key,
-                                                           datum: mainlandDatum ?? .gps)
-                    legs.append(leg)
+                } else if mode != .transit, let results = try? await apple() {
+                    options.append(results)
                 } else {
-                    throw mode == .transit ? AtlasRoutingError.transitNeedsKey : .noRoute(mode)
+                    options.append(try await amap())
                 }
             } catch {
                 try Task.checkCancellation()
                 if requireGuidance { throw error }
-                legs.append(nil)
+                options.append([])
             }
         }
         try Task.checkCancellation()
-        let route = AtlasRoute(title: title, mode: mode, stops: stops, legs: legs)
-        if requireGuidance, !route.canGuide { throw AtlasRoutingError.noRoute(mode) }
-        return route
+        return try AtlasRouteGeometry.candidates(options).map { legs in
+            let route = AtlasRoute(title: title, mode: mode, stops: stops, legs: legs)
+            if requireGuidance, !route.canGuide { throw AtlasRoutingError.noRoute(mode) }
+            return route
+        }
     }
 
-    private static func appleLeg(from source: AtlasPlace, to destination: AtlasPlace, mode: AtlasTransit,
-                                 startsAtUser: Bool) async throws -> AtlasRoute.Leg {
+    private static func appleLegs(from source: AtlasPlace, to destination: AtlasPlace, mode: AtlasTransit,
+                                  startsAtUser: Bool, alternatives: Bool) async throws -> [AtlasRoute.Leg] {
         let request = MKDirections.Request()
         request.source = startsAtUser ? .forCurrentLocation() : source.mapItem
         request.destination = destination.mapItem
         request.transportType = mode.transport
+        request.requestsAlternateRoutes = alternatives
         let directions = MKDirections(request: request)
         let response = try await withTaskCancellationHandler {
             try await directions.calculate()
@@ -120,9 +132,18 @@ enum AtlasMaps {
             directions.cancel()
         }
         try Task.checkCancellation()
-        guard let route = response.routes.first(where: { $0.polyline.pointCount > 1 && $0.distance > 0 }) else {
-            throw AtlasRoutingError.noRoute(mode)
+        var results: [AtlasRoute.Leg] = []
+        for route in response.routes where route.polyline.pointCount > 1 && route.distance > 0 {
+            let leg = appleLeg(route)
+            guard !results.contains(where: { $0.points == leg.points }) else { continue }
+            results.append(leg)
+            if !alternatives || results.count == 3 { break }
         }
+        guard !results.isEmpty else { throw AtlasRoutingError.noRoute(mode) }
+        return results
+    }
+
+    private static func appleLeg(_ route: MKRoute) -> AtlasRoute.Leg {
         let line = route.polyline
         let stride = max(1, (line.pointCount + 1999) / 2000)
         var points = Swift.stride(from: 0, to: line.pointCount, by: stride).map {

@@ -30,7 +30,7 @@ struct AtlasLanePanel: View {
                     strip.addLine(to: point(left + 1, h))
                     strip.addLine(to: point(left, h))
                     strip.closeSubpath()
-                    let colors = lane.highlighted ? [highlight, Color(red: 0.08, green: 0.70, blue: 0.85)] :
+                    let colors = lane.highlighted ? [highlight, Color(red: 0.01, green: 0.76, blue: 0.65)] :
                         [road.opacity(0.65), road]
                     context.fill(strip, with: .linearGradient(Gradient(colors: colors),
                                                               startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
@@ -212,7 +212,7 @@ struct AtlasLaneGround: Equatable {
             }
         }
         return [layer([band(-half, half)], UIColor(red: 0.15, green: 0.20, blue: 0.26, alpha: 1)),
-                layer(selected, UIColor(red: 0.02, green: 0.52, blue: 0.83, alpha: 1)),
+                layer(selected, UIColor(red: 0.01, green: 0.65, blue: 0.54, alpha: 1)),
                 layer(stripes, .white.withAlphaComponent(0.92))]
     }
 }

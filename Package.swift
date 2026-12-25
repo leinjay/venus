@@ -8,6 +8,8 @@ let package = Package(
     products: [.library(name: "VenusTaskCore", targets: ["VenusTaskCore"])],
     dependencies: [.package(path: "Vendor/AgentRunKit")],
     targets: [
+        .target(name: "VenusAtlasCore", path: "VenusTools/Tools/atlas/iOS/Core"),
+        .testTarget(name: "VenusAtlasTests", dependencies: ["VenusAtlasCore"], path: "Tests/Atlas"),
         .target(name: "VenusAssistantCore", dependencies: ["AgentRunKit"], path: "VenusTools/Tools/assistant/Core"),
         .testTarget(name: "VenusAssistantTests", dependencies: ["VenusAssistantCore"], path: "Tests/Assistant"),
         .target(name: "VenusChatCore", path: "VenusTools/Shared/Chat/Core"),

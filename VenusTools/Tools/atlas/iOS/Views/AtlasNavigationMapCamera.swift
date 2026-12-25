@@ -1,4 +1,5 @@
 import MapKit
+import SceneKit
 
 @MainActor
 final class AtlasNavigationMapCamera: NSObject {
@@ -7,6 +8,7 @@ final class AtlasNavigationMapCamera: NSObject {
         let distance: Double
         let pitch: CGFloat
         let driving: Bool
+        let skin: AtlasDriveSkin?
         var heading: Double { pitch > 0 ? pose.heading : 0 }
     }
 
@@ -82,7 +84,11 @@ final class AtlasNavigationMapCamera: NSObject {
         let previous = lastFrame
         if let previous, previous.pose.coordinate == frame.pose.coordinate, previous.pose.heading == frame.pose.heading,
            previous.distance == frame.distance, previous.pitch == frame.pitch, previous.driving == frame.driving,
-           self.follows == follows, self.anchor == anchor { lastFrame = frame; return }
+           self.follows == follows, self.anchor == anchor {
+            lastFrame = frame
+            if previous.skin != frame.skin { rotateVehicle(in: map) }
+            return
+        }
         // A new instruction can resize the banner between fixes. Retarget only the camera
         // so the vehicle and its route trim keep advancing on the original GPS interval.
         if let previous, displayLink != nil, previous.pose == frame.pose, self.follows == follows,
@@ -212,15 +218,21 @@ final class AtlasNavigationMapCamera: NSObject {
 
     func rotateVehicle(in map: MKMapView) {
         guard let vehicle, let view = map.view(for: vehicle) else { return }
-        view.transform = CGAffineTransform(rotationAngle: (heading - map.camera.heading) * .pi / 180)
+        let angle = (heading - map.camera.heading).remainder(dividingBy: 360) * .pi / 180
+        if let marker = view as? VehicleView {
+            marker.update(driving: vehicle.driving, skin: follows ? lastFrame?.skin : nil,
+                          angle: angle, pitch: map.camera.pitch)
+        }
     }
 
     func view(for annotation: MKAnnotation, in map: MKMapView) -> MKAnnotationView? {
         guard let vehicle = annotation as? Vehicle else { return nil }
         let id = "atlas-navigation-vehicle"
-        let view = map.dequeueReusableAnnotationView(withIdentifier: id) ?? MKAnnotationView(annotation: annotation, reuseIdentifier: id)
+        let view = (map.dequeueReusableAnnotationView(withIdentifier: id) as? VehicleView) ??
+            VehicleView(annotation: annotation, reuseIdentifier: id)
         view.annotation = annotation
-        view.image = vehicle.driving ? Self.driveArrow : Self.arrow
+        view.update(driving: vehicle.driving, skin: follows ? lastFrame?.skin : nil,
+                    angle: (heading - map.camera.heading) * .pi / 180, pitch: map.camera.pitch)
         view.isEnabled = false
         view.displayPriority = .required
         view.zPriority = .max
@@ -230,6 +242,155 @@ final class AtlasNavigationMapCamera: NSObject {
         view.layer.shadowRadius = vehicle.driving ? 5 : 3
         view.accessibilityLabel = "当前位置"
         return view
+    }
+
+    // MapKit owns geographic projection. Only the small marker uses SceneKit.
+    // Render on changes to pose instead of running a second continuous display loop.
+    private final class VehicleView: MKAnnotationView {
+        private var car: CarView?
+
+        func update(driving: Bool, skin: AtlasDriveSkin?, angle: Double, pitch: CGFloat) {
+            if driving, let skin {
+                if car == nil {
+                    transform = .identity
+                    image = nil
+                    bounds.size = CGSize(width: 82, height: 82)
+                    let model = CarView(frame: bounds)
+                    addSubview(model)
+                    car = model
+                }
+                car?.apply(skin)
+                car?.point(angle: angle, pitch: pitch)
+            } else {
+                if let car {
+                    car.removeFromSuperview()
+                    self.car = nil
+                }
+                let icon = driving ? AtlasNavigationMapCamera.driveArrow : AtlasNavigationMapCamera.arrow
+                if image !== icon { image = icon }
+                transform = CGAffineTransform(rotationAngle: angle)
+            }
+        }
+    }
+
+    private final class CarView: UIView {
+        private let model = SCNNode()
+        private let viewer = SCNView(frame: .zero)
+        private let camera = SCNNode()
+        private let halo = CAGradientLayer()
+        private let ambient = SCNLight()
+        private let sun = SCNLight()
+        private let bodyPaint = SCNMaterial()
+        private let lightBar = SCNMaterial()
+        private var skin: AtlasDriveSkin?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            halo.type = .radial
+            halo.frame = bounds.insetBy(dx: 0, dy: 17).offsetBy(dx: 0, dy: 9)
+            halo.startPoint = CGPoint(x: 0.5, y: 0.5)
+            halo.endPoint = CGPoint(x: 1, y: 1)
+            halo.locations = [0, 0.65, 1]
+            layer.addSublayer(halo)
+
+            let scene = SCNScene()
+            scene.rootNode.addChildNode(model)
+            camera.camera = SCNCamera()
+            camera.camera?.fieldOfView = 33
+            camera.camera?.zNear = 0.1
+            camera.camera?.zFar = 50
+            scene.rootNode.addChildNode(camera)
+            viewer.frame = bounds
+            viewer.backgroundColor = .clear
+            viewer.isOpaque = false
+            viewer.antialiasingMode = .multisampling4X
+            viewer.rendersContinuously = false
+            ambient.type = .ambient
+            sun.type = .directional
+            for light in [ambient, sun] {
+                let node = SCNNode()
+                node.light = light
+                scene.rootNode.addChildNode(node)
+            }
+            viewer.scene = scene
+            viewer.pointOfView = camera
+            addSubview(viewer)
+
+            let glass = UIColor(red: 0.06, green: 0.12, blue: 0.19, alpha: 1)
+            let pearl = UIColor.white
+            func part(_ w: CGFloat, _ h: CGFloat, _ d: CGFloat, at position: SCNVector3,
+                      color: UIColor, radius: CGFloat = 0.03, lit: Bool = false, material: SCNMaterial? = nil) {
+                let geometry = SCNBox(width: w, height: h, length: d, chamferRadius: min(radius, min(w, h, d) / 2))
+                let finish = material ?? SCNMaterial()
+                finish.diffuse.contents = color
+                finish.specular.contents = UIColor.white.withAlphaComponent(0.35)
+                if lit { finish.emission.contents = color }
+                geometry.materials = [finish]
+                let node = SCNNode(geometry: geometry)
+                node.position = position
+                model.addChildNode(node)
+            }
+            part(1.98, 0.76, 4.05, at: SCNVector3(0, 0.66, 0), color: pearl, radius: 0.26, material: bodyPaint)
+            part(1.77, 0.71, 2.58, at: SCNVector3(0, 1.05, 0.21), color: glass, radius: 0.33)
+            part(1.64, 0.12, 1.65, at: SCNVector3(0, 1.37, 0.22), color: pearl, radius: 0.055, material: bodyPaint)
+            part(1.32, 0.05, 1.21, at: SCNVector3(0, 1.43, 0.23), color: glass)
+            part(1.72, 0.16, 0.1, at: SCNVector3(0, 0.74, 2.01), color: glass)
+            part(1.58, 0.05, 0.04, at: SCNVector3(0, 0.75, 2.07), color: .cyan, lit: true, material: lightBar)
+            part(1.74, 0.16, 0.2, at: SCNVector3(0, 0.34, 1.9), color: glass)
+            for x: Float in [-1, 1] {
+                part(0.26, 0.14, 0.25, at: SCNVector3(x, 1.02, -0.68), color: pearl, radius: 0.06, material: bodyPaint)
+                part(0.34, 0.11, 0.06, at: SCNVector3(0.72 * x, 0.75, 2.07), color: .systemRed, lit: true)
+                for z: Float in [-1.26, 1.26] {
+                    let wheel = SCNCylinder(radius: 0.34, height: 0.23)
+                    wheel.firstMaterial?.diffuse.contents = UIColor(white: 0.08, alpha: 1)
+                    let node = SCNNode(geometry: wheel)
+                    node.eulerAngles.z = .pi / 2
+                    node.position = SCNVector3(0.9 * x, 0.34, z)
+                    model.addChildNode(node)
+                }
+            }
+        }
+
+        required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+
+        func apply(_ value: AtlasDriveSkin) {
+            guard skin != value else { return }
+            skin = value
+            let wet = value.sky == .rain || value.sky == .storm
+            let cloudy = wet || value.sky == .overcast || value.sky == .fog || value.sky == .snow
+            let warm = !cloudy && (value.light == .dawn || value.light == .dusk)
+            SCNTransaction.begin()
+            SCNTransaction.animationDuration = UIAccessibility.isReduceMotionEnabled ? 0 : 0.45
+            ambient.intensity = value.isNight ? 450 : cloudy ? 740 : 560
+            ambient.color = value.isNight || wet ? UIColor(red: 0.76, green: 0.86, blue: 1, alpha: 1) : UIColor.white
+            sun.intensity = cloudy ? 360 : value.isNight ? 590 : 850
+            sun.color = warm ? UIColor(red: 1, green: 0.78, blue: 0.56, alpha: 1) : UIColor.white
+            let azimuth: Float = value.light == .dusk ? 0.65 : -0.65
+            viewer.scene?.rootNode.childNodes.first { $0.light === sun }?.eulerAngles = SCNVector3(warm ? -0.48 : -0.92, azimuth, 0)
+            bodyPaint.diffuse.contents = value.carPaint
+            bodyPaint.lightingModel = .blinn
+            bodyPaint.shininess = wet ? 0.85 : 0.38
+            bodyPaint.specular.contents = UIColor.white.withAlphaComponent(wet ? 0.92 : 0.38)
+            lightBar.diffuse.contents = value.glow
+            lightBar.emission.contents = value.glow
+            lightBar.emission.intensity = value.isNight || cloudy ? 1 : 0.45
+            SCNTransaction.commit()
+            halo.colors = [UIColor.black.withAlphaComponent(0.65).cgColor,
+                           value.glow.withAlphaComponent(value.isNight ? 0.60 : 0.36).cgColor,
+                           value.glow.withAlphaComponent(0).cgColor]
+            viewer.setNeedsDisplay()
+        }
+
+        func point(angle: Double, pitch: CGFloat) {
+            let elevation = Float(max(19, min(80, 90 - pitch))) * .pi / 180
+            let yaw = -Float(angle)
+            guard abs(model.eulerAngles.y - yaw) > 0.001 || abs(camera.eulerAngles.x + elevation) > 0.001 else { return }
+            model.eulerAngles.y = yaw
+            camera.position = SCNVector3(0, 0.65 + 9 * sin(elevation), 9 * cos(elevation))
+            camera.eulerAngles.x = -elevation
+            viewer.setNeedsDisplay()
+        }
     }
 
     private static let driveArrow = UIGraphicsImageRenderer(size: CGSize(width: 50, height: 54)).image { _ in

@@ -35,10 +35,12 @@ struct AtlasMapFocus {
 
 struct AtlasMapMarker: Equatable {
     enum Kind: Equatable {
-        case selected, favorite, stop(Int), trailStart, trailEnd
+        case selected, favorite, stop(Int), origin, destination, trailStart, trailEnd
 
         var color: UIColor {
             switch self {
+            case .origin: return .systemBlue
+            case .destination: return .systemRed
             case .selected, .stop: return UIColor(AppTheme.pineDark)
             case .favorite: return UIColor(AppTheme.amber)
             case .trailStart, .trailEnd: return UIColor(AppTheme.terracotta)
@@ -47,6 +49,8 @@ struct AtlasMapMarker: Equatable {
 
         var symbol: String {
             switch self {
+            case .origin: return "location.north.fill"
+            case .destination: return "flag.fill"
             case .selected, .stop: return "mappin"
             case .favorite: return "star.fill"
             case .trailStart: return "figure.walk"
@@ -61,10 +65,13 @@ struct AtlasMapMarker: Equatable {
 
 struct AtlasMapLine: Equatable {
     enum Style: Equatable {
-        case route, transitWalk, context, remaining, remainingWalk, turn, trail
+        case route, transitWalk, context, remaining, remainingWalk, turn, trail, preview, alternative, drive(AtlasDriveSkin)
 
         var color: UIColor {
             switch self {
+            case .preview: UIColor(red: 0.24, green: 0.72, blue: 0.15, alpha: 1)
+            case .alternative: UIColor(red: 0.60, green: 0.85, blue: 0.77, alpha: 1)
+            case .drive(let skin): skin.guide
             case .route: UIColor(AppTheme.pine)
             case .remaining, .remainingWalk: UIColor { traits in
                 traits.userInterfaceStyle == .dark ? UIColor(red: 0.04, green: 0.77, blue: 1, alpha: 1) :
@@ -76,13 +83,39 @@ struct AtlasMapLine: Equatable {
             case .trail: UIColor(AppTheme.terracotta)
             }
         }
-        var width: CGFloat { self == .remaining || self == .remainingWalk ? 8 : 4.5 }
+        var width: CGFloat {
+            switch self {
+            case .preview: 9
+            case .alternative, .remaining, .remainingWalk: 8
+            case .drive: 12
+            default: 4.5
+            }
+        }
+        var border: UIColor {
+            switch self {
+            case .preview: UIColor(red: 0.15, green: 0.38, blue: 0.18, alpha: 0.88)
+            case .alternative: UIColor(red: 0.32, green: 0.57, blue: 0.49, alpha: 0.6)
+            case .drive(let skin): skin.guide.withAlphaComponent(skin.isNight ? 0.33 : 0.22)
+            case .turn: .systemBlue
+            default: .white.withAlphaComponent(0.92)
+            }
+        }
+        var casingWidth: CGFloat {
+            switch self {
+            case .preview: 1.8
+            case .alternative: 1.2
+            case .drive: 19
+            default: 3
+            }
+        }
         var dashed: Bool { self == .transitWalk || self == .remainingWalk }
     }
 
     let points: [AtlasCoordinate]
     var style: Style = .route
     var startOffset: Double = 0
+    var routeID: UUID?
+    var traffic: [AtlasRoute.Leg.TrafficSection] = []
 }
 
 struct AtlasMap: UIViewRepresentable {
@@ -99,6 +132,7 @@ struct AtlasMap: UIViewRepresentable {
     let drivingMap: Bool
     let showsTraffic: Bool
     let laneGround: AtlasLaneGround?
+    let onChooseRoute: (UUID) -> Void
     let onLocation: (CLLocation) -> Void
     let onDrop: (AtlasCoordinate) -> Void
     let onSelect: (AtlasPlace) -> Void
@@ -124,6 +158,7 @@ struct AtlasMap: UIViewRepresentable {
         press.minimumPressDuration = 0.42
         map.addGestureRecognizer(press)
         let gestures: [UIGestureRecognizer] = [
+            UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.chooseRoute(_:))),
             UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.explore(_:))),
             UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.explore(_:))),
             UIRotationGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.explore(_:)))
@@ -138,6 +173,7 @@ struct AtlasMap: UIViewRepresentable {
 
     func updateUIView(_ map: MKMapView, context: Context) {
         let coordinator = context.coordinator
+        let insetsChanged = coordinator.parent.bottomInset != bottomInset || coordinator.parent.topInset != topInset
         coordinator.parent = self
         let margins = UIEdgeInsets(top: 54, left: 14, bottom: bottomInset, right: 14)
         if map.layoutMargins != margins { map.layoutMargins = margins }
@@ -158,6 +194,7 @@ struct AtlasMap: UIViewRepresentable {
                 }
                 map.preferredConfiguration = config
             }
+            map.showsBuildings = true
             map.isPitchEnabled = showsTerrain
         }
         map.isRotateEnabled = showsTerrain || navigationFrame != nil
@@ -180,7 +217,12 @@ struct AtlasMap: UIViewRepresentable {
         coordinator.updateLines(lines, in: map)
         coordinator.updateLaneGround(laneGround, in: map)
         if map.showsUserLocation != showsUserLocation { map.showsUserLocation = showsUserLocation }
-        if coordinator.focusID != focus.id {
+        if navigationFrame == nil, showsUserLocation {
+            map.view(for: map.userLocation)?.alpha = markers.contains { $0.kind == .origin } ? 0 : 1
+        }
+        let refitPreview = insetsChanged && !coordinator.explored && lines.contains { $0.style == .preview }
+        if coordinator.focusID != focus.id || refitPreview {
+            coordinator.explored = false
             let animate = coordinator.focusID != nil && !UIAccessibility.isReduceMotionEnabled
             coordinator.focusID = focus.id
             switch focus.position {
@@ -214,6 +256,8 @@ struct AtlasMap: UIViewRepresentable {
         var cloudOverlay: MKTileOverlay?
         var markers: [AtlasMapMarker] = []
         var focusID: UUID?
+        var explored = false
+        private var chevrons: Chevrons?
         private var lines: [AtlasMapLine] = []
         private var lineOverlays: [[MKOverlay]] = []
         private var laneGround: AtlasLaneGround?
@@ -232,8 +276,67 @@ struct AtlasMap: UIViewRepresentable {
             if point.isValid { parent.onDrop(point) }
         }
 
+        // Preview is north-up and flat. Use the visible map rect for a single affine
+        // projection instead of asking MKMapView to convert thousands of vertices.
+        private struct Projection {
+            let center: MKMapPoint
+            let scale: Double
+            let bounds: CGRect
+
+            @MainActor init?(_ map: MKMapView) {
+                let rect = map.visibleMapRect
+                guard map.bounds.width > 0, rect.width > 0, rect.width.isFinite else { return nil }
+                center = MKMapPoint(x: rect.midX, y: rect.midY)
+                scale = Double(map.bounds.width) / rect.width
+                bounds = map.bounds
+            }
+
+            func screen(_ coordinate: AtlasCoordinate) -> CGPoint {
+                let p = MKMapPoint(coordinate.value)
+                let x = (p.x - center.x).remainder(dividingBy: MKMapRect.world.width)
+                return CGPoint(x: bounds.midX + x * scale, y: bounds.midY + (p.y - center.y) * scale)
+            }
+
+            func world(_ point: CGPoint) -> MKMapPoint {
+                MKMapPoint(x: center.x + (point.x - bounds.midX) / scale,
+                           y: center.y + (point.y - bounds.midY) / scale)
+            }
+        }
+
+        @objc func chooseRoute(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let map = gesture.view as? MKMapView,
+                  lines.contains(where: { $0.style == .alternative }), let projection = Projection(map) else { return }
+            let point = gesture.location(in: map)
+            var closest: UUID?
+            var distance: CGFloat = 18
+            // Selected route is drawn last and wins exact ties on shared segments.
+            for line in lines.reversed() where line.routeID != nil {
+                let d = AtlasRouteGeometry.distance(from: point, to: line.points.map(projection.screen))
+                if d < distance { closest = line.routeID; distance = d }
+            }
+            if let closest { parent.onChooseRoute(closest) }
+        }
+
+        private func updateChevrons(in map: MKMapView) {
+            if let chevrons { map.removeOverlay(chevrons); self.chevrons = nil }
+            guard lines.contains(where: { $0.style == .preview }), let projection = Projection(map) else { return }
+            var marks: [MKPolyline] = []
+            for line in lines where line.style == .preview {
+                let points = line.points.map(projection.screen)
+                for mark in AtlasRouteGeometry.chevrons(on: points, visible: map.bounds.insetBy(dx: -12, dy: -12)) {
+                    let vertices = mark.map(projection.world)
+                    marks.append(MKPolyline(points: vertices, count: vertices.count))
+                }
+            }
+            guard !marks.isEmpty else { return }
+            let overlay = Chevrons(marks)
+            chevrons = overlay
+            map.addOverlay(overlay, level: .aboveRoads)
+        }
+
         @objc func explore(_ gesture: UIGestureRecognizer) {
             if gesture.state == .began, let map = gesture.view as? MKMapView {
+                explored = true
                 navigationCamera.releaseCamera()
                 if map.userTrackingMode != .none { map.setUserTrackingMode(.none, animated: false) }
                 parent.onGesture()
@@ -245,6 +348,7 @@ struct AtlasMap: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             guard parent.navigationFrame == nil else { return }
+            updateChevrons(in: mapView)
             let center = AtlasCoordinate(mapView.centerCoordinate)
             Task { @MainActor [weak self] in
                 if center.isValid { self?.parent.onMove(center) }
@@ -260,11 +364,12 @@ struct AtlasMap: UIViewRepresentable {
             view.glyphTintColor = .white
             view.titleVisibility = .hidden
             view.subtitleVisibility = .hidden
-            view.displayPriority = kind == .selected ? .required : .defaultHigh
+            view.displayPriority = (kind == .selected || kind == .origin || kind == .destination) ? .required : .defaultHigh
             view.canShowCallout = false
             view.glyphText = nil
             view.glyphImage = nil
             if case .stop(let number) = kind { view.glyphText = String(number) }
+            else if kind == .destination { view.glyphText = "终" }
             else { view.glyphImage = UIImage(systemName: kind.symbol) }
             view.accessibilityLabel = annotation.title
             return view
@@ -272,7 +377,7 @@ struct AtlasMap: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
             for view in views where view.annotation is MKUserLocation {
-                view.alpha = parent.navigationFrame == nil ? 1 : 0
+                view.alpha = parent.navigationFrame == nil && !markers.contains(where: { $0.kind == .origin }) ? 1 : 0
             }
             navigationCamera.rotateVehicle(in: mapView)
         }
@@ -306,11 +411,27 @@ struct AtlasMap: UIViewRepresentable {
                 renderer.lineJoin = .round
                 return renderer
             }
+            if let arrows = overlay as? Chevrons {
+                let renderer = MKMultiPolylineRenderer(multiPolyline: arrows)
+                renderer.strokeColor = .white
+                renderer.lineWidth = 2.1
+                renderer.lineJoin = .miter
+                renderer.lineCap = .butt
+                return renderer
+            }
             if let line = overlay as? Line {
-                let renderer = MKPolylineRenderer(polyline: line)
-                let border: UIColor = line.style == .turn ? .systemBlue : .white.withAlphaComponent(0.92)
-                renderer.strokeColor = line.casing ? border : line.style.color
-                renderer.lineWidth = line.style.width + (line.casing ? 3 : 0)
+                let renderer: MKPolylineRenderer
+                let stops = AtlasRouteGeometry.colorStops(line.traffic.map(\.distance))
+                if !stops.isEmpty {
+                    let gradient = MKGradientPolylineRenderer(polyline: line)
+                    gradient.setColors(stops.map { line.traffic[$0.index].status.routeColor },
+                                       locations: stops.map(\.position))
+                    renderer = gradient
+                } else {
+                    renderer = MKPolylineRenderer(polyline: line)
+                    renderer.strokeColor = line.casing ? line.style.border : line.style.color
+                }
+                renderer.lineWidth = line.style.width + (line.casing ? line.style.casingWidth : 0)
                 renderer.strokeStart = line.strokeStart
                 if line.style.dashed { renderer.lineDashPattern = [4, 9] }
                 renderer.lineCap = .round
@@ -323,7 +444,9 @@ struct AtlasMap: UIViewRepresentable {
         func updateLines(_ newLines: [AtlasMapLine], in map: MKMapView) {
             guard lines != newLines else { return }
             // Keep the route on screen between GPS fixes. MapKit can trim a polyline in place.
-            let unchanged = zip(lines, newLines).prefix { $0.style == $1.style && $0.points == $1.points }.count
+            let unchanged = zip(lines, newLines).prefix {
+                $0.style == $1.style && $0.routeID == $1.routeID && $0.traffic == $1.traffic && $0.points == $1.points
+            }.count
             var nextTrims: [(line: Line, from: CGFloat, to: CGFloat)] = []
             for index in 0..<unchanged where lines[index].startOffset != newLines[index].startOffset {
                 for case let line as Line in lineOverlays[index] {
@@ -331,6 +454,11 @@ struct AtlasMap: UIViewRepresentable {
                 }
             }
             if !nextTrims.isEmpty { trims = nextTrims }
+            else if unchanged < lines.count {
+                trims.removeAll { trim in
+                    !lineOverlays.prefix(unchanged).contains { group in group.contains { $0 === trim.line } }
+                }
+            }
             map.removeOverlays(lineOverlays.dropFirst(unchanged).flatMap { $0 })
             lineOverlays = Array(lineOverlays.prefix(unchanged))
             lines = newLines
@@ -341,6 +469,7 @@ struct AtlasMap: UIViewRepresentable {
                     let overlay = Line(coordinates: coordinates, count: coordinates.count)
                     overlay.style = line.style
                     overlay.casing = casing
+                    if !casing { overlay.traffic = line.traffic }
                     overlay.strokeStart = overlay.fraction(at: line.startOffset)
                     return overlay
                 }
@@ -348,10 +477,12 @@ struct AtlasMap: UIViewRepresentable {
                 if let ground = pavement.first {
                     for overlay in overlays { map.insertOverlay(overlay, below: ground) }
                 } else {
-                    map.addOverlays(overlays, level: .aboveLabels)
+                    // Preserve street names over the route in the flat planning view.
+                    map.addOverlays(overlays, level: line.routeID == nil ? .aboveLabels : .aboveRoads)
                 }
                 lineOverlays.append(overlays)
             }
+            if chevrons != nil || lines.contains(where: { $0.style == .preview }) { updateChevrons(in: map) }
         }
 
         func updateLaneGround(_ ground: AtlasLaneGround?, in map: MKMapView) {
@@ -385,10 +516,11 @@ struct AtlasMap: UIViewRepresentable {
                 let wrapped = first.x + (point.x - first.x).remainder(dividingBy: worldWidth)
                 return rect.union(MKMapRect(x: wrapped, y: point.y, width: 1, height: 1))
             }
-            let minSpan = MKMapPointsPerMeterAtLatitude(first.coordinate.latitude) * 400
+            let minSpan = MKMapPointsPerMeterAtLatitude(first.coordinate.latitude) * (lines.contains { $0.style == .preview } ? 110 : 400)
             let expanded = rect.insetBy(dx: -max(0, minSpan - rect.width) / 2, dy: -max(0, minSpan - rect.height) / 2)
             let bottom = min(max(62, parent.bottomInset + 18), max(62, map.bounds.height * 0.4))
-            let top = min(max(80, parent.topInset + 8), max(80, map.bounds.height * 0.4))
+            let markerInset: CGFloat = markers.contains { $0.kind == .destination } ? 48 : 8
+            let top = min(max(80, parent.topInset + markerInset), max(80, map.bounds.height * 0.4))
             map.setVisibleMapRect(expanded, edgePadding: UIEdgeInsets(top: top, left: 46, bottom: bottom, right: 54), animated: animated)
         }
     }
@@ -400,7 +532,10 @@ struct AtlasMap: UIViewRepresentable {
         init(_ marker: AtlasMapMarker) { self.marker = marker }
     }
 
+    private final class Chevrons: MKMultiPolyline {}
+
     private final class Line: MKPolyline {
+        var traffic: [AtlasRoute.Leg.TrafficSection] = []
         var style = AtlasMapLine.Style.route
         var casing = false
         var strokeStart: CGFloat = 0

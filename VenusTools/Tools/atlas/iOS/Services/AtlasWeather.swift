@@ -53,13 +53,15 @@ struct AtlasWeather: Decodable {
         let low: Double?
         let high: Double?
         let rainChance: Double?
+        var sunrise: String?
+        var sunset: String?
     }
 
     struct Daily: Decodable {
         let days: [Day]
 
         private enum CodingKeys: String, CodingKey {
-            case time
+            case time, sunrise, sunset
             case low = "temperature_2m_min"
             case high = "temperature_2m_max"
             case code = "weather_code"
@@ -75,13 +77,17 @@ struct AtlasWeather: Decodable {
             let highs = try values.decodeIfPresent([Double?].self, forKey: .high) ?? []
             let codes = try values.decodeIfPresent([Int?].self, forKey: .code) ?? []
             let rain = try values.decodeIfPresent([Double?].self, forKey: .rainChance) ?? []
+            let rises = try values.decodeIfPresent([String?].self, forKey: .sunrise) ?? []
+            let sets = try values.decodeIfPresent([String?].self, forKey: .sunset) ?? []
             days = time.enumerated().compactMap { index, day in
                 let low = lows.indices.contains(index) ? lows[index] : nil
                 let high = highs.indices.contains(index) ? highs[index] : nil
                 let chance = rain.indices.contains(index) ? rain[index] : nil
                 let code = codes.indices.contains(index) ? codes[index] : nil
                 guard low != nil || high != nil || chance != nil || code != nil else { return nil }
-                return Day(id: day, condition: .init(code: code), low: low, high: high, rainChance: chance)
+                return Day(id: day, condition: .init(code: code), low: low, high: high, rainChance: chance,
+                           sunrise: rises.indices.contains(index) ? rises[index] : nil,
+                           sunset: sets.indices.contains(index) ? sets[index] : nil)
             }
         }
     }
@@ -89,9 +95,10 @@ struct AtlasWeather: Decodable {
     let current: Current
     let daily: Daily?
     let elevation: Double?
+    var timezone: String?
     private(set) var source = Source.openMeteo
 
-    private enum CodingKeys: String, CodingKey { case current, daily, elevation }
+    private enum CodingKeys: String, CodingKey { case current, daily, elevation, timezone }
 
     var localTime: String { current.time.replacingOccurrences(of: "T", with: " ") }
 
@@ -142,7 +149,7 @@ struct AtlasWeather: Decodable {
             .init(name: "latitude", value: coordinateParameter(point.latitude)),
             .init(name: "longitude", value: coordinateParameter(point.longitude)),
             .init(name: "current", value: "temperature_2m,is_day,weather_code,cloud_cover,surface_pressure,pressure_msl,wind_speed_10m,relative_humidity_2m"),
-            .init(name: "daily", value: "temperature_2m_min,temperature_2m_max,weather_code,precipitation_probability_max"),
+            .init(name: "daily", value: "temperature_2m_min,temperature_2m_max,weather_code,precipitation_probability_max,sunrise,sunset"),
             .init(name: "timezone", value: "auto"),
             .init(name: "forecast_days", value: "4"),
             .init(name: "cell_selection", value: "nearest")
@@ -257,7 +264,11 @@ struct AtlasWeather: Decodable {
             guard let sample = samples.first, sample.time.count >= 16 else { throw FetchError.invalidData }
             let metrics = sample.data.instant.details
             let current = Current(time: String(sample.time.prefix(16)), temperature2m: metrics.airTemperature,
-                                  isDay: sample.data.symbol?.hasSuffix("_night") == true ? 0 : 1,
+                                  isDay: sample.data.symbol.flatMap { symbol in
+                                      if symbol.hasSuffix("_night") { return 0 }
+                                      if symbol.hasSuffix("_day") { return 1 }
+                                      return nil
+                                  },
                                   weatherCode: sample.code, cloudCover: metrics.cloudAreaFraction,
                                   surfacePressure: nil, pressureMsl: metrics.airPressureAtSeaLevel,
                                   windSpeed10m: metrics.windSpeed.map { $0 * 3.6 }, relativeHumidity2m: metrics.relativeHumidity)
@@ -276,6 +287,41 @@ struct AtlasWeather: Decodable {
     static func number(_ value: Double?, unit: String, precision: Int = 0) -> String {
         guard let value else { return "—" }
         return value.formatted(.number.precision(.fractionLength(precision))) + unit
+    }
+}
+
+// Navigation samples are kept separate from weather for the selected destination.
+struct AtlasDriveObservation {
+    let point: AtlasCoordinate
+    let received: Date
+    let source: AtlasWeather.Source
+    let forecast: AtlasDriveSkin.Forecast
+
+    init(point: AtlasCoordinate, weather: AtlasWeather, received: Date) {
+        self.point = point
+        self.received = received
+        source = weather.source
+        let zone = weather.timezone.flatMap { TimeZone(identifier: $0) } ?? .current
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.calendar = Calendar(identifier: .gregorian)
+        parser.timeZone = zone
+        parser.dateFormat = "yyyy-MM-dd"
+        let today = parser.string(from: received)
+        let day = weather.daily?.days.first { $0.id == today }
+        parser.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        forecast = .init(zone: zone, sunrise: day?.sunrise.flatMap { parser.date(from: $0) },
+                         sunset: day?.sunset.flatMap { parser.date(from: $0) },
+                         isDay: weather.current.isDay.map { $0 == 1 }, code: weather.current.weatherCode)
+    }
+
+    func isFresh(at date: Date, near location: AtlasCoordinate) -> Bool {
+        (0..<600).contains(date.timeIntervalSince(received)) && point.distance(to: location) < 8_000
+    }
+
+    func usable(at date: Date, near location: AtlasCoordinate?) -> Bool {
+        guard (0..<1200).contains(date.timeIntervalSince(received)), let location else { return false }
+        return point.distance(to: location) < 16_000
     }
 }
 

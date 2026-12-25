@@ -69,8 +69,8 @@ enum AtlasAmapRoutes {
         return url.url
     }
 
-    static func leg(from: AtlasPlace, to: AtlasPlace, mode: AtlasTransit, key: String,
-                    datum: AtlasMapDatum = .gps) async throws -> AtlasRoute.Leg {
+    static func legs(from: AtlasPlace, to: AtlasPlace, mode: AtlasTransit, key: String,
+                    datum: AtlasMapDatum, alternatives: Bool) async throws -> [AtlasRoute.Leg] {
         let requestedPoints = [from.coordinate, to.coordinate]
         guard requestedPoints.allSatisfy({ $0.isValid && AtlasGCJ02.isWithinBounds($0) }) else {
             throw Failure.unsupportedArea
@@ -105,7 +105,7 @@ enum AtlasAmapRoutes {
             // The v3 schema documents the transfer, stop and railway details consumed here.
             let response = try await request("/v3/direction/transit/integrated", fields: fields, key: key)
             try Task.checkCancellation()
-            return try transit(response, datum: geometry)
+            return [try transit(response, datum: geometry)]
         }
 
         guard let geometry else { throw Failure.unalignedGeometry }
@@ -116,10 +116,11 @@ enum AtlasAmapRoutes {
         case .cycling: endpoint = "bicycling"
         case .transit: throw Failure.noRoute
         }
+        if mode == .driving && alternatives { fields.append(.init(name: "strategy", value: "32")) }
         fields.append(.init(name: "show_fields", value: mode == .driving ? "cost,polyline,navi,tmcs" : "cost,polyline,navi"))
         let response = try await request("/v5/direction/" + endpoint, fields: fields, key: key)
         try Task.checkCancellation()
-        return try road(response, from: from.coordinate, to: to.coordinate, driving: mode == .driving, datum: geometry)
+        return try roads(response, alternatives: alternatives, from: from.coordinate, to: to.coordinate, driving: mode == .driving, datum: geometry)
     }
 
     private static func cityCode(at point: AtlasCoordinate, key: String) async throws -> String {
@@ -191,7 +192,9 @@ enum AtlasAmapRoutes {
         return value
     }
 
-    private static func road(_ response: Object, from: AtlasCoordinate, to: AtlasCoordinate, driving: Bool, datum: AtlasMapDatum) throws -> AtlasRoute.Leg {
+    private static func roads(_ response: Object, alternatives: Bool, from: AtlasCoordinate, to: AtlasCoordinate,
+                              driving: Bool, datum: AtlasMapDatum) throws -> [AtlasRoute.Leg] {
+        var result: [AtlasRoute.Leg] = []
         for path in objects(object(response["route"])["paths"]) {
             let steps = objects(path["steps"])
             let geometry = routeSteps(steps, datum: datum, driving: driving)
@@ -199,10 +202,16 @@ enum AtlasAmapRoutes {
                   start.distance(to: from) <= 230, end.distance(to: to) <= 230,
                   let distance = number(path["distance"]), distance > 0,
                   let duration = number(object(path["cost"])["duration"]) ?? number(path["duration"]), duration > 0 else { continue }
-            return AtlasRoute.Leg(points: geometry.points, distance: distance, travelTime: duration,
-                                  maneuvers: geometry.maneuvers, source: .amap, traffic: driving ? traffic(in: steps) : nil)
+            guard !result.contains(where: { $0.points == geometry.points }) else { continue }
+            let count = text(object(path["cost"])["traffic_lights"]) ?? text(path["traffic_lights"])
+            let lights = count.flatMap { Int($0) }.flatMap { (0...100_000).contains($0) ? $0 : nil }
+            result.append(.init(points: geometry.points, distance: distance, travelTime: duration,
+                                maneuvers: geometry.maneuvers, source: .amap, traffic: driving ? traffic(in: steps) : nil,
+                                trafficLights: driving ? lights : nil))
+            if !alternatives || result.count == 3 { break }
         }
-        throw Failure.noRoute
+        guard !result.isEmpty else { throw Failure.noRoute }
+        return result
     }
 
     private static func transit(_ response: Object, datum: AtlasMapDatum?) throws -> AtlasRoute.Leg {

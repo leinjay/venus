@@ -18,6 +18,9 @@
 		C65000000000000000000012 /* AtlasMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65000000000000000000002 /* AtlasMap.swift */; };
 		C65600000000000000000002 /* AtlasNavigationMapCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000001 /* AtlasNavigationMapCamera.swift */; };
 		C65600000000000000000006 /* AtlasNavigationLanes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000005 /* AtlasNavigationLanes.swift */; };
+		C6560000000000000000000A /* AtlasRouteGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000009 /* AtlasRouteGeometry.swift */; };
+		C6560000000000000000000C /* AtlasDriveSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6560000000000000000000B /* AtlasDriveSkin.swift */; };
+		C6560000000000000000000E /* AtlasDriveSkinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6560000000000000000000D /* AtlasDriveSkinView.swift */; };
 		C65600000000000000000004 /* AtlasLaneGuidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000003 /* AtlasLaneGuidance.swift */; };
 		C65000000000000000000013 /* AtlasLibrarySheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65000000000000000000003 /* AtlasLibrarySheets.swift */; };
 		C65000000000000000000014 /* AtlasPlannerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65000000000000000000004 /* AtlasPlannerSheet.swift */; };
@@ -233,6 +236,9 @@
 		C65600000000000000000001 /* AtlasNavigationMapCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasNavigationMapCamera.swift; path = iOS/Views/AtlasNavigationMapCamera.swift; sourceTree = "<group>"; };
 		C65600000000000000000007 /* AtlasLanes.sqlite */ = {isa = PBXFileReference; lastKnownFileType = file; name = AtlasLanes.sqlite; path = Resources/AtlasLanes.sqlite; sourceTree = "<group>"; };
 		C65600000000000000000005 /* AtlasNavigationLanes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasNavigationLanes.swift; path = iOS/Views/AtlasNavigationLanes.swift; sourceTree = "<group>"; };
+		C65600000000000000000009 /* AtlasRouteGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasRouteGeometry.swift; path = iOS/Core/AtlasRouteGeometry.swift; sourceTree = "<group>"; };
+		C6560000000000000000000B /* AtlasDriveSkin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasDriveSkin.swift; path = iOS/Core/AtlasDriveSkin.swift; sourceTree = "<group>"; };
+		C6560000000000000000000D /* AtlasDriveSkinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasDriveSkinView.swift; path = iOS/Views/AtlasDriveSkinView.swift; sourceTree = "<group>"; };
 		C65600000000000000000003 /* AtlasLaneGuidance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasLaneGuidance.swift; path = iOS/Services/AtlasLaneGuidance.swift; sourceTree = "<group>"; };
 		C65000000000000000000003 /* AtlasLibrarySheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasLibrarySheets.swift; path = iOS/Views/AtlasLibrarySheets.swift; sourceTree = "<group>"; };
 		C65000000000000000000004 /* AtlasPlannerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasPlannerSheet.swift; path = iOS/Views/AtlasPlannerSheet.swift; sourceTree = "<group>"; };
@@ -413,6 +419,9 @@
 				C65600000000000000000001 /* AtlasNavigationMapCamera.swift */,
 				C65600000000000000000007 /* AtlasLanes.sqlite */,
 				C65600000000000000000005 /* AtlasNavigationLanes.swift */,
+				C65600000000000000000009 /* AtlasRouteGeometry.swift */,
+				C6560000000000000000000B /* AtlasDriveSkin.swift */,
+				C6560000000000000000000D /* AtlasDriveSkinView.swift */,
 				C65600000000000000000003 /* AtlasLaneGuidance.swift */,
 				C65000000000000000000003 /* AtlasLibrarySheets.swift */,
 				C65000000000000000000004 /* AtlasPlannerSheet.swift */,
@@ -1316,6 +1325,9 @@
 				C65000000000000000000012 /* AtlasMap.swift in Sources */,
 				C65600000000000000000002 /* AtlasNavigationMapCamera.swift in Sources */,
 				C65600000000000000000006 /* AtlasNavigationLanes.swift in Sources */,
+				C6560000000000000000000A /* AtlasRouteGeometry.swift in Sources */,
+				C6560000000000000000000C /* AtlasDriveSkin.swift in Sources */,
+				C6560000000000000000000E /* AtlasDriveSkinView.swift in Sources */,
 				C65600000000000000000004 /* AtlasLaneGuidance.swift in Sources */,
 				C65000000000000000000013 /* AtlasLibrarySheets.swift in Sources */,
 				C65000000000000000000014 /* AtlasPlannerSheet.swift in Sources */,

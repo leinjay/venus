@@ -29,7 +29,7 @@ struct AtlasView: View {
     }
 
     private enum Preview {
-        case ready(AtlasRoute), nearby, failed(String, needsKey: Bool)
+        case ready([AtlasRoute]), nearby, failed(String, needsKey: Bool)
     }
 
     private enum NavigationCamera { case following, overview, exploring }
@@ -66,17 +66,25 @@ struct AtlasView: View {
     @State private var origin: AtlasCoordinate?
     @State private var mode = AtlasTransit.driving
     @State private var preview: Preview?
+    @State private var selectedRouteID: UUID?
     @State private var previewRequest: DirectionsRequest?
     @State private var navigationCamera = NavigationCamera.following
     @State private var showCamera = false
     @AppStorage("atlas.navigation.3d") private var use3D = true
-    @AppStorage("atlas.navigation.nightDrive") private var nightDrive = true
+    @AppStorage("atlas.navigation.lighting") private var lighting = AtlasDriveSkin.Mode.automatic
+    @AppStorage("atlas.navigation.weatherSkin") private var weatherSkin = true
+    @AppStorage("atlas.navigation.festivals") private var festivalSkin = true
+    @State private var automaticSkin = AtlasDriveSkin.resolve(at: .now)
+    @State private var observation: AtlasDriveObservation?
+    @State private var lastWeatherAttempt: Date?
+    @State private var driveWeatherSource: AtlasWeather.Source?
     @AppStorage(AtlasRoutingSettings.lanesKey) private var showsLanes = true
     @State private var laneMatch: (AtlasLaneGuidance.Query, AtlasLaneDiagram)?
     @State private var dockHeight: CGFloat = 0
     @State private var bannerHeight: CGFloat = 90
     @State private var confirmingExit = false
     @State private var canOpenAmap = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ScaledMetric(relativeTo: .title) private var turnIconSize = 43.0
 
     private var currentWeather: AtlasWeather? { weatherAt == place.coordinate ? weather : nil }
@@ -100,18 +108,33 @@ struct AtlasView: View {
         if let previewRequest, previewRequest == directionsRequest { return preview }
         return nil
     }
+    private enum SkinUpdates { case disabled, clock, localWeather }
+    private var skinUpdates: SkinUpdates {
+        guard isActive, use3D, guidance.route?.mode == .driving, !guidance.arrived, !showCamera else { return .disabled }
+        return weatherSkin && store.isNavigating && store.navigationFix != nil ? .localWeather : .clock
+    }
+    private var driveSkin: AtlasDriveSkin {
+        automaticSkin.applying(mode: lighting, weather: weatherSkin, festivals: festivalSkin)
+    }
     private var driveScheme: ColorScheme? {
         guard isSelected, guidance.route?.mode == .driving, use3D, !showCamera else { return nil }
-        return nightDrive ? .dark : .light
+        return driveSkin.isNight ? .dark : .light
     }
     private var laneQuery: AtlasLaneGuidance.Query? {
         guard showsLanes, isActive, navigationCamera == .following, !showCamera,
               let junction = guidance.laneJunction else { return nil }
         return AtlasLaneGuidance.Query(junction: junction, datum: AtlasMaps.mainlandDatum)
     }
+    private var previewRoutes: [AtlasRoute] {
+        if case .ready(let routes) = currentPreview { return routes }
+        return []
+    }
     private var previewRoute: AtlasRoute? {
-        if case .ready(let route) = currentPreview { return route }
-        return nil
+        previewRoutes.first { $0.id == selectedRouteID } ?? previewRoutes.first
+    }
+    private var planning: Bool { directionsStops != nil && guidance.route == nil && !isSearching }
+    private var driving3D: Bool {
+        guidance.route?.mode == .driving && use3D && !showCamera && navigationCamera == .following
     }
     private var taskTarget: AtlasTaskTarget {
         if let route = routeOnMap, let destination = route.stops.last, place.isSamePlace(as: destination) {
@@ -124,12 +147,13 @@ struct AtlasView: View {
         GeometryReader { geometry in
             ZStack {
                 mapCanvas(bottom: geometry.safeAreaInsets.bottom + dockHeight + 12,
-                          top: guidance.route == nil ? 100 : geometry.safeAreaInsets.top + bannerHeight + 8)
+                          top: guidance.route == nil && !planning ? 100 : geometry.safeAreaInsets.top + bannerHeight + 8)
                     .ignoresSafeArea()
-                if driveScheme == .dark, navigationCamera == .following {
-                    LinearGradient(colors: [AtlasNavigationStyle.banner.opacity(0.60), .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: min(200, geometry.size.height * 0.24)).frame(maxHeight: .infinity, alignment: .top)
-                        .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+                if driving3D {
+                    AtlasDriveSky(skin: driveSkin)
+                        .frame(height: min(360, geometry.size.height * 0.45))
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .ignoresSafeArea()
                 }
                 if cameraIsActive {
                     AtlasCameraNavigation(location: store.navigationFix, route: guidance.cameraRoute)
@@ -140,6 +164,9 @@ struct AtlasView: View {
                     if guidance.route != nil {
                         maneuverBanner
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { bannerHeight = $0 }
+                    } else if planning {
+                        directionsHeader
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { bannerHeight = $0 }
                     } else {
                         searchBar
                         if layer == .clouds && !isSearching { cloudStatus.frame(maxWidth: .infinity, alignment: .leading) }
@@ -147,7 +174,12 @@ struct AtlasView: View {
                     if guidance.route != nil && !cameraIsActive && !guidance.arrived {
                         navigationReadouts
                     } else { Spacer(minLength: 0) }
-                    if guidance.route == nil && !isSearching {
+                    if planning && !previewRoutes.isEmpty && geometry.size.height >= 470 {
+                        HStack {
+                            Spacer()
+                            tool("全览候选路线", symbol: "scope") { fitPreview() }
+                        }
+                    } else if guidance.route == nil && !isSearching && !planning {
                         if geometry.size.height >= 570 {
                             VStack(spacing: 7) { floatingTools }
                                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -164,16 +196,17 @@ struct AtlasView: View {
                     }
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { dockHeight = $0 }
                 }
-                .padding(.horizontal, guidance.route == nil ? 14 : 10)
+                .padding(.horizontal, guidance.route == nil && !planning ? 14 : 10)
                 .padding(.vertical, 6)
                 .frame(maxWidth: 720)
             }
             .frame(maxWidth: .infinity)
         }
         .background(AppTheme.canvas.ignoresSafeArea())
-        .toolbar(guidance.route == nil ? .visible : .hidden, for: .tabBar)
+        .toolbar(guidance.route == nil && directionsStops == nil ? .visible : .hidden, for: .tabBar)
         .toolbarBackground(.hidden, for: .tabBar)
         .sheet(item: $panel, onDismiss: finishPresentation, content: sheet)
+        .task(id: skinUpdates) { await updateDriveSkin(skinUpdates) }
         .task(id: weatherRequest) { if let request = weatherRequest { await loadWeather(request) } }
         .task(id: cloudRequest) { if let request = cloudRequest { await loadCloud(request) } }
         .task(id: directionsRequest) { if let request = directionsRequest { await planDirections(request) } }
@@ -237,17 +270,20 @@ struct AtlasView: View {
         return AtlasMap(focus: focus, layer: layer, cloud: layer == .clouds ? cloud : nil,
                  markers: markers, lines: lines, showsUserLocation: store.showsUserLocation && isSelected, bottomInset: bottom,
                  topInset: top, navigationFrame: isActive ? guidance.pose.map {
-                     AtlasNavigationMapCamera.Frame(pose: $0, distance: guidance.cameraDistance,
+                     AtlasNavigationMapCamera.Frame(pose: $0, distance: driving3D ? guidance.cameraDistance * 0.64 : guidance.cameraDistance,
                                                     pitch: use3D && !showCamera ? guidance.cameraPitch : 0,
-                                                    driving: guidance.route?.mode == .driving)
+                                                    driving: guidance.route?.mode == .driving,
+                                                    skin: driving3D ? driveSkin : nil)
                  } : nil,
-                 showsTerrain: guidance.route != nil && use3D && !showCamera,
+                 showsTerrain: guidance.route != nil && use3D && !showCamera && navigationCamera != .overview,
                  drivingMap: guidance.route?.mode == .driving,
-                 showsTraffic: guidance.route?.mode == .driving && (!use3D || navigationCamera != .following),
+                 showsTraffic: (planning && mode == .driving) ||
+                    (guidance.route?.mode == .driving && (!use3D || navigationCamera != .following)),
                  laneGround: ground,
+                 onChooseRoute: { selectedRouteID = $0 },
                  onLocation: { if providesLocation { store.updateMapLocation($0) } },
                  onDrop: { if guidance.route == nil { isSearching = false; drop($0) } },
-                 onSelect: { if guidance.route == nil { isSearching = false; select($0, keepOverlays: true) } },
+                 onSelect: { if guidance.route == nil && directionsStops == nil { isSearching = false; select($0, keepOverlays: true) } },
                  onMove: { mapCenter = $0 },
                  onGesture: {
                      if isSearching { isSearching = false }
@@ -312,10 +348,21 @@ struct AtlasView: View {
         if let route = displayedRoute {
             for (index, stop) in route.stops.enumerated() where !markers.contains(where: { $0.place.id == stop.id }) {
                 if index == 0 && (guidance.route != nil || directionsStops != nil) { continue }
-                markers.append(AtlasMapMarker(place: stop, kind: .stop(index + 1)))
+                if guidance.route != nil || directionsStops != nil {
+                    markers.append(.init(place: stop, kind: index == route.stops.count - 1 ? .destination : .stop(index)))
+                } else {
+                    markers.append(AtlasMapMarker(place: stop, kind: .stop(index + 1)))
+                }
             }
         }
         if guidance.route != nil { return markers }
+        if let stops = directionsStops {
+            if displayedRoute == nil, let destination = stops.last { markers.append(.init(place: destination, kind: .destination)) }
+            if let origin, let start = previewRoute?.stops.first {
+                markers.append(.init(place: AtlasPlace(id: start.id, name: "我的位置", coordinate: origin), kind: .origin))
+            }
+            return markers
+        }
         if let trail = trailOnMap {
             if let start = trail.segments.first?.first {
                 markers.append(.init(place: AtlasPlace(id: trail.id, name: "轨迹起点", coordinate: start.coordinate), kind: .trailStart))
@@ -338,6 +385,19 @@ struct AtlasView: View {
         let trailLines = (trailOnMap ?? store.activeTrail)?.lines.map { AtlasMapLine(points: $0, style: .trail) } ?? []
         guard let route = displayedRoute else { return trailLines }
         let isGuiding = guidance.route != nil
+        if !isGuiding, directionsStops != nil, route.mode != .transit {
+            let others = previewRoutes.filter { $0.id != route.id }.flatMap { alternative in
+                alternative.legs.compactMap { $0 }.map {
+                    AtlasMapLine(points: $0.points, style: .alternative, routeID: alternative.id)
+                }
+            }
+            let hasTraffic = !route.trafficSections.isEmpty
+            return others + route.legs.compactMap { $0 }.map { leg in
+                let missing: [AtlasRoute.Leg.TrafficSection] = hasTraffic ? [.init(status: .unknown, distance: leg.distance)] : []
+                return AtlasMapLine(points: leg.points, style: .preview, routeID: route.id, traffic: leg.traffic ?? missing)
+            }
+        }
+        let remaining: AtlasMapLine.Style = driving3D ? .drive(driveSkin) : .remaining
         let routeLines = route.legs.enumerated().flatMap { index, value -> [AtlasMapLine] in
             guard let leg = value else { return [] }
             if let stages = leg.transitStages {
@@ -345,11 +405,11 @@ struct AtlasView: View {
                     AtlasMapLine(points: $0.points, style: isGuiding ? .context : $0.kind == .walking ? .transitWalk : .route)
                 }
             }
-            return [AtlasMapLine(points: leg.points, style: isGuiding ? (index > guidance.activeLegIndex ? .remaining : .context) : .route)]
+            return [AtlasMapLine(points: leg.points, style: isGuiding ? (index > guidance.activeLegIndex ? remaining : .context) : .route)]
         }
         guard isGuiding else { return trailLines + routeLines }
         guard !guidance.arrived else { return routeLines }
-        let style: AtlasMapLine.Style = guidance.transit?.stage.kind == .walking ? .remainingWalk : .remaining
+        let style: AtlasMapLine.Style = guidance.transit?.stage.kind == .walking ? .remainingWalk : remaining
         let turn = guidance.turnLine
         return routeLines + [AtlasMapLine(points: guidance.activeLine, style: style, startOffset: guidance.activeLineOffset)] +
             (turn.count > 1 ? [AtlasMapLine(points: turn, style: .turn)] : [])
@@ -450,42 +510,27 @@ struct AtlasView: View {
         .mapPanel()
     }
 
+    private var directionsHeader: some View {
+        AtlasDirectionsHeader(stops: directionsStops ?? [], mode: $mode, compact: verticalSizeClass == .compact,
+                              cancel: cancelDirections, changeDestination: chooseDestination, refresh: refreshDirections)
+    }
+
     private var directionsDock: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(directionsStops?.last?.name ?? place.name).font(.headline).lineLimit(1)
-                    Text("从当前位置出发").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Button { cancelDirections() } label: {
-                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("收起路线规划")
-            }
-            Picker("出行方式", selection: $mode) {
-                ForEach(AtlasTransit.allCases) { item in Text(item.label).tag(item) }
-            }
-            .pickerStyle(.segmented)
+        VStack(alignment: .leading, spacing: 9) {
             directionsStatus
         }
-        .padding(12)
-        .foregroundStyle(AppTheme.ink)
-        .mapPanel()
+        .padding(verticalSizeClass == .compact ? 7 : 12)
+        .foregroundStyle(.primary)
+        .background(Color(uiColor: .systemBackground).opacity(0.96), in: RoundedRectangle(cornerRadius: 22))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 3)
     }
 
     @ViewBuilder private var directionsStatus: some View {
         switch currentPreview {
-        case .ready(let route):
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(route.metrics).font(.subheadline.weight(.semibold))
-                    Text(route.sourceLabel).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Button("开始导航", systemImage: "location.north.line.fill") { startGuidance(route) }
-                    .buttonStyle(.borderedProminent)
+        case .ready(let routes):
+            if let selected = previewRoute {
+                AtlasRouteChoices(routes: routes, selected: selected, compact: verticalSizeClass == .compact,
+                                  choose: { selectedRouteID = $0 }, start: { startGuidance(selected) })
             }
         case .nearby:
             HStack {
@@ -524,7 +569,7 @@ struct AtlasView: View {
                 Image(systemName: guidanceSymbol)
                     .font(.system(size: min(58, turnIconSize), weight: .bold))
                     .frame(width: min(65, turnIconSize + 10))
-                    .foregroundStyle(driveScheme == .dark ? AtlasNavigationStyle.ice : .white)
+                    .foregroundStyle(driving3D ? Color(uiColor: driveSkin.glow) : .white)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     if let transit = guidance.transit, !guidance.arrived {
@@ -554,10 +599,14 @@ struct AtlasView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(minHeight: 78).foregroundStyle(.white)
-            .background(AtlasNavigationStyle.banner, in: RoundedRectangle(cornerRadius: 15))
+            .background {
+                RoundedRectangle(cornerRadius: 15)
+                    .fill(LinearGradient(colors: [driving3D ? driveSkin.panel : AtlasNavigationStyle.banner,
+                                                  AtlasNavigationStyle.banner], startPoint: .leading, endPoint: .trailing))
+            }
             .overlay {
                 if driveScheme == .dark {
-                    RoundedRectangle(cornerRadius: 15).strokeBorder(.cyan.opacity(0.35), lineWidth: 0.8)
+                    RoundedRectangle(cornerRadius: 15).strokeBorder(Color(uiColor: driveSkin.glow).opacity(0.35), lineWidth: 0.8)
                 }
             }
             .shadow(color: .black.opacity(0.20), radius: 5, y: 2)
@@ -571,6 +620,12 @@ struct AtlasView: View {
         if let transit = guidance.transit, transit.stage.kind != .walking { return transit.stage.kind.symbol }
         if guidance.isOnRoute, guidance.update?.nextDistance != nil, let maneuver = guidance.nextManeuver { return maneuver.symbol }
         return "location.north.fill"
+    }
+
+    private var speedColors: [Color] {
+        guard driving3D else { return [.mint, .cyan, .blue, .mint] }
+        let accent = Color(uiColor: driveSkin.glow)
+        return [accent, Color(uiColor: driveSkin.guide), .blue, accent]
     }
 
     private var navigationReadouts: some View {
@@ -588,13 +643,19 @@ struct AtlasView: View {
                                       fix.speed.isFinite, fix.speed >= 0, bounds.size.height > 64 {
                                 let speed = Int((fix.speed * 3.6).rounded())
                                 VStack(spacing: 0) {
-                                    Text("\(speed)").font(.title3.bold()).monospacedDigit()
+                                    Text("\(speed)").font(.system(size: 24, weight: .semibold, design: .rounded))
+                                        .monospacedDigit().minimumScaleFactor(0.7).lineLimit(1)
                                     Text("km/h").font(.caption2.weight(.medium))
                                 }
-                                .frame(width: 54, height: 54)
-                                .foregroundStyle(driveScheme == .dark ? AtlasNavigationStyle.ice : AtlasNavigationStyle.blue)
+                                .frame(width: 60, height: 60)
+                                .foregroundStyle(driveScheme == .dark ? Color.white : AtlasNavigationStyle.blue)
                                 .background(driveScheme == .dark ? AtlasNavigationStyle.banner : Color(uiColor: .systemBackground), in: Circle())
-                                .overlay { Circle().strokeBorder(driveScheme == .dark ? AtlasNavigationStyle.ice : AtlasNavigationStyle.blue, lineWidth: 2) }
+                                .overlay {
+                                    Circle().trim(from: 0, to: 0.78)
+                                        .stroke(AngularGradient(colors: speedColors, center: .center),
+                                                style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                        .rotationEffect(.degrees(130))
+                                }
                                 .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("当前速度每小时 \(speed) 公里")
@@ -602,20 +663,25 @@ struct AtlasView: View {
                         }
                     }
                 }
+                .overlay(alignment: .topLeading) {
+                    if driving3D && bounds.size.height > 205 && bounds.size.width >= 300 {
+                        AtlasDriveBadge(skin: driveSkin).offset(y: 72)
+                    }
+                }
                 Spacer(minLength: 0)
                 if navigationCamera == .following, bounds.size.height > 200, bounds.size.width >= 300 {
                     if let (query, diagram) = laneMatch, query == laneQuery {
                         let near = guidance.junction != nil
                         AtlasLanePanel(diagram: diagram, nearTurn: near, showsGround: near && use3D && !diagram.carriageway.isEmpty)
-                            .frame(width: min(282, bounds.size.width - 100,
+                            .frame(width: min(282, bounds.size.width - 124,
                                               max(near ? 244 : 206, CGFloat(diagram.lanes.count) * 33 + 28)))
                     } else if let junction = guidance.junction {
                         AtlasJunctionPreview(junction: junction)
                     }
                 }
-                if !guidance.trafficSections.isEmpty, let route = guidance.route, let update = guidance.update, bounds.size.height > 100 {
+                if let route = guidance.route, route.mode == .driving, let update = guidance.update, bounds.size.height > 155 {
                     AtlasNavigationTrafficBar(sections: guidance.trafficSections, total: route.distance, remaining: update.remainingDistance)
-                        .frame(height: min(240, bounds.size.height * 0.85))
+                        .frame(height: min(420, bounds.size.height * 0.9))
                 }
             }
         }
@@ -637,6 +703,18 @@ struct AtlasView: View {
                             .buttonStyle(.borderedProminent).tint(AtlasNavigationStyle.blue)
                     }
                     Spacer(minLength: 0)
+                    if !cameraIsActive && guidance.transit == nil {
+                        Button {
+                            use3D.toggle()
+                            followNavigation()
+                        } label: {
+                            Text(use3D ? "2D" : "3D")
+                                .font(.headline.bold()).frame(width: 46, height: 44)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(use3D ? "切换到 2D 正北朝上" : "切换到 3D 行进方向朝上")
+                    }
                     tool(guidance.spoken ? "静音" : "打开播报",
                          symbol: guidance.spoken ? "speaker.wave.2.fill" : "speaker.slash.fill") { guidance.spoken.toggle() }
                     if cameraIsActive {
@@ -665,15 +743,30 @@ struct AtlasView: View {
                             followNavigation()
                         }
                     }
-                    if driveScheme != nil {
-                        Button(nightDrive ? "切换到日间配色" : "切换到夜间配色",
-                               systemImage: nightDrive ? "sun.max" : "moon.stars") { nightDrive.toggle() }
-                    }
+                    if driveScheme != nil { skinMenu }
                     if canOpenAmap, guidance.route?.mode == .driving, !guidance.destinations.isEmpty {
                         Button("用高德地图继续", systemImage: "arrow.up.forward.app") { openAmapNavigation() }
                     }
                 }
             }
+        }
+    }
+
+    private var skinMenu: some View {
+        Menu {
+            Picker("昼夜模式", selection: $lighting) {
+                Text("自动昼夜").tag(AtlasDriveSkin.Mode.automatic)
+                Text("固定日间").tag(AtlasDriveSkin.Mode.day)
+                Text("固定夜间").tag(AtlasDriveSkin.Mode.night)
+            }
+            .pickerStyle(.inline)
+            Toggle("跟随沿途天气", isOn: $weatherSkin)
+            Toggle("节日装饰", isOn: $festivalSkin)
+            if weatherSkin, let source = driveWeatherSource {
+                Link("天气来源 · \(source.name)", destination: source.attribution)
+            }
+        } label: {
+            Label("3D 皮肤 · \(driveSkin.caption)", systemImage: driveSkin.weatherSymbol)
         }
     }
 
@@ -810,6 +903,43 @@ struct AtlasView: View {
         }
     }
 
+    // Poll the clock independently of GPS cadence. Read the live fix from the
+    // store on each tick instead of restarting a weather request for each fix.
+    @MainActor private func updateDriveSkin(_ updates: SkinUpdates) async {
+        guard updates != .disabled else { return }
+        while !Task.isCancelled {
+            let now = Date()
+            let location = updates == .localWeather ? driveWeatherPoint : nil
+            let local = observation.flatMap { $0.usable(at: now, near: location) ? $0 : nil }
+            let skin = AtlasDriveSkin.resolve(at: now, forecast: local?.forecast)
+            if automaticSkin != skin { automaticSkin = skin }
+            if driveWeatherSource != local?.source { driveWeatherSource = local?.source }
+            if let location, local?.isFresh(at: now, near: location) != true,
+               lastWeatherAttempt.map({ !(0..<120).contains(now.timeIntervalSince($0)) }) ?? true {
+                lastWeatherAttempt = now
+                do {
+                    let weather = try await AtlasWeather.fetch(at: location)
+                    try Task.checkCancellation()
+                    observation = AtlasDriveObservation(point: location, weather: weather, received: .now)
+                    continue
+                } catch {
+                    if Task.isCancelled { lastWeatherAttempt = nil; return }
+                    // Retain a nearby recent sample. A weather outage must not interrupt guidance.
+                }
+            }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+    }
+
+    private var driveWeatherPoint: AtlasCoordinate? {
+        guard let fix = store.navigationFix, (0...100).contains(fix.horizontalAccuracy),
+              abs(fix.timestamp.timeIntervalSinceNow) < 180 else { return nil }
+        // Round before comparing and sending. The weather services need only the vicinity.
+        let point = AtlasCoordinate(.init(latitude: (fix.coordinate.latitude * 100).rounded() / 100,
+                                          longitude: (fix.coordinate.longitude * 100).rounded() / 100))
+        return point.isValid ? point : nil
+    }
+
     private func loadWeather(_ request: Request) async {
         if request.refresh == 0, weatherAt == request.point, Date().timeIntervalSince(weatherUpdated) < 600 { return }
         weatherError = nil
@@ -849,6 +979,7 @@ struct AtlasView: View {
         guard directionsStops != nil else { return }
         origin = nil
         preview = nil
+        selectedRouteID = nil
         previewRequest = nil
         store.locate()
     }
@@ -856,6 +987,7 @@ struct AtlasView: View {
     private func cancelDirections() {
         directionsStops = nil
         preview = nil
+        selectedRouteID = nil
         previewRequest = nil
         origin = nil
     }
@@ -870,13 +1002,15 @@ struct AtlasView: View {
             return
         }
         do {
-            let route = try await AtlasMaps.route(title: "前往\(destination.name)", mode: request.mode,
-                                                  stops: [origin] + stops, requireGuidance: true, startsAtUser: true)
+            let routes = try await AtlasMaps.routes(title: "前往\(destination.name)", mode: request.mode,
+                                                    stops: [origin] + stops, requireGuidance: true,
+                                                    startsAtUser: true, alternatives: request.mode != .transit)
             try Task.checkCancellation()
             guard directionsRequest == request else { return }
-            preview = .ready(route)
+            selectedRouteID = routes.first?.id
+            preview = .ready(routes)
             previewRequest = request
-            focus = AtlasMapFocus(position: .bounds(route.points))
+            fitPreview()
         } catch {
             guard !Task.isCancelled, directionsRequest == request else { return }
             let needsKey: Bool
@@ -885,6 +1019,10 @@ struct AtlasView: View {
             preview = .failed(error.localizedDescription, needsKey: needsKey)
             previewRequest = request
         }
+    }
+
+    private func fitPreview() {
+        focus = AtlasMapFocus(position: .bounds(previewRoutes.flatMap(\.points)))
     }
 
     private func startGuidance(_ route: AtlasRoute) {
@@ -901,6 +1039,10 @@ struct AtlasView: View {
         let end = guidance.pose?.coordinate ?? route.stops.last?.coordinate
         store.stopNavigation()
         guidance.stop()
+        observation = nil
+        lastWeatherAttempt = nil
+        driveWeatherSource = nil
+        automaticSkin = .resolve(at: .now)
         showCamera = false
         cancelDirections()
         if let end { focus = AtlasMapFocus(position: .point(end, distance: 1_600)) }
