@@ -153,6 +153,7 @@ final class AtlasStore: NSObject, ObservableObject, @preconcurrency CLLocationMa
     }
 
     func stopNavigation() {
+        navigationGuidance?.suspendTraffic()
         wantsNavigation = false
         if isNavigating {
             manager.allowsBackgroundLocationUpdates = false

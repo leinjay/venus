@@ -168,7 +168,6 @@ final class AtlasPlanner: ObservableObject {
                 let (proposal, found) = try await reply(prompt: prompt, context: context, hits: &hits,
                                                         assistantID: assistant.id, run: run)
                 let text = String((proposal.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(1800))
-                guard !text.isEmpty else { throw ModelFailure("模型没有返回路线说明，请重试。") }
                 var route: AtlasRoute?
                 if let plan = proposal.plan {
                     route = try await Self.resolve(plan, context: context, hits: hits, run: run)
@@ -209,16 +208,22 @@ final class AtlasPlanner: ObservableObject {
         var usedQueries = Set<String>()
         for turn in 0...limit {
             let suffix = turn == limit ? "\n地图工具调用已达上限。请根据已有结果完成回答。" : ""
-            let output = try await run.respond(system: Self.instructions + suffix, prompt: prompt + log.joined(),
+            let proposal = try await run.respond(system: Self.instructions + suffix, prompt: prompt + log.joined(),
                                                onProgress: { [weak self] visible in
                 guard let self, self.isCurrent(assistantID), let index = self.messages.indices.last else { return }
                 self.messages[index].text = visible
-            })
+            }) { output -> Proposal in
+                let object = try TaskAI.parseObject(output)
+                let proposal = try JSONDecoder().decode(Proposal.self, from: JSONSerialization.data(withJSONObject: object))
+                if proposal.mapSearch != nil {
+                    guard turn < limit, object.count == 1 else { throw ModelFailure("地图搜索未能完成，请缩小范围后重试。") }
+                } else if (proposal.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    throw ModelFailure("模型没有返回路线说明，请重试。")
+                }
+                return proposal
+            }
             try Task.checkCancellation()
-            let object = try TaskAI.parseObject(output)
-            let proposal = try JSONDecoder().decode(Proposal.self, from: JSONSerialization.data(withJSONObject: object))
             guard let lookup = proposal.mapSearch else { return (proposal, found) }
-            guard turn < limit, object.count == 1 else { throw ModelFailure("地图搜索未能完成，请缩小范围后重试。") }
 
             let query = lookup.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let signature = "\(lookup.anchor.rawValue)/\(lookup.nearby == true)/\(query.lowercased())"

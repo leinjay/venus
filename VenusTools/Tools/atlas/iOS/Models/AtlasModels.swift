@@ -158,11 +158,7 @@ struct AtlasRoute: Identifiable, Codable, Equatable {
                 return "arrow.up"
             }
         }
-        struct TrafficSection: Codable, Equatable {
-            enum Status: String, Codable { case unknown, clear, slow, congested, severe }
-            let status: Status
-            var distance: Double
-        }
+        typealias TrafficSection = AtlasTrafficSection
         var points: [AtlasCoordinate]
         var distance: Double
         var travelTime: TimeInterval

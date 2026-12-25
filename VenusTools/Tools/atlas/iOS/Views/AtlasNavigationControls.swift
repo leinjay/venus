@@ -432,6 +432,7 @@ struct AtlasJunctionPreview: View {
 
 struct AtlasNavigationTrafficBar: View {
     let sections: [AtlasRoute.Leg.TrafficSection]
+    let refreshed: Bool
     let total: Double
     let remaining: Double
 
@@ -458,14 +459,14 @@ struct AtlasNavigationTrafficBar: View {
                 context.stroke(dot, with: .color(.white), lineWidth: 2)
             }
             .frame(width: 18)
-            Text(sections.isEmpty ? "全程" : "规划\n路况")
+            Text(sections.isEmpty ? "全程" : refreshed ? "路况" : "规划\n路况")
                 .font(.caption2.weight(.medium)).multilineTextAlignment(.center)
         }
         .padding(.horizontal, 4).padding(.vertical, 8)
         .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
         .shadow(color: .black.opacity(0.13), radius: 4, y: 1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(sections.isEmpty ? "行程进度" : "规划时路况")
+        .accessibilityLabel(sections.isEmpty ? "行程进度" : refreshed ? "更新后的路况" : "规划时路况")
         .accessibilityValue(trafficDescription)
     }
 

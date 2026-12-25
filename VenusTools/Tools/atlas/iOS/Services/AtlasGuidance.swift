@@ -38,9 +38,17 @@ final class AtlasGuidance: ObservableObject {
     }
 
     @Published private(set) var route: AtlasRoute? {
-        didSet { trafficSections = route?.trafficSections ?? [] }
+        didSet { resetTraffic() }
     }
-    private(set) var trafficSections: [AtlasRoute.Leg.TrafficSection] = []
+    @Published private(set) var trafficSections: [AtlasTrafficSection] = []
+    @Published private(set) var trafficLabel = ""
+    @Published private(set) var fasterRoute: FasterRoute?
+    private var trafficReadings: [Int: TrafficReading] = [:]
+    private var nextTrafficRequest = Date.distantPast
+    private var refreshTask: Task<Void, Never>?
+    private var trafficFailure: String?
+    private var declinedUntil = Date.distantPast
+    private var trafficGeneration = UUID()
     @Published private(set) var update: Update?
     @Published private(set) var pose: Pose?
     @Published private(set) var arrived = false
@@ -49,7 +57,7 @@ final class AtlasGuidance: ObservableObject {
         didSet { if !spoken { speaker.stopSpeaking(at: .immediate) } }
     }
 
-    private struct Segment {
+    fileprivate struct Segment {
         let index: Int
         let start: MKMapPoint
         let dx: Double
@@ -76,7 +84,7 @@ final class AtlasGuidance: ObservableObject {
         }
     }
 
-    private typealias Projection = (distance: Double, ahead: Double, heading: Double, coordinate: AtlasCoordinate)
+    fileprivate typealias Projection = (distance: Double, ahead: Double, heading: Double, coordinate: AtlasCoordinate)
 
     private struct TransitStep {
         let leg: Int
@@ -249,6 +257,7 @@ final class AtlasGuidance: ObservableObject {
     }
 
     func pause() {
+        suspendTraffic()
         rerouting?.cancel()
         rerouting = nil
         if spoken { speaker.stopSpeaking(at: .immediate) }
@@ -290,6 +299,7 @@ final class AtlasGuidance: ObservableObject {
         } ?? false
         guard rerouting == nil else { streetMatched = false; return }
         guard let match, match.distance <= max(40, accuracy * 1.5) else {
+            if offRouteSince == nil { suspendTraffic() }
             let since = offRouteSince ?? timestamp
             offRouteSince = since
             if timestamp.timeIntervalSince(since) > 3 {
@@ -330,6 +340,7 @@ final class AtlasGuidance: ObservableObject {
             return
         }
 
+        if let offer = fasterRoute, !canJoin(offer) { fasterRoute = nil }
         let progress = fraction * leg.distance
         let upcoming = upcomingManeuver()
         let maneuverDistance = upcoming.map { max(0, $0.element.afterMeters - progress) } ?? remaining
@@ -349,7 +360,7 @@ final class AtlasGuidance: ObservableObject {
         let future = route.legs.dropFirst(legIndex + 1).compactMap { $0 }
         update = Update(instruction: instruction, nextDistance: maneuverDistance,
                         remainingDistance: remaining + future.reduce(0) { $0 + $1.distance },
-                        remainingTime: (1 - fraction) * leg.travelTime + future.reduce(0) { $0 + $1.travelTime },
+                        remainingTime: remainingDuration(route),
                         followingTurn: followingTurn)
     }
 
@@ -552,8 +563,14 @@ final class AtlasGuidance: ObservableObject {
     }
 
     private func prepareLeg(_ index: Int) {
+        suspendTraffic()
         legIndex = index
         prepareGeometry(currentLeg?.points ?? [])
+        if let route, route.mode == .driving {
+            trafficFailure = nil
+            nextTrafficRequest = trafficReadings[index]?.date.addingTimeInterval(AtlasTraffic.interval) ?? .distantPast
+            publishTraffic(route)
+        }
     }
 
     private func prepareGeometry(_ coordinates: [AtlasCoordinate]) {
@@ -564,10 +581,15 @@ final class AtlasGuidance: ObservableObject {
         lastSpoken = nil
         spokeFinalCue = false
         lastCueTime = .distantPast
-        totalLength = 0
         line = coordinates.filter(\.isValid)
+        segments = Self.makeSegments(line)
+        totalLength = segments.last.map { $0.totalBefore + $0.width } ?? 0
+    }
+
+    private static func makeSegments(_ line: [AtlasCoordinate]) -> [Segment] {
+        var totalLength = 0.0
         let points = line.map { MKMapPoint($0.value) }
-        segments = zip(points, points.dropFirst()).enumerated().compactMap { index, pair in
+        return zip(points, points.dropFirst()).enumerated().compactMap { index, pair in
             let (start, end) = pair
             let dx = (end.x - start.x).remainder(dividingBy: MKMapRect.world.width)
             let dy = end.y - start.y
@@ -606,5 +628,211 @@ final class AtlasGuidance: ObservableObject {
         let utterance = AVSpeechUtterance(string: instruction)
         utterance.voice = AVSpeechSynthesisVoice(language: Locale.preferredLanguages.first ?? "zh-CN")
         speaker.speak(utterance)
+    }
+}
+
+// Traffic is an overlay. Refreshes never replace the geometry used for voice cues,
+// map matching or stop advancement unless the driver accepts a different route.
+extension AtlasGuidance {
+    struct FasterRoute {
+        fileprivate let leg: AtlasRoute.Leg
+        fileprivate let anchor: Double
+        fileprivate let date: Date
+        fileprivate let entry: [Segment]
+        let minutes: Int
+    }
+
+    private struct TrafficReading {
+        let sections: [AtlasTrafficSection]
+        let date: Date
+        let offset: Double
+        let seconds: TimeInterval
+        let refreshed: Bool
+    }
+
+    var trafficSession: String? {
+        guard let route, route.mode == .driving, !arrived else { return nil }
+        return "\(route.id)/\(legIndex)"
+    }
+
+    var trafficIsLive: Bool { trafficReadings[legIndex]?.refreshed == true }
+
+    func traffic(for index: Int) -> [AtlasTrafficSection] {
+        trafficReadings[index]?.sections ?? []
+    }
+
+    // The scene uses geometric metres, while the HUD and time estimates use provider metres.
+    var streetTraffic: [[Any]] {
+        guard let leg = currentLeg, leg.distance > 0 else { return [] }
+        return traffic(for: legIndex).map { [$0.status.rawValue, $0.distance * totalLength / leg.distance] }
+    }
+
+    private func resetTraffic() {
+        suspendTraffic()
+        declinedUntil = .distantPast
+        trafficFailure = nil
+        trafficReadings.removeAll()
+        trafficSections = []
+        trafficLabel = ""
+        guard let route, route.mode == .driving else { return }
+        for (index, item) in route.legs.enumerated() {
+            guard let leg = item, let raw = leg.traffic,
+                  let sections = AtlasTraffic.aligned(raw, length: leg.distance, passed: 0) else { continue }
+            trafficReadings[index] = TrafficReading(sections: sections, date: route.createdAt,
+                offset: 0, seconds: leg.travelTime, refreshed: false)
+        }
+    }
+
+    func suspendTraffic() {
+        trafficGeneration = UUID()
+        refreshTask?.cancel()
+        refreshTask = nil
+        fasterRoute = nil
+    }
+
+    private func remainingDuration(_ route: AtlasRoute) -> TimeInterval {
+        var seconds = 0.0
+        for i in route.legs.indices where i >= legIndex {
+            guard let leg = route.legs[i] else { continue }
+            let left = i == legIndex ? 1 - fraction : 1
+            if let sample = trafficReadings[i], sample.refreshed, leg.distance > sample.offset {
+                seconds += sample.seconds * min(1, left * leg.distance / (leg.distance - sample.offset))
+            } else {
+                seconds += left * leg.travelTime
+            }
+        }
+        return seconds
+    }
+
+    private func publishTraffic(_ route: AtlasRoute) {
+        let now = Date()
+        let expired = trafficReadings[legIndex].map { now.timeIntervalSince($0.date) >= AtlasTraffic.lifetime } ?? false
+        trafficReadings = trafficReadings.filter { i, reading in
+            i >= legIndex && now.timeIntervalSince(reading.date) < AtlasTraffic.lifetime
+        }
+        if expired { trafficFailure = "路况已过期"; fasterRoute = nil }
+        var sections: [AtlasTrafficSection] = []
+        if !trafficReadings.isEmpty {
+            for (i, leg) in route.legs.enumerated() {
+                guard let leg else { continue }
+                sections += trafficReadings[i]?.sections ?? [.init(status: .unknown, distance: leg.distance)]
+            }
+        }
+        trafficSections = sections
+        if let sample = trafficReadings[legIndex] {
+            let stamp = sample.date.formatted(date: .omitted, time: .shortened)
+            trafficLabel = (trafficFailure ?? (sample.refreshed ? "路况更新" : "规划路况")) + " · " + stamp
+        } else {
+            trafficLabel = trafficFailure ?? (currentLeg?.source == .amap ? "暂无分段路况" : "")
+        }
+        if update != nil, !arrived { update?.remainingTime = remainingDuration(route) }
+    }
+
+    func checkTraffic(enabled: Bool) {
+        guard let route, route.mode == .driving, !arrived else { return }
+        let now = Date()
+        if trafficReadings.values.contains(where: { now.timeIntervalSince($0.date) >= AtlasTraffic.lifetime }) {
+            publishTraffic(route)
+        }
+        if let offer = fasterRoute, now.timeIntervalSince(offer.date) >= 45 || !isOnRoute {
+            fasterRoute = nil
+        }
+        guard enabled, refreshTask == nil, now >= nextTrafficRequest, isOnRoute,
+              rerouting == nil, currentLeg?.source == .amap, let pose,
+              abs(now.timeIntervalSince(pose.timestamp)) < 90, totalLength - traveled > 35 else { return }
+        nextTrafficRequest = now.addingTimeInterval(AtlasTraffic.interval)
+        guard let key = try? AtlasRoutingSettings.key() else {
+            trafficFailure = "高德 Key 不可用"
+            publishTraffic(route)
+            return
+        }
+        let token = trafficGeneration
+        let index = legIndex
+        let datum = AtlasMaps.mainlandDatum ?? .gps
+        refreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.trafficGeneration == token { self.refreshTask = nil } }
+            for i in route.legs.indices where i >= index {
+                guard !Task.isCancelled, self.trafficGeneration == token, self.isOnRoute,
+                      !self.arrived, Date() < self.nextTrafficRequest else { return }
+                guard let leg = route.legs[i], leg.source == .amap else { continue }
+                let current = i == index
+                let points = current ? self.remainingLine : leg.points
+                guard let origin = points.first else { continue }
+                let anchor = current ? self.traveled : 0
+                let passed = current ? self.fraction * leg.distance : 0
+                let requestedAt = Date()
+                do {
+                    let choices = try await AtlasAmapRoutes.trafficChoices(
+                        along: points, from: origin, to: route.stops[i + 1], key: key, datum: datum)
+                    guard !Task.isCancelled, self.trafficGeneration == token, self.isOnRoute, !self.arrived else { return }
+                    guard let same = choices.match,
+                          let sections = AtlasTraffic.aligned(same.traffic ?? [], length: leg.distance, passed: passed) else {
+                        if current {
+                            self.trafficFailure = choices.match == nil ? "路线未匹配" : "暂无新路况"
+                            self.fasterRoute = nil
+                            self.publishTraffic(route)
+                        }
+                        continue
+                    }
+                    self.trafficReadings[i] = TrafficReading(sections: sections, date: requestedAt,
+                        offset: passed, seconds: same.travelTime, refreshed: true)
+                    if current {
+                        self.trafficFailure = nil
+                        self.fasterRoute = nil
+                        if AtlasTraffic.hasSevereTraffic(sections, after: self.fraction * leg.distance),
+                           Date() >= self.declinedUntil, self.traveled - anchor <= 60,
+                           let other = choices.faster,
+                           let minutes = AtlasTraffic.savings(current: same.travelTime, alternative: other.travelTime) {
+                            let entry = Self.makeSegments(Array(other.points.prefix(80)))
+                            let offer = FasterRoute(leg: other, anchor: anchor, date: requestedAt, entry: entry, minutes: minutes)
+                            if self.canJoin(offer) { self.fasterRoute = offer }
+                        }
+                    }
+                    self.publishTraffic(route)
+                } catch {
+                    guard !Task.isCancelled, self.trafficGeneration == token else { return }
+                    let reason = error as? AtlasAmapRoutes.Failure
+                    if reason == .quota || reason == .keyRejected {
+                        self.nextTrafficRequest = Date().addingTimeInterval(300)
+                    }
+                    self.trafficFailure = reason == .quota ? "路况配额受限" :
+                        reason == .keyRejected ? "高德未授权" : current ? "路况刷新失败" : "部分路况刷新失败"
+                    self.publishTraffic(route)
+                    return
+                }
+            }
+        }
+    }
+
+    func declineFasterRoute() {
+        fasterRoute = nil
+        declinedUntil = Date().addingTimeInterval(300)
+    }
+
+    // Only switch while the car still matches the proposed approach before its fork.
+    private func canJoin(_ offer: FasterRoute) -> Bool {
+        guard let pose, traveled - offer.anchor <= 60, -offer.date.timeIntervalSinceNow < 45 else { return false }
+        let point = MKMapPoint(pose.coordinate.value)
+        return offer.entry.contains { segment in
+            let match = segment.project(point)
+            return match.distance <= 12 && match.ahead <= 75 &&
+                abs(match.ahead - (traveled - offer.anchor)) <= 18 &&
+                (pose.speed < 3 || abs((match.heading - pose.heading).remainder(dividingBy: 360)) < 65)
+        }
+    }
+
+    func acceptFasterRoute(at fix: CLLocation?) {
+        guard let offer = fasterRoute, let route, let fix, isOnRoute, !arrived, rerouting == nil,
+              fix.timestamp == pose?.timestamp, abs(fix.timestamp.timeIntervalSinceNow) < 15,
+              canJoin(offer), let first = offer.leg.points.first else { fasterRoute = nil; return }
+        var legs = Array(route.legs.dropFirst(legIndex))
+        legs[0] = offer.leg
+        for i in legs.indices.dropFirst() { legs[i]?.traffic = nil }
+        let stops = [AtlasPlace(name: "当前位置", coordinate: first)] + destinations
+        let replacement = AtlasRoute(createdAt: offer.date, title: route.title, mode: .driving, stops: stops, legs: legs)
+        guard replacement.canGuide else { return }
+        start(replacement)
+        consume(fix)
     }
 }

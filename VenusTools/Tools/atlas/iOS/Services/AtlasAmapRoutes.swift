@@ -477,3 +477,33 @@ The views and conclusions contained in the software and documentation are those
 of the authors and should not be interpreted as representing official policies,
 either expressed or implied, of the FreeBSD Project.
 */
+
+extension AtlasAmapRoutes {
+    // A single alternatives query supplies both fresh traffic and comparable ETAs.
+    static func trafficChoices(along line: [AtlasCoordinate], from origin: AtlasCoordinate,
+                               to destination: AtlasPlace, key: String, datum: AtlasMapDatum) async throws
+        -> (match: AtlasRoute.Leg?, faster: AtlasRoute.Leg?) {
+        let choices = try await legs(from: AtlasPlace(name: "当前位置", coordinate: origin), to: destination,
+                                    mode: .driving, key: key, datum: datum, alternatives: true)
+        try Task.checkCancellation()
+        let east = cos(origin.latitude * .pi / 180) * 111_320
+        func path(_ points: [AtlasCoordinate]) -> AtlasTraffic.Path? {
+            AtlasTraffic.Path(points.map {
+                CGPoint(x: ($0.longitude - origin.longitude) * east, y: ($0.latitude - origin.latitude) * 111_320)
+            })
+        }
+        guard let expected = path(line) else { return (nil, nil) }
+        var matched: AtlasRoute.Leg?
+        var other: AtlasRoute.Leg?
+        for leg in choices {
+            guard let candidate = path(leg.points) else { continue }
+            if expected.matches(candidate) {
+                if matched == nil || matched?.traffic == nil { matched = leg }
+            } else if let start = leg.points.first, start.distance(to: origin) <= 15,
+                      leg.travelTime < (other?.travelTime ?? .infinity) {
+                other = leg
+            }
+        }
+        return (matched, other)
+    }
+}

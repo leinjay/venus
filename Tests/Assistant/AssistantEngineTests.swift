@@ -9,6 +9,10 @@ private final class Harness {
     var approved: [AssistantRequest] = []
     var log: [String] = []
     var prompts: [String] = []
+    var answerFailures = 0
+    var answerCalls = 0
+    var attempts: [Int?] = []
+    var delays: [Int] = []
     var failTools = false
     var waitForApproval = false
     var ready: (() -> Void)?
@@ -18,7 +22,11 @@ private final class Harness {
     var engine: AssistantEngine {
         AssistantEngine(model: { phase, _, prompt in
             self.prompts.append(prompt)
-            if phase == .answering { return "结论" }
+            if phase == .answering {
+                self.answerCalls += 1
+                if self.answerCalls <= self.answerFailures { throw URLError(.timedOut) }
+                return "结论"
+            }
             guard !self.responses.isEmpty else { throw AssistantError.incomplete }
             return self.responses.removeFirst()
         }, approve: { request in
@@ -37,7 +45,7 @@ private final class Harness {
             case .result(_, let summary, _): self.log.append(summary)
             case .answering: self.log.append("结论")
             }
-        })
+        }, retry: AssistantRetry(onAttempt: { self.attempts.append($0) }, sleep: { self.delays.append($0) }))
     }
 
     func run() async throws -> String {
@@ -48,6 +56,95 @@ private final class Harness {
 final class AssistantEngineTests: XCTestCase {
     private let finish = #"{"tool":"finish"}"#
     private let write = #"{"tool":"create_task","arguments":{"title":"提交周报","time":"2027-01-15 12:30"}}"#
+
+    @MainActor func testFifthAnswerSucceedsWithoutReplayingApprovalOrWrite() async throws {
+        let h = Harness([write, finish])
+        h.answerFailures = 4
+        let answer = try await h.run()
+        XCTAssertEqual(answer, "结论")
+        XCTAssertEqual(h.answerCalls, 5)
+        XCTAssertEqual(h.delays, [1, 2, 4, 8])
+        XCTAssertEqual(h.attempts, [2, 3, 4, 5, nil])
+        XCTAssertEqual(h.operations.map(\.action), [.create])
+        XCTAssertEqual(h.approved, h.operations)
+        XCTAssertEqual(Set(h.prompts.suffix(5)).count, 1)
+    }
+
+    @MainActor func testFifthFailureReportsLastErrorAndStops() async {
+        let h = Harness([finish])
+        h.answerFailures = 6
+        do {
+            _ = try await h.run()
+            XCTFail("must not try a sixth time")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("已尝试 5 次"))
+            XCTAssertTrue(error.localizedDescription.contains(URLError(.timedOut).localizedDescription))
+        }
+        XCTAssertEqual(h.answerCalls, 5)
+        XCTAssertEqual(h.delays, [1, 2, 4, 8])
+        XCTAssertEqual(h.attempts, [2, 3, 4, 5, nil])
+    }
+
+    @MainActor func testPlanRepairSharesOneLimitAndCannotExecuteSixthResponse() async {
+        let h = Harness(Array(repeating: "invalid JSON", count: 5) + [write])
+        do { _ = try await h.run(); XCTFail("expected invalid plan") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("已尝试 5 次")) }
+        XCTAssertEqual(h.prompts.count, 5)
+        XCTAssertEqual(h.responses, [write])
+        XCTAssertTrue(h.approved.isEmpty)
+        XCTAssertTrue(h.operations.isEmpty)
+    }
+
+    @MainActor func testCancellationDuringBackoffDoesNotIssueAnotherRequest() async {
+        let waiting = expectation(description: "waiting before the second request")
+        let h = Harness([])
+        let retry = AssistantRetry(onAttempt: { h.attempts.append($0) }, sleep: { _ in
+            waiting.fulfill()
+            try await Task.sleep(for: .seconds(30))
+        })
+        let request = Task {
+            try await retry.run { _ -> String in
+                h.answerCalls += 1
+                throw URLError(.networkConnectionLost)
+            }
+        }
+        await fulfillment(of: [waiting], timeout: 3)
+        request.cancel()
+        do { _ = try await request.value; XCTFail("expected cancellation") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(h.answerCalls, 1)
+        XCTAssertEqual(h.attempts, [2, nil])
+    }
+
+    @MainActor func testChangedConfigurationDuringWaitInvalidatesRetry() async {
+        let h = Harness([])
+        let retry = AssistantRetry(check: {
+            if !h.delays.isEmpty { throw CancellationError() }
+        }, sleep: { h.delays.append($0) })
+        do {
+            _ = try await retry.run { _ -> String in
+                h.answerCalls += 1
+                throw AssistantError.incomplete
+            }
+            XCTFail("expected cancellation")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(h.answerCalls, 1)
+    }
+
+    func testRetryStatusDoesNotCountAsAnotherToolOrEnterHistory() throws {
+        let start = Date(timeIntervalSince1970: 120)
+        var trace = AssistantTrace(model: "model", started: start)
+        trace.record("读取任务草稿", "1 条草稿")
+        trace.move(to: .answering)
+        trace.showRetry(3)
+        XCTAssertEqual(trace.summary(at: start.addingTimeInterval(7)), "正在回复 · 自动重试 3/5 · 7 秒 · 1 项操作")
+        trace.finish(.stopped)
+        trace.showRetry(4)
+        XCTAssertNil(trace.retryAttempt)
+        let saved = try XCTUnwrap(AssistantTrace.restore(trace.archived))
+        XCTAssertNil(saved.retryAttempt)
+        XCTAssertEqual(saved.steps.count, 1)
+    }
 
     @MainActor func testLoopGroundsNextActionAndFinalReply() async throws {
         let h = Harness([

@@ -202,7 +202,7 @@ struct TaskTodayView: View {
                 try await run.prepare(.daily, question: question, history: context, pageContext: snapshot.context,
                                       workspace: workspace, online: searchWeb)
                 run.record("汇总今日任务", "待办 \(snapshot.pending.count) 项，逾期 \(snapshot.overdue.count) 项，已完成 \(snapshot.completed.count) 项")
-                let output = try await run.respond(
+                let message = try await run.respond(
                     system: TaskOverviewReply.instructions + "\n前文是今天这段对话的记忆，请承接用户明确说过的偏好与问题；本轮最新任务统计优先于历史回答，不重复执行旧请求。",
                     prompt: snapshot.context + "\n最近对话（仅用于理解问题）：\n" + context + "\n用户问题：" + (question.isEmpty ? "分析今天的任务情况，简短说明先做什么。" : question),
                     onProgress: { partial in
@@ -210,10 +210,10 @@ struct TaskTodayView: View {
                               let index = messages.firstIndex(where: { $0.id == assistant.id }) else { return }
                         messages[index].text = partial
                         if Date().timeIntervalSince(lastProgressSaved) >= 0.5 { lastProgressSaved = Date(); persistConversation() }
-                    }
+                    },
+                    decode: ModelReplyPreview.finishedSummary(in:)
                 )
                 try Task.checkCancellation()
-                let message = try ModelReplyPreview.finishedSummary(in: output)
                 guard current == token, revision == store.revision,
                       let index = messages.firstIndex(where: { $0.id == assistant.id }) else { return }
                 let concise = String(message.prefix(1900))

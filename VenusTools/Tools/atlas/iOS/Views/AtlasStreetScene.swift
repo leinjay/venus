@@ -132,6 +132,7 @@ struct AtlasStreetScene: UIViewRepresentable {
             "key": window.key, "base": window.base, "progress": window.progress, "points": window.points,
             "time": pose.timestamp.timeIntervalSince1970, "reduce": UIAccessibility.isReduceMotionEnabled,
             "approach": approach, "junction": hasApproach ? window.turn : -1000, "lanes": lanes,
+            "streetTraffic": guidance.streetTraffic, "refreshed": guidance.trafficIsLive,
             "turnAt": window.turn, "sections": sections, "areaKey": area.query.key,
             "showLanes": showsLanes, "offsetX": (area.origin.x - window.origin.x) * window.scale,
             "offsetZ": (area.origin.y - window.origin.y) * window.scale,

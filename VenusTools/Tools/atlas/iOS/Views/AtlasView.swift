@@ -86,6 +86,7 @@ struct AtlasView: View {
     @State private var observation: AtlasDriveObservation?
     @State private var lastWeatherAttempt: Date?
     @State private var driveWeatherSource: AtlasWeather.Source?
+    @AppStorage(AtlasRoutingSettings.trafficKey) private var refreshTraffic = true
     @AppStorage(AtlasRoutingSettings.lanesKey) private var showsLanes = true
     @State private var laneMatch: (AtlasLaneGuidance.Query, AtlasLaneDiagram)?
     @State private var dockHeight: CGFloat = 0
@@ -264,6 +265,16 @@ struct AtlasView: View {
         .toolbarBackground(.hidden, for: .tabBar)
         .fullScreenCover(isPresented: $showDriveDemo) { AtlasStreetDemo() }
         .onChange(of: nearby != nil) { _, available in if !available { streetReady = false } }
+        .task(id: store.isNavigating ? guidance.trafficSession : nil) {
+            guard store.isNavigating, let session = guidance.trafficSession else { return }
+            while !Task.isCancelled && session == guidance.trafficSession && store.isNavigating {
+                guidance.checkTraffic(enabled: refreshTraffic)
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+        .onChange(of: refreshTraffic) { _, enabled in
+            if !enabled { guidance.suspendTraffic() }
+        }
         .task(id: streetRequest) {
             guard let query = streetQuery else { neighborhood = nil; return }
             let urls = await cityDownloads.packages(for: query, download: automaticAreas)
@@ -484,13 +495,16 @@ struct AtlasView: View {
                     AtlasMapLine(points: $0.points, style: isGuiding ? .context : $0.kind == .walking ? .transitWalk : .route)
                 }
             }
-            return [AtlasMapLine(points: leg.points, style: isGuiding ? (index > guidance.activeLegIndex ? remaining : .context) : .route)]
+            let upcoming = isGuiding && index > guidance.activeLegIndex
+            let style: AtlasMapLine.Style = isGuiding ? (upcoming ? remaining : .context) : .route
+            return [AtlasMapLine(points: leg.points, style: style, traffic: upcoming ? guidance.traffic(for: index) : [])]
         }
         guard isGuiding else { return trailLines + routeLines }
         guard !guidance.arrived else { return routeLines }
         let style: AtlasMapLine.Style = guidance.transit?.stage.kind == .walking ? .remainingWalk : remaining
         let turn = guidance.turnLine
-        return routeLines + [AtlasMapLine(points: guidance.activeLine, style: style, startOffset: guidance.activeLineOffset)] +
+        return routeLines + [AtlasMapLine(points: guidance.activeLine, style: style, startOffset: guidance.activeLineOffset,
+                                        traffic: guidance.traffic(for: guidance.activeLegIndex))] +
             (turn.count > 1 ? [AtlasMapLine(points: turn, style: .turn)] : [])
     }
 
@@ -759,7 +773,7 @@ struct AtlasView: View {
                     }
                 }
                 if let route = guidance.route, route.mode == .driving, let update = guidance.update, bounds.size.height > 155 {
-                    AtlasNavigationTrafficBar(sections: guidance.trafficSections, total: route.distance, remaining: update.remainingDistance)
+                    AtlasNavigationTrafficBar(sections: guidance.trafficSections, refreshed: guidance.trafficIsLive, total: route.distance, remaining: update.remainingDistance)
                         .frame(height: min(420, bounds.size.height * 0.9))
                 }
             }
@@ -815,6 +829,34 @@ struct AtlasView: View {
         }
     }
 
+    @ViewBuilder private var trafficNotice: some View {
+        if !guidance.arrived, store.isNavigating, !guidance.trafficLabel.isEmpty {
+            if let offer = guidance.fasterRoute {
+                HStack(spacing: 8) {
+                    Label("前方严重拥堵", systemImage: "car.2.fill").font(.subheadline.bold())
+                    Spacer(minLength: 0)
+                    Button("换路省约\(offer.minutes)分钟") {
+                        guidance.acceptFasterRoute(at: store.navigationFix)
+                        followNavigation()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button(action: guidance.declineFasterRoute) {
+                        Image(systemName: "xmark").frame(width: 36, height: 44)
+                    }.accessibilityLabel("保持原路线")
+                }
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.horizontal, 10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            } else {
+                Text(guidance.trafficLabel)
+                    .font(.caption2.weight(.semibold)).monospacedDigit()
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(.regularMaterial, in: Capsule())
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+
     private var guidanceDock: some View {
         VStack(spacing: 7) {
             if streetVisible {
@@ -855,6 +897,7 @@ struct AtlasView: View {
                     }
                 }
             }
+            trafficNotice
             if let update = guidance.update {
                 AtlasTripProgressView(distance: update.remainingDistance, duration: update.remainingTime,
                                       arrived: guidance.arrived, onExit: {

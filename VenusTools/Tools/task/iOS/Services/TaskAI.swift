@@ -60,16 +60,17 @@ enum TaskAI {
         let candidateText = available.map { "\($0.id.uuidString):\($0.title)" }.joined(separator: "\n")
         let now = ISO8601DateFormatter().string(from: Date())
         let prompt = "当前时间：\(now)，设备时区：\(TimeZone.current.identifier)，本地日历日：\(TaskSchedule.dayString(Date()))\n最新草稿（属性以此为准）：\(json)\n最近对话（仅供理解本轮意图，不重放旧修改）：\(transcript)\n依赖候选：\(candidateText)\n本轮用户输入：\(input)"
-        let output = try await run.respond(system: singleSystem, prompt: prompt, images: imageJPEGs, onProgress: onProgress)
-        let object: [String: Any]
-        switch try TaskDraftReply(output) {
-        case .text(let message): return TaskAIProposal(task: draft, fields: [], message: message)
-        case .object(let value): object = value
+        return try await run.respond(system: singleSystem, prompt: prompt, images: imageJPEGs, onProgress: onProgress) { output in
+            let object: [String: Any]
+            switch try TaskDraftReply(output) {
+            case .text(let message): return TaskAIProposal(task: draft, fields: [], message: message)
+            case .object(let value): object = value
+            }
+            guard let changes = object["changes"] as? [String: Any] else { throw TaskFailure("模型返回了不支持的属性，请重试或手动编辑") }
+            let (result, fields) = try applyChanges(changes, input: ChatInput(input).question, to: draft, available: Array(available))
+            try validateDraft(result, among: candidates, previous: draft)
+            return TaskAIProposal(task: result, fields: fields, message: replyMessage(object))
         }
-        guard let changes = object["changes"] as? [String: Any] else { throw TaskFailure("模型返回了不支持的属性，请重试或手动编辑") }
-        let (result, fields) = try applyChanges(changes, input: ChatInput(input).question, to: draft, available: Array(available))
-        try validateDraft(result, among: candidates, previous: draft)
-        return TaskAIProposal(task: result, fields: fields, message: replyMessage(object))
     }
 
     @MainActor
@@ -101,8 +102,16 @@ enum TaskAI {
         依赖候选：\(candidateText)
         本轮用户输入：\(input)
         """
-        let (reply, lookedUpIDs) = try await batchResponse(prompt: prompt, imageJPEGs: imageJPEGs, candidates: candidates,
-                                                          now: now, run: run, onProgress: onProgress)
+        return try await batchResponse(prompt: prompt, imageJPEGs: imageJPEGs, candidates: candidates,
+                                       now: now, run: run, onProgress: onProgress) { reply, lookedUpIDs in
+            try decodeBatch(reply, input: input, drafts: drafts, candidates: candidates,
+                            directCandidates: directCandidates, lookedUpIDs: lookedUpIDs)
+        }
+    }
+
+    private static func decodeBatch(_ reply: TaskDraftReply, input: String, drafts: [ReminderItem],
+                                    candidates: [ReminderItem], directCandidates: [ReminderItem],
+                                    lookedUpIDs: Set<UUID>) throws -> TaskAIBatchProposal {
         let object: [String: Any]
         switch reply {
         case .text(let message): return TaskAIBatchProposal(tasks: drafts, message: message)
@@ -154,10 +163,16 @@ enum TaskAI {
         return TaskAIBatchProposal(tasks: result, message: replyMessage(object))
     }
 
+    private enum BatchStep {
+        case lookup(TaskLookup)
+        case proposal(TaskAIBatchProposal)
+    }
+
     @MainActor
     private static func batchResponse(prompt: String, imageJPEGs: [Data], candidates: [ReminderItem], now: Date,
                                       run: ConversationRun,
-                                      onProgress: (@MainActor @Sendable (String) -> Void)?) async throws -> (TaskDraftReply, Set<UUID>) {
+                                      onProgress: (@MainActor @Sendable (String) -> Void)?,
+                                      finish: (TaskDraftReply, Set<UUID>) throws -> TaskAIBatchProposal) async throws -> TaskAIBatchProposal {
         let maxQueries = 5
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -166,16 +181,24 @@ enum TaskAI {
         for count in 0...maxQueries {
             try Task.checkCancellation()
             let instructions = count < maxQueries ? lookupInstructions : "本轮任务查询次数已用完。请根据现有结果回复，说明显示范围，不再发起查询。"
-            let output = try await run.respond(system: batchSystem + "\n" + instructions, prompt: context,
-                                               images: imageJPEGs, onProgress: onProgress)
-            let reply = try TaskDraftReply(output)
-            guard case .object(let object) = reply, let query = object["query_tasks"] else { return (reply, lookedUpIDs) }
-            guard count < maxQueries else { break }
-            guard object.count == 1, let args = query as? [String: Any],
-                  Set(args.keys).isSubset(of: ["id", "keyword", "status", "fromDate", "toDate", "offset", "limit"]),
-                  let data = try? JSONSerialization.data(withJSONObject: args),
-                  let lookup = try? JSONDecoder().decode(TaskLookup.self, from: data) else {
-                throw TaskFailure("模型返回的任务查询格式无效，请重试")
+            let step = try await run.respond(system: batchSystem + "\n" + instructions, prompt: context,
+                                             images: imageJPEGs, onProgress: onProgress) { output -> BatchStep in
+                let reply = try TaskDraftReply(output)
+                guard case .object(let object) = reply, let query = object["query_tasks"] else {
+                    return .proposal(try finish(reply, lookedUpIDs))
+                }
+                guard count < maxQueries, object.count == 1, let args = query as? [String: Any],
+                      Set(args.keys).isSubset(of: ["id", "keyword", "status", "fromDate", "toDate", "offset", "limit"]),
+                      let data = try? JSONSerialization.data(withJSONObject: args),
+                      let lookup = try? JSONDecoder().decode(TaskLookup.self, from: data) else {
+                    throw TaskFailure("模型返回的任务查询格式无效，请重试")
+                }
+                return .lookup(lookup)
+            }
+            let lookup: TaskLookup
+            switch step {
+            case .proposal(let proposal): return proposal
+            case .lookup(let value): lookup = value
             }
             let filters = [lookup.keyword, lookup.status?.title, lookup.fromDate, lookup.toDate]
                 .compactMap { $0 }.joined(separator: " · ")

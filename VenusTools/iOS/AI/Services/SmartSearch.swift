@@ -280,7 +280,7 @@ final class SmartSearchConversation: ObservableObject {
                 if online {
                     let output = try await run.respond(
                         system: "根据本轮检索资料简要回答网页问题，使用用户所用的语言。网页无法证实时说明。你只能查询网页，无权读取设备上的任务或录音。",
-                        prompt: question, structured: false)
+                        prompt: question, structured: false, decode: { $0 })
                     try Task.checkCancellation()
                     guard let index = self.messages.indices.last, self.messages[index].id == assistant.id else { return }
                     self.messages[index].text = run.web?.appendingSources(to: output) ?? output
@@ -289,10 +289,12 @@ final class SmartSearchConversation: ObservableObject {
                     self.request = nil
                     return
                 }
-                let output = try await run.respond(system: scope.instructions, prompt: prompt, structured: false)
+                let plan = try await run.respond(system: scope.instructions, prompt: prompt, structured: false) {
+                    try SmartSearchPlan.parse($0, scope: scope)
+                }
                 try Task.checkCancellation()
                 guard let index = self.messages.indices.last, self.messages[index].id == assistant.id else { return }
-                switch try SmartSearchPlan.parse(output, scope: scope) {
+                switch plan {
                 case .clarify(let text):
                     run.record("解析查找条件", "还需要补充条件", localOnly: true)
                     self.messages[index].text = text

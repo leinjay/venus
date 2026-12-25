@@ -20,6 +20,7 @@
 		C65600000000000000000002 /* AtlasNavigationMapCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000001 /* AtlasNavigationMapCamera.swift */; };
 		C65600000000000000000006 /* AtlasNavigationLanes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000005 /* AtlasNavigationLanes.swift */; };
 		C6560000000000000000000A /* AtlasRouteGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000009 /* AtlasRouteGeometry.swift */; };
+		C65A0000000000000000000A /* AtlasTraffic.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65A00000000000000000009 /* AtlasTraffic.swift */; };
 		C6560000000000000000000C /* AtlasDriveSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6560000000000000000000B /* AtlasDriveSkin.swift */; };
 		C6560000000000000000000E /* AtlasDriveSkinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6560000000000000000000D /* AtlasDriveSkinView.swift */; };
 		C65800000000000000000002 /* AtlasStreetScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65800000000000000000001 /* AtlasStreetScene.swift */; };
@@ -247,6 +248,7 @@
 		C65800000000000000000003 /* AtlasDrive */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AtlasDrive; path = Resources/AtlasDrive; sourceTree = "<group>"; };
 		C65600000000000000000005 /* AtlasNavigationLanes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasNavigationLanes.swift; path = iOS/Views/AtlasNavigationLanes.swift; sourceTree = "<group>"; };
 		C65600000000000000000009 /* AtlasRouteGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasRouteGeometry.swift; path = iOS/Core/AtlasRouteGeometry.swift; sourceTree = "<group>"; };
+		C65A00000000000000000009 /* AtlasTraffic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasTraffic.swift; path = iOS/Core/AtlasTraffic.swift; sourceTree = "<group>"; };
 		C6560000000000000000000B /* AtlasDriveSkin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasDriveSkin.swift; path = iOS/Core/AtlasDriveSkin.swift; sourceTree = "<group>"; };
 		C6560000000000000000000D /* AtlasDriveSkinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasDriveSkinView.swift; path = iOS/Views/AtlasDriveSkinView.swift; sourceTree = "<group>"; };
 		C65800000000000000000001 /* AtlasStreetScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasStreetScene.swift; path = iOS/Views/AtlasStreetScene.swift; sourceTree = "<group>"; };
@@ -439,6 +441,7 @@
 				C65800000000000000000003 /* AtlasDrive */,
 				C65600000000000000000005 /* AtlasNavigationLanes.swift */,
 				C65600000000000000000009 /* AtlasRouteGeometry.swift */,
+				C65A00000000000000000009 /* AtlasTraffic.swift */,
 				C6560000000000000000000B /* AtlasDriveSkin.swift */,
 				C6560000000000000000000D /* AtlasDriveSkinView.swift */,
 				C65800000000000000000001 /* AtlasStreetScene.swift */,
@@ -1360,6 +1363,7 @@
 				C65600000000000000000002 /* AtlasNavigationMapCamera.swift in Sources */,
 				C65600000000000000000006 /* AtlasNavigationLanes.swift in Sources */,
 				C6560000000000000000000A /* AtlasRouteGeometry.swift in Sources */,
+				C65A0000000000000000000A /* AtlasTraffic.swift in Sources */,
 				C6560000000000000000000C /* AtlasDriveSkin.swift in Sources */,
 				C6560000000000000000000E /* AtlasDriveSkinView.swift in Sources */,
 				C65800000000000000000002 /* AtlasStreetScene.swift in Sources */,

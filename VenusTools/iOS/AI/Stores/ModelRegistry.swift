@@ -42,6 +42,7 @@ private enum ModelKeychain {
 
 enum AtlasRoutingSettings {
     private static let keyReference = "atlas.routing.amap"
+    static let trafficKey = "atlas.routing.refreshTraffic"
     static let preferDrivingKey = "atlas.routing.preferAmapDriving"
     static let lanesKey = "atlas.navigation.laneDiagrams"
 

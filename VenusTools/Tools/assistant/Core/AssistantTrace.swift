@@ -78,6 +78,7 @@ struct AssistantTrace: Codable, Equatable, Sendable {
     private(set) var activity = ""
     private(set) var started = Date()
     private(set) var pendingProgress: String?
+    private(set) var retryAttempt: Int?
     private var operationStarted: Date?
 
     private enum CodingKeys: String, CodingKey { case model, state, steps, elapsed, basis }
@@ -107,11 +108,17 @@ struct AssistantTrace: Codable, Equatable, Sendable {
         case .complete, .local: title = "已用时 \(time)"
         }
         var parts = [title]
+        if active, let retryAttempt { parts.append("自动重试 \(retryAttempt)/\(AssistantRetry.limit)") }
         if seconds > 0 && state != .complete && state != .local { parts.append(time) }
         let count = steps.count + (state == .working ? 1 : 0)
         if count > 0 { parts.append("\(count) 项操作") }
         if failureCount > 0 { parts.append("\(failureCount) 项失败") }
         return parts.joined(separator: " · ")
+    }
+
+    mutating func showRetry(_ attempt: Int?) {
+        guard active else { return }
+        retryAttempt = attempt
     }
 
     mutating func move(to value: State, activity: String = "", plan: [String] = [],
@@ -154,6 +161,7 @@ struct AssistantTrace: Codable, Equatable, Sendable {
         }
         pendingProgress = nil
         operationStarted = nil
+        retryAttempt = nil
         state = value
         self.basis = value == .complete || value == .local ? String(basis.prefix(120)) : ""
         elapsed = max(1, Int(now.timeIntervalSince(started)))

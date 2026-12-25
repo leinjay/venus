@@ -50,3 +50,19 @@ test('only real upcoming maneuver locations can produce floating turn markers',(
   assert.equal(maneuverMarker({...s,turn:'straight'},470),null);
   assert.equal(maneuverMarker({...s,turnAt:-1000},470),null);
 });
+
+test('street band follows leg mileage and can refresh without a GPS advance',()=>{
+  const {trafficPaint}=require('../../VenusTools/Tools/atlas/Resources/AtlasDrive/route.js');
+  const samples=[['unknown',100],['clear',20],['slow',50],['congested',12],['severe',5]];
+  const color=trafficPaint(samples);
+  assert.equal(color(-1),null);
+  assert.equal(color(99),'#8496ae');
+  assert.equal(color(100),'#04ce81');
+  assert.equal(color(120),'#ffc244');
+  assert.equal(color(170),'#ff4945');
+  assert.equal(color(182),'#aa173c');
+  assert.equal(color(187),null);
+  assert.equal(trafficPaint([['clear',200]])(182),'#04ce81');
+  assert.equal(trafficPaint([])(150),null);
+  assert.equal(trafficPaint(undefined)(10),null);
+});

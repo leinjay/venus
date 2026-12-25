@@ -117,11 +117,53 @@ struct AssistantRequest: Sendable, Equatable {
 
 enum AssistantError: LocalizedError {
     case invalidDecision, incomplete, unavailable(String)
+    case exhausted(String)
     var errorDescription: String? {
         switch self {
+        case .exhausted(let reason): "已尝试 \(AssistantRetry.limit) 次，仍未成功。\(reason)"
         case .invalidDecision: "无法识别模型给出的操作，请换个说法或切换模型。"
         case .incomplete: "这轮对话没有生成完整回复，请重试。"
         case .unavailable(let message): message
+        }
+    }
+}
+
+/// Retry one model exchange and its pure decoder. Approval and tool execution
+/// must stay outside the loop, even after a partially streamed answer.
+struct AssistantRetry: Sendable {
+    static let limit = 5
+    var check: @MainActor @Sendable () throws -> Void = {}
+    var onAttempt: @MainActor @Sendable (Int?) -> Void = { _ in }
+    var sleep: @MainActor @Sendable (Int) async throws -> Void = { seconds in
+        try await Task.sleep(for: .seconds(seconds))
+    }
+
+    @MainActor
+    func run<Value>(_ request: @MainActor (Int) async throws -> Value) async throws -> Value {
+        var attempt = 1
+        defer { if attempt > 1 { onAttempt(nil) } }
+        while true {
+            try Task.checkCancellation()
+            try check()
+            do {
+                let value = try await request(attempt)
+                try Task.checkCancellation()
+                return value
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw CancellationError()
+                }
+                try check()
+                guard attempt < Self.limit else {
+                    let reason = error is DecodingError ? "模型回复格式无效。" : error.localizedDescription
+                    throw AssistantError.exhausted(reason)
+                }
+                let seconds = 1 << (attempt - 1)
+                attempt += 1
+                onAttempt(attempt)
+                try await sleep(seconds)
+            }
         }
     }
 }
@@ -179,6 +221,7 @@ struct AssistantEngine: Sendable {
     let approve: @MainActor @Sendable (AssistantRequest) async -> Bool
     let execute: Executor
     let update: Update
+    var retry = AssistantRetry()
     static let limit = 8
     static let denied = "用户拒绝，未执行。不要重试或改用别的工具。"
 
@@ -191,10 +234,11 @@ struct AssistantEngine: Sendable {
     func run(question: String, history: String, now: Date = .now) async throws -> String {
         let context = try await prepare(question: question, history: history, now: now)
         try Task.checkCancellation()
-        let final = try await model(.answering, Self.answerInstructions, context.prompt + context.evidence)
-        try Task.checkCancellation()
-        guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AssistantError.incomplete }
-        return final
+        return try await retry.run { _ in
+            let final = try await model(.answering, Self.answerInstructions, context.prompt + context.evidence)
+            guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AssistantError.incomplete }
+            return final
+        }
     }
 
     /// Specialized conversations keep their own final response schema and apply validation.
@@ -213,7 +257,7 @@ struct AssistantEngine: Sendable {
         }
         context += "\n本轮用户问题：\(question)"
         guard !scope.tools.isEmpty else { return Context(prompt: context, evidence: "", denied: false) }
-        let client = Planner(model: model, update: update, scope: scope)
+        let client = Planner(model: model, update: update, scope: scope, retry: retry)
         let tools = scope.tools.map { LocalTool(action: $0, executeRequest: execute, update: update) }
         let agent = Agent<EmptyContext>(client: client, tools: tools,
             configuration: AgentConfiguration(maxIterations: Self.limit, toolTimeout: .seconds(50), approvalPolicy: .allTools))
@@ -296,6 +340,7 @@ private struct Planner: LLMClient {
     let model: AssistantEngine.Model
     let update: AssistantEngine.Update
     let scope: AssistantScope
+    let retry: AssistantRetry
     var providerIdentifier: ProviderIdentifier { .custom("Venus") }
 
     private struct Evidence: Encodable {
@@ -345,14 +390,10 @@ private struct Planner: LLMClient {
         \(catalog)
         """
         let prompt = try Self.input(messages)
-        var decision: (AssistantRequest?, [AssistantAction], String?)
-        do {
-            let text = try await model(.planning, instructions, prompt)
-            decision = try AssistantDecision.parse(text)
-        } catch AssistantError.invalidDecision {
-            try Task.checkCancellation()
-            let retry = try await model(.planning, instructions + "\n上一响应格式不正确，仅返回符合要求的 JSON。", prompt)
-            decision = try AssistantDecision.parse(retry)
+        let decision = try await retry.run { attempt in
+            let reminder = attempt == 1 ? "" : "\n请严格按约定格式仅返回一个完整的 JSON 对象。"
+            let text = try await model(.planning, instructions + reminder, prompt)
+            return try AssistantDecision.parse(text)
         }
         try Task.checkCancellation()
         guard let request = decision.0 else { return finish }

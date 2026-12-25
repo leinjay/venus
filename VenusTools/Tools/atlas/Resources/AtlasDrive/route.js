@@ -37,8 +37,20 @@ function cityDemo() {
 }
 // Distances refer to the route plan. The first section sits at the foot of
 // the progress bar. No plan means no traffic claim or red congestion badge.
+const palette={clear:'#04ce81',slow:'#ffc244',congested:'#ff4945',severe:'#aa173c',unknown:'#8496ae'};
+// buildWorld visits road samples in ascending leg mileage. Walk each boundary once.
+function trafficPaint(sections) {
+  let index=0,end=sections?.[0]?.[1]||0;
+  return meters=>{
+    if(!sections?.length||meters<0)return null;
+    while(index<sections.length&&meters>=end){
+      index++;
+      end+=sections[index]?.[1]||0;
+    }
+    return palette[sections[index]?.[0]]||null;
+  };
+}
 function plannedTraffic(sections,total,remaining) {
-  const palette={clear:'#04ce81',slow:'#ffc244',congested:'#ff4945',severe:'#aa173c',unknown:'#8496ae'};
   const lengths=(sections||[]).filter(([,m])=>Number.isFinite(m)&&m>0);
   const length=lengths.reduce((sum,[,m])=>sum+m,0);
   if(!(length>0&&total>0))return {};
@@ -63,4 +75,4 @@ function maneuverMarker(s,progress) {
   if(!(ahead>4 && ahead<=200 && s.next>0))return null;
   return s.turnAt;
 }
-if (typeof module !== 'undefined') module.exports = {streetPath,cityDemo,plannedTraffic,maneuverMarker};
+if (typeof module !== 'undefined') module.exports = {streetPath,cityDemo,plannedTraffic,trafficPaint,maneuverMarker};

@@ -200,7 +200,8 @@ struct RecordingAnalysisView: View {
                     \(question)\(instruction)
                     """,
                     structured: false,
-                    onProgress: { value in if token == id { partial = value } }
+                    onProgress: { value in if token == id { partial = value } },
+                    decode: { $0 }
                 )
                 guard token == id, let latest = store.recording(item.id), store.canUseTranscription(for: latest),
                       context == latest.analysisContext else { throw CancellationError() }

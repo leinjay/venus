@@ -183,6 +183,7 @@ private struct RemoteModelKeyButton: View {
 
 struct AtlasRoutingSettingsView: View {
     @EnvironmentObject private var navigation: AppNavigation
+    @AppStorage(AtlasRoutingSettings.trafficKey) private var refreshTraffic = true
     @AppStorage(AtlasRoutingSettings.preferDrivingKey) private var preferAmapDriving = false
     @AppStorage(AtlasRoutingSettings.lanesKey) private var showsLanes = true
     @State private var key = ""
@@ -213,8 +214,9 @@ struct AtlasRoutingSettingsView: View {
             if hasSavedKey == true {
                 Section {
                     Toggle("驾车优先使用高德路线", isOn: $preferAmapDriving)
+                    Toggle("导航中刷新高德路况", isOn: $refreshTraffic)
                 } footer: {
-                    Text("在覆盖区域优先查询高德的转向指引和规划时路况。服务不可用时尝试 Apple 地图。")
+                    Text("高德驾车导航每分钟向高德发送路线上的当前位置及剩余站点坐标。每段行程各消耗一次路径规划额度，必要时另需坐标转换。严重拥堵时提示更快路线，确认后才切换。")
                 }
             }
             Section {

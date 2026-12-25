@@ -120,6 +120,7 @@ function buildWorld(base) {
   const pos=(f,r,h,along=0)=>[f.x+f.dx*r+f.dz*along,h,f.z+f.dz*r-f.dx*along];
   function strip(f,g,l,r,h,ink) {quad(pos(f,l,h),pos(f,r,h),pos(g,r,h),pos(g,l,h),ink)}
   function patch(f,l,r,a,b,h,ink) {quad(pos(f,l,h,a),pos(f,r,h,a),pos(f,r,h,b),pos(f,l,h,b),ink)}
+  const paintTraffic=trafficPaint(state.streetTraffic);
   const startAt=base-60, finish=Math.min(path.end,base+410);
   const white=night?0xc7d4ea:0xf7f6f0;
   const edge=night?0x627292:0xd0d7db;
@@ -291,7 +292,7 @@ function buildWorld(base) {
     layer=routeLayer;
     offsets.push(layer.vertices.length/3);
     strip(f,g,-1.65,1.65,.082,night?0x146c70:0x418998);
-    strip(f,g,-.86,.86,.105,guide);
+    strip(f,g,-.86,.86,.105,paintTraffic(d+1)||guide);
     strip(f,g,-.88,-.8,.11,accent);
     strip(f,g,.8,.88,.11,accent);
     // Distance ticks sit inside the navigation ribbon, not on unverified lanes.
@@ -391,11 +392,12 @@ function hud(s) {
   if(!demo) $('road').textContent=s.road;
   const plan=demo?{gradient:s.traffic,jam:{ahead:1900,top:.67}}:plannedTraffic(s.sections,s.total,s.remaining);
   $('track').style.background=plan.gradient||'linear-gradient(#04d1a0,#00a2c9)';
-  $('scale').textContent=demo||!plan.gradient?'全程':'规划路况';
+  const trafficTitle=s.refreshed?'路况':'规划路况';
+  $('scale').textContent=demo||!plan.gradient?'全程':trafficTitle;
   const label={clear:'畅通',slow:'缓行',congested:'拥堵',severe:'严重拥堵'}[plan.current];
   $('conditions').hidden=!label;
   if(label){
-    $('conditions').textContent='规划路况';
+    $('conditions').textContent=trafficTitle;
     const b=document.createElement('b');b.textContent=label;$('conditions').append(b);
   }
   const jam=plan.jam;
@@ -419,6 +421,7 @@ function metrics(m,remaining) {
 function setState(s) {
   const changed=!state || state.key!==s.key;
   if(!demo) {
+    if(JSON.stringify(s.streetTraffic)!==JSON.stringify(state?.streetTraffic))chunk=null;
     if(s.features)features=s.features;
     else if(state?.areaKey!==s.areaKey)throw new Error('Missing local street tile');
     if(state?.areaKey!==s.areaKey || state?.showLanes!==s.showLanes)chunk=null;
