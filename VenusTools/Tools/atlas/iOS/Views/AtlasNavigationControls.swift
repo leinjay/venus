@@ -162,11 +162,17 @@ private struct AtlasOriginDownload: View {
                 title = area?.features.isEmpty == false ? "起点地图已就绪" : "起点暂无覆盖"
             }
         } label: {
-            Label(inProgress ? "下载中…" : title, systemImage: inProgress ? "clock" : "arrow.down.circle")
-                .font(.caption.bold())
-                .foregroundStyle(.blue)
-                .padding(.vertical, 5)
-                .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 4) {
+                Label(inProgress ? "地图 " + (downloads.busy ? downloads.progress.label : "准备中") : title,
+                      systemImage: inProgress ? "arrow.down.circle.fill" : "arrow.down.circle")
+                    .font(.caption.bold()).monospacedDigit()
+                if inProgress && downloads.busy {
+                    ProgressView(value: downloads.progress.fraction).frame(width: 96)
+                }
+            }
+            .foregroundStyle(.blue)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(inProgress)

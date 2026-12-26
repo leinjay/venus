@@ -10,6 +10,7 @@
 		C65000000000000000000024 /* eviltransform-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = C65000000000000000000022 /* eviltransform-LICENSE.txt */; };
 		C65000000000000000000023 /* Ferrostar-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = C65000000000000000000021 /* Ferrostar-LICENSE.txt */; };
 		C65600000000000000000008 /* AtlasLanes.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000007 /* AtlasLanes.sqlite */; };
+		C66A00000000000000000018 /* AtlasRegions.json in Resources */ = {isa = PBXBuildFile; fileRef = C66A00000000000000000017 /* AtlasRegions.json */; };
 		C65800000000000000000004 /* AtlasDrive in Resources */ = {isa = PBXBuildFile; fileRef = C65800000000000000000003 /* AtlasDrive */; };
 		C6500000000000000000001F /* AtlasNavigationControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6500000000000000000000F /* AtlasNavigationControls.swift */; };
 		C6500000000000000000001E /* AtlasAmapRoutes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6500000000000000000000E /* AtlasAmapRoutes.swift */; };
@@ -22,6 +23,7 @@
 		C6560000000000000000000A /* AtlasRouteGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65600000000000000000009 /* AtlasRouteGeometry.swift */; };
 		C65A0000000000000000000A /* AtlasTraffic.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65A00000000000000000009 /* AtlasTraffic.swift */; };
 		C6560000000000000000000C /* AtlasDriveSkin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6560000000000000000000B /* AtlasDriveSkin.swift */; };
+		C66A0000000000000000001C /* AtlasRegionIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = C66A0000000000000000001B /* AtlasRegionIndex.swift */; };
 		C6560000000000000000000E /* AtlasDriveSkinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6560000000000000000000D /* AtlasDriveSkinView.swift */; };
 		C65800000000000000000002 /* AtlasStreetScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65800000000000000000001 /* AtlasStreetScene.swift */; };
 		C65800000000000000000006 /* AtlasStreetMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65800000000000000000005 /* AtlasStreetMap.swift */; };
@@ -248,11 +250,13 @@
 		C65000000000000000000002 /* AtlasMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasMap.swift; path = iOS/Views/AtlasMap.swift; sourceTree = "<group>"; };
 		C65600000000000000000001 /* AtlasNavigationMapCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasNavigationMapCamera.swift; path = iOS/Views/AtlasNavigationMapCamera.swift; sourceTree = "<group>"; };
 		C65600000000000000000007 /* AtlasLanes.sqlite */ = {isa = PBXFileReference; lastKnownFileType = file; name = AtlasLanes.sqlite; path = Resources/AtlasLanes.sqlite; sourceTree = "<group>"; };
+		C66A00000000000000000017 /* AtlasRegions.json */ = {isa = PBXFileReference; lastKnownFileType = file; name = AtlasRegions.json; path = Resources/AtlasRegions.json; sourceTree = "<group>"; };
 		C65800000000000000000003 /* AtlasDrive */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AtlasDrive; path = Resources/AtlasDrive; sourceTree = "<group>"; };
 		C65600000000000000000005 /* AtlasNavigationLanes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasNavigationLanes.swift; path = iOS/Views/AtlasNavigationLanes.swift; sourceTree = "<group>"; };
 		C65600000000000000000009 /* AtlasRouteGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasRouteGeometry.swift; path = iOS/Core/AtlasRouteGeometry.swift; sourceTree = "<group>"; };
 		C65A00000000000000000009 /* AtlasTraffic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasTraffic.swift; path = iOS/Core/AtlasTraffic.swift; sourceTree = "<group>"; };
 		C6560000000000000000000B /* AtlasDriveSkin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasDriveSkin.swift; path = iOS/Core/AtlasDriveSkin.swift; sourceTree = "<group>"; };
+		C66A0000000000000000001B /* AtlasRegionIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasRegionIndex.swift; path = iOS/Core/AtlasRegionIndex.swift; sourceTree = "<group>"; };
 		C6560000000000000000000D /* AtlasDriveSkinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasDriveSkinView.swift; path = iOS/Views/AtlasDriveSkinView.swift; sourceTree = "<group>"; };
 		C65800000000000000000001 /* AtlasStreetScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasStreetScene.swift; path = iOS/Views/AtlasStreetScene.swift; sourceTree = "<group>"; };
 		C65800000000000000000005 /* AtlasStreetMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AtlasStreetMap.swift; path = iOS/Services/AtlasStreetMap.swift; sourceTree = "<group>"; };
@@ -444,11 +448,13 @@
 				C65000000000000000000002 /* AtlasMap.swift */,
 				C65600000000000000000001 /* AtlasNavigationMapCamera.swift */,
 				C65600000000000000000007 /* AtlasLanes.sqlite */,
+				C66A00000000000000000017 /* AtlasRegions.json */,
 				C65800000000000000000003 /* AtlasDrive */,
 				C65600000000000000000005 /* AtlasNavigationLanes.swift */,
 				C65600000000000000000009 /* AtlasRouteGeometry.swift */,
 				C65A00000000000000000009 /* AtlasTraffic.swift */,
 				C6560000000000000000000B /* AtlasDriveSkin.swift */,
+				C66A0000000000000000001B /* AtlasRegionIndex.swift */,
 				C6560000000000000000000D /* AtlasDriveSkinView.swift */,
 				C65800000000000000000001 /* AtlasStreetScene.swift */,
 				C65800000000000000000005 /* AtlasStreetMap.swift */,
@@ -1203,6 +1209,7 @@
 				C65000000000000000000024 /* eviltransform-LICENSE.txt in Resources */,
 				C65000000000000000000023 /* Ferrostar-LICENSE.txt in Resources */,
 				C65600000000000000000008 /* AtlasLanes.sqlite in Resources */,
+				C66A00000000000000000018 /* AtlasRegions.json in Resources */,
 				C65800000000000000000004 /* AtlasDrive in Resources */,
 				B92000000000000000000001 /* Resources/transcription-probe.wav in Resources */,
 				B93000000000000000000001 /* VenusTools/iOS/Resources/Assets.xcassets in Resources */,
@@ -1377,6 +1384,7 @@
 				C6560000000000000000000A /* AtlasRouteGeometry.swift in Sources */,
 				C65A0000000000000000000A /* AtlasTraffic.swift in Sources */,
 				C6560000000000000000000C /* AtlasDriveSkin.swift in Sources */,
+				C66A0000000000000000001C /* AtlasRegionIndex.swift in Sources */,
 				C6560000000000000000000E /* AtlasDriveSkinView.swift in Sources */,
 				C65800000000000000000002 /* AtlasStreetScene.swift in Sources */,
 				C65800000000000000000006 /* AtlasStreetMap.swift in Sources */,

@@ -815,13 +815,26 @@ private struct AtlasRegionSettings: View {
     @AppStorage(AtlasStreetDownloads.preference) private var automatic = true
     @State private var confirming = false
 
+    private func bytes(_ count: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
+    }
+
     var body: some View {
         if AtlasStreetMap.dataURL == nil {
             Toggle("按需下载 3D 地图", isOn: $automatic)
             Text("3D 驾车时从 Venus Remote 下载附近区域并离线保存。可能使用蜂窝流量，下载地址对应大致区域。关闭后仍可使用已下载的地图。")
                 .font(.caption).foregroundStyle(.secondary)
-            LabeledContent("本地地图", value: storage.busy ? "下载中…" : storage.storage)
+            LabeledContent("本地地图", value: storage.storage)
                 .onAppear { storage.refresh() }
+            if storage.busy {
+                let progress = storage.progress
+                ProgressView(value: progress.fraction) {
+                    LabeledContent("3D 地图下载", value: progress.label)
+                } currentValueLabel: {
+                    Text(bytes(progress.received) + " / " + bytes(progress.total))
+                }
+                .monospacedDigit()
+            }
             if let failure = storage.failure {
                 Text(failure).font(.caption).foregroundStyle(.secondary)
             }

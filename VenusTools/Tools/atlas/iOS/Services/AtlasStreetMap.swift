@@ -135,96 +135,140 @@ actor AtlasStreetMap {
     }
 }
 
-/// Public downloads contain map data only. No location or account is sent in
-/// the request body. An asset name identifies a coarse geographic region.
-@MainActor
-final class AtlasStreetDownloads: ObservableObject {
-    static let shared = AtlasStreetDownloads()
-    static let preference = "atlas.city.automaticDownloads"
-    private static let version = "atlas-cn-20261224"
-    private static let remote = RemoteAPI.base.appendingPathComponent("atlas-maps").appendingPathComponent(version)
-    static let license = remote.appendingPathComponent("LICENSE-OSM.txt")
-    private static let session: URLSession = {
+/// Range requests use immutable file IDs. Only a verified, atomically moved
+/// SQLite file can enter the renderer. An interrupted prefix is never opened.
+private enum AtlasRegionTransfer {
+    static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
+        config.httpMaximumConnectionsPerHost = 3
         config.timeoutIntervalForResource = 180
-        return URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: RemoteRedirectGuard(), delegateQueue: nil)
     }()
+
+    static func fetch(_ item: AtlasRegionFile, remote: URL, dest: URL,
+                      progress: @escaping @MainActor @Sendable (Int) -> Void) async throws -> URL {
+        let temp = dest.appendingPathExtension("part")
+        for attempt in 0...1 {
+            try Task.checkCancellation()
+            do {
+                let existing = (try? temp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let offset = existing > item.bytes ? 0 : existing
+                await progress(offset)
+                if offset < item.bytes {
+                    var request = URLRequest(url: remote, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+                    request.setValue("VenusAtlas/2.0", forHTTPHeaderField: "User-Agent")
+                    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+                    if offset > 0 { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse, http.url == remote, remote.scheme == "https" else {
+                        throw URLError(.badServerResponse)
+                    }
+                    var received = try item.startingOffset(status: http.statusCode,
+                        contentRange: http.value(forHTTPHeaderField: "Content-Range"), requested: offset)
+                    if received == 0 {
+                        try Data().write(to: temp)
+                        if offset != 0 { await progress(0) }
+                    }
+                    let file = try FileHandle(forWritingTo: temp)
+                    defer { try? file.close() }
+                    try file.seek(toOffset: UInt64(received))
+                    var buffer = Data()
+                    for try await byte in bytes {
+                        guard received < item.bytes else { throw URLError(.cannotDecodeContentData) }
+                        buffer.append(byte)
+                        received += 1
+                        if buffer.count >= 32 * 1024 || received == item.bytes {
+                            try Task.checkCancellation()
+                            try file.write(contentsOf: buffer)
+                            buffer.removeAll(keepingCapacity: true)
+                            await progress(received)
+                        }
+                    }
+                    guard received == item.bytes else { throw URLError(.networkConnectionLost) }
+                }
+                let data = try Data(contentsOf: temp, options: .mappedIfSafe)
+                let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                guard data.count == item.bytes, digest == item.sha256 else { throw URLError(.cannotDecodeContentData) }
+                try Task.checkCancellation()
+                try FileManager.default.moveItem(at: temp, to: dest)
+                return dest
+            } catch let error as URLError {
+                if error.code == .cannotDecodeContentData || error.code == .badServerResponse {
+                    try? FileManager.default.removeItem(at: temp)
+                    await progress(0)
+                }
+                guard attempt == 0, error.code != .cancelled else { throw error }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        throw URLError(.cannotLoadFromNetwork)
+    }
+}
+
+@MainActor
+final class AtlasStreetDownloads: ObservableObject {
+    static let shared = AtlasStreetDownloads()
+    static let preference = "atlas.city.automaticDownloads"
+    private static let remote = RemoteAPI.base.appendingPathComponent("atlas-maps")
+        .appendingPathComponent(AtlasRegionIndex.version)
+    static let license = remote.appendingPathComponent("LICENSE-OSM.txt")
     private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent(AtlasStreetDownloads.version, isDirectory: true)
-    private var catalog: [Int: Package]?
-    private var pending: [String: Task<URL, Error>] = [:]
-    private var cooldown: [String: Date] = [:]
-    @Published private(set) var busy = false
+        .appendingPathComponent(AtlasRegionIndex.version, isDirectory: true)
+    private let index = Task.detached(priority: .utility) {
+        guard let url = Bundle.main.url(forResource: "AtlasRegions", withExtension: "json") else {
+            throw URLError(.fileDoesNotExist)
+        }
+        return try AtlasRegionIndex(data: Data(contentsOf: url))
+    }
+    private var pending: [Int: Task<URL, Error>] = [:]
+    private var cooldown: [Int: Date] = [:]
+    private var activeQueries = 0
+    @Published private var transfers: [Int: AtlasDownloadProgress] = [:]
     @Published private(set) var failure: String?
     @Published private(set) var storage = "暂无离线地图"
     @Published private(set) var hasFiles = false
     @Published private(set) var generation = 0
 
-    private struct Manifest: Decodable {
-        let schema: Int
-        let files: [Package]
-    }
-    private struct Package: Decodable {
-        let id, bytes: Int
-        let sha256: String
-        let tiles: [Int]
-        var name: String { "area-\(id).sqlite" }
+    var busy: Bool { !transfers.isEmpty }
+    var progress: AtlasDownloadProgress {
+        AtlasDownloadProgress(received: transfers.values.reduce(0) { $0 + $1.received },
+                              total: transfers.values.reduce(0) { $0 + $1.total })
     }
 
-    private func file(_ package: Package?, download: Bool) async throws -> URL {
-        let name = package?.name ?? "areas.json"
-        let dest = directory.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: dest.path) { return dest }
-        guard download, !Task.isCancelled else { throw CancellationError() }
-        if let task = pending[name] { return try await task.value }
-        if let retry = cooldown[name], retry > Date() { throw URLError(.cannotConnectToHost) }
+    private func cached(_ item: AtlasRegionFile) -> Bool {
+        let url = directory.appendingPathComponent(item.name)
+        return (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == item.bytes
+    }
+
+    private func file(_ item: AtlasRegionFile) async throws -> URL {
+        let dest = directory.appendingPathComponent(item.name)
+        if cached(item) { return dest }
+        if let task = pending[item.id] { return try await task.value }
+        if let retry = cooldown[item.id], retry > Date() { throw URLError(.cannotConnectToHost) }
         var folder = directory
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try folder.setResourceValues(flags)
-        let remote = Self.remote.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
+        let remote = Self.remote.appendingPathComponent(item.name)
+        // A moving GPS fix cancels the view's task, not this shared transfer.
         let task = Task<URL, Error> {
-            var request = URLRequest(url: remote, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
-            request.setValue("VenusAtlas/1.0", forHTTPHeaderField: "User-Agent")
-            let (tmp, response) = try await Self.session.download(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                  http.url == remote, remote.scheme == "https" else { throw URLError(.badServerResponse) }
-            let length = try tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            if let package {
-                guard length == package.bytes, length > 0, length <= 256_000_000 else {
-                    throw URLError(.cannotDecodeContentData)
-                }
-                let digest = try await Task.detached(priority: .utility) {
-                    let data = try Data(contentsOf: tmp, options: .mappedIfSafe)
-                    return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                }.value
-                guard digest == package.sha256 else { throw URLError(.cannotDecodeContentData) }
-            } else {
-                guard (1...8_000_000).contains(length) else { throw URLError(.dataLengthExceedsMaximum) }
-                let index = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: tmp))
-                guard index.schema == 1, !index.files.isEmpty else { throw URLError(.cannotParseResponse) }
+            try await AtlasRegionTransfer.fetch(item, remote: remote, dest: dest) { [weak self] count in
+                self?.transfers[item.id] = AtlasDownloadProgress(received: count, total: item.bytes)
             }
-            try Task.checkCancellation()
-            try FileManager.default.moveItem(at: tmp, to: dest)
-            return dest
         }
-        busy = true
-        pending[name] = task
-        defer {
-            pending[name] = nil
-            busy = !pending.isEmpty
-            refresh()
-        }
+        pending[item.id] = task
+        defer { pending[item.id] = nil }
         do {
             let result = try await task.value
-            cooldown[name] = nil
+            cooldown[item.id] = nil
             return result
         } catch {
-            cooldown[name] = Date().addingTimeInterval(60)
+            cooldown[item.id] = Date().addingTimeInterval(30)
             throw error
         }
     }
@@ -232,40 +276,50 @@ final class AtlasStreetDownloads: ObservableObject {
     func packages(for query: AtlasStreetMap.Query, download: Bool,
                   onPartial: (([URL]) async -> Void)? = nil) async -> [URL] {
         if let bundled = AtlasStreetMap.dataURL { return [bundled] }
+        let catalog: AtlasRegionIndex
+        do { catalog = try await index.value }
+        catch { failure = "地图索引不可用，请更新应用。"; return [] }
+        guard !Task.isCancelled else { return [] }
+        let packages = catalog.packages(cells: query.keys, cached: cached)
         var result: [URL] = []
-        var failed = false
-        do {
-            if catalog == nil {
-                let url = try await file(nil, download: download)
-                let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url))
-                var entries: [Int: Package] = [:]
-                for package in manifest.files {
-                    for tile in package.tiles { entries[tile] = package }
-                }
-                catalog = entries
-            }
-            var seen = Set<Int>()
-            let packages = query.keys.compactMap { cell -> Package? in
-                let tile = (cell / 4_000_000) * 10_000 + (cell % 100_000) / 40
-                guard let item = catalog?[tile], seen.insert(item.id).inserted else { return nil }
-                return item
-            }
-            // The centre cell comes first. Show it before waiting on a second
-            // region at the boundary, even when that second download is slow.
-            for item in packages {
-                if Task.isCancelled { return [] }
-                if download, !result.isEmpty, !FileManager.default.fileExists(atPath: directory.appendingPathComponent(item.name).path) {
-                    await onPartial?(result)
-                }
-                do { result.append(try await file(item, download: download)) }
-                catch is CancellationError { continue }
-                catch { failed = true }
-            }
-        } catch is CancellationError { return [] }
-        catch { failed = true }
-        if !Task.isCancelled {
-            failure = failed ? "地图包下载失败，暂用已存数据或系统地图。" : nil
+        var missing: [AtlasRegionFile] = []
+        for item in packages {
+            if cached(item) { result.append(directory.appendingPathComponent(item.name)) }
+            else { missing.append(item) }
         }
+        guard download, !missing.isEmpty else {
+            if download { failure = nil }
+            return result
+        }
+        failure = nil
+        activeQueries += 1
+        defer {
+            activeQueries -= 1
+            if activeQueries == 0 {
+                transfers.removeAll()
+                refresh()
+            }
+        }
+        for item in missing where transfers[item.id] == nil {
+            transfers[item.id] = AtlasDownloadProgress(received: 0, total: item.bytes)
+        }
+        var message: String?
+        for item in missing {
+            if Task.isCancelled { return [] }
+            if !result.isEmpty { await onPartial?(result) }
+            if Task.isCancelled { return [] }
+            do { result.append(try await file(item)) }
+            catch is CancellationError { return [] }
+            catch {
+                if let e = error as? URLError, e.code == .cannotDecodeContentData {
+                    message = "地图包校验失败，请重新下载。"
+                } else {
+                    message = "地图下载中断，可重试续传。\(error.localizedDescription)"
+                }
+                transfers[item.id] = nil
+            }
+        }
+        if !Task.isCancelled { failure = message }
         return result
     }
 
@@ -279,8 +333,8 @@ final class AtlasStreetDownloads: ObservableObject {
         let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
         let packages = urls.filter { $0.pathExtension == "sqlite" }
         let bytes = packages.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-        hasFiles = !packages.isEmpty
-        storage = hasFiles ? "\(packages.count) 个区域包 · " + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) : "暂无离线地图"
+        hasFiles = !packages.isEmpty || urls.contains { $0.pathExtension == "part" }
+        storage = !packages.isEmpty ? "\(packages.count) 个区域包 · " + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) : (hasFiles ? "待续传" : "暂无离线地图")
     }
 
     func clear() {
@@ -289,7 +343,6 @@ final class AtlasStreetDownloads: ObservableObject {
             if FileManager.default.fileExists(atPath: directory.path) {
                 try FileManager.default.removeItem(at: directory)
             }
-            catalog = nil
             refresh()
             retry()
         } catch { failure = "暂时无法清理离线地图。" }

@@ -834,7 +834,7 @@ struct AtlasView: View {
 
     private var cityStatusTitle: String {
         if !streetEligible { return "待定位匹配" }
-        if cityDownloads.busy { return "下载地图中" }
+        if cityDownloads.busy { return "地图 " + cityDownloads.progress.label }
         if streetQuery == nil || neighborhood?.features.isEmpty != false { return "系统 3D" }
         return "3D 加载中"
     }
@@ -889,6 +889,19 @@ struct AtlasView: View {
     private var guidanceDock: some View {
         VStack(spacing: 7) {
             if streetVisible {
+                if cityDownloads.busy {
+                    HStack(spacing: 6) {
+                        ProgressView(value: cityDownloads.progress.fraction)
+                            .frame(width: 58).tint(.mint)
+                        Text("地图 " + cityDownloads.progress.label).monospacedDigit()
+                    }
+                    .font(.caption2.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(AtlasNavigationStyle.banner.opacity(0.95), in: Capsule())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else if cityDownloads.failure != nil && automaticAreas {
+                    cityStatus.frame(maxWidth: .infinity, alignment: .leading)
+                }
                 cityTools
             } else if !guidance.arrived {
                 HStack(spacing: 8) {
