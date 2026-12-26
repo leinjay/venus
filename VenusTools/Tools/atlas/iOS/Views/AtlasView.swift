@@ -74,6 +74,7 @@ struct AtlasView: View {
     @ObservedObject private var cityDownloads = AtlasStreetDownloads.shared
     @AppStorage(AtlasStreetDownloads.preference) private var automaticAreas = true
     @State private var neighborhood: AtlasStreetMap.Area?
+    @State private var completedStreetRequest: String?
     @State private var streetReady = false
     @State private var streetFailed = false
     @State private var expiredPose: Date?
@@ -160,16 +161,22 @@ struct AtlasView: View {
         guard streetEligible, let pose = guidance.pose else { return nil }
         return AtlasStreetMap.Query(coordinate: pose.coordinate, datum: AtlasMaps.mainlandDatum)
     }
-    private var nearby: AtlasStreetMap.Area? {
-        guard let neighborhood, !neighborhood.features.isEmpty, let query = streetQuery,
-              query.shifted == neighborhood.query.shifted,
-              abs(query.x - neighborhood.query.x) <= 1, abs(query.y - neighborhood.query.y) <= 1 else { return nil }
-        return neighborhood
+    private var streetArea: AtlasStreetMap.Area? {
+        guard let query = streetQuery else { return nil }
+        if let neighborhood, !neighborhood.features.isEmpty,
+           query.shifted == neighborhood.query.shifted,
+           abs(query.x - neighborhood.query.x) <= 1, abs(query.y - neighborhood.query.y) <= 1 {
+            return neighborhood
+        }
+        // Keep the same live camera and HUD while the verified city data loads.
+        // Once loading finishes, a missing map still falls back to MapKit.
+        guard automaticAreas, completedStreetRequest != streetRequest else { return nil }
+        return .routeOnly(query)
     }
-    private var streetVisible: Bool { streetReady && nearby != nil }
+    private var streetVisible: Bool { streetReady && streetArea != nil }
 
     @ViewBuilder private var streetOverlay: some View {
-        if let area = nearby,
+        if let area = streetArea,
            let source = AtlasStreetScene.live(guidance, skin: driveSkin, area: area, showsLanes: showsLanes,
                diagram: laneMatch.flatMap { $0.0 == laneQuery ? $0.1 : nil },
                speed: store.navigationFix?.speed ?? -1, symbol: guidanceSymbol) {
@@ -268,7 +275,7 @@ struct AtlasView: View {
         .toolbar(guidance.route == nil && directionsStops == nil ? .visible : .hidden, for: .tabBar)
         .toolbarBackground(.hidden, for: .tabBar)
         .fullScreenCover(isPresented: $showDriveDemo) { AtlasStreetDemo() }
-        .onChange(of: nearby != nil) { _, available in if !available { streetReady = false } }
+        .onChange(of: streetArea != nil) { _, available in if !available { streetReady = false } }
         .task(id: store.isNavigating ? guidance.trafficSession : nil) {
             guard store.isNavigating, let session = guidance.trafficSession else { return }
             while !Task.isCancelled && session == guidance.trafficSession && store.isNavigating {
@@ -280,11 +287,21 @@ struct AtlasView: View {
             if !enabled { guidance.suspendTraffic() }
         }
         .task(id: streetRequest) {
-            guard let query = streetQuery else { neighborhood = nil; return }
-            let urls = await cityDownloads.packages(for: query, download: automaticAreas)
+            let request = streetRequest
+            guard let query = streetQuery else {
+                neighborhood = nil
+                completedStreetRequest = nil
+                return
+            }
+            let urls = await cityDownloads.packages(for: query, download: automaticAreas) { partial in
+                let area = await AtlasStreetMap.shared.area(for: query, files: partial)
+                if !Task.isCancelled, let area, !area.features.isEmpty { neighborhood = area }
+            }
             guard !Task.isCancelled else { return }
             let result = await AtlasStreetMap.shared.area(for: query, files: urls)
-            if !Task.isCancelled { neighborhood = result }
+            guard !Task.isCancelled else { return }
+            neighborhood = result
+            completedStreetRequest = request
         }
         .onChange(of: use3D) { _, _ in streetFailed = false }
         .onChange(of: cityEnabled) { _, _ in streetFailed = false }

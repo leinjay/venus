@@ -742,7 +742,7 @@ extension AtlasGuidance {
               abs(now.timeIntervalSince(pose.timestamp)) < 90, totalLength - traveled > 35 else { return }
         nextTrafficRequest = now.addingTimeInterval(AtlasTraffic.interval)
         guard let key = try? AtlasRoutingSettings.key() else {
-            trafficFailure = "高德 Key 不可用"
+            trafficFailure = "实时路况暂停 · 高德 Key 不可用"
             publishTraffic(route)
             return
         }

@@ -28,6 +28,9 @@ actor AtlasStreetMap {
         var center: AtlasCoordinate {
             AtlasCoordinate(CLLocationCoordinate2D(latitude: Double(y) / 800, longitude: Double(x) / 800))
         }
+        var origin: MKMapPoint {
+            MKMapPoint((shifted ? AtlasGCJ02.offset(center) : center).value)
+        }
         init?(coordinate: AtlasCoordinate, datum: AtlasMapDatum?) {
             guard let datum, AtlasGCJ02.isWithinBounds(coordinate) else { return nil }
             shifted = datum == .gcj02
@@ -41,6 +44,15 @@ actor AtlasStreetMap {
         let query: Query
         let origin: MKMapPoint
         let features: [[Double]]
+        let sourceCount: Int
+
+        // WebKit caches the features by this key. The first package can arrive
+        // while the vehicle is still in the same cell as the initial route.
+        var renderKey: String { "\(query.key)/\(sourceCount)" }
+
+        static func routeOnly(_ query: Query) -> Area {
+            Area(query: query, origin: query.origin, features: [], sourceCount: 0)
+        }
     }
 
     private var cells: [Int: [[Int]]] = [:]
@@ -51,7 +63,7 @@ actor AtlasStreetMap {
         guard !files.isEmpty else { return nil }
         if sources != files { cells.removeAll(); sources = files }
         let center = query.center
-        let origin = MKMapPoint((query.shifted ? AtlasGCJ02.offset(center) : center).value)
+        let origin = query.origin
         let scale = MKMetersPerMapPointAtLatitude(center.latitude)
         let keys = query.keys
         if cells.count > 36 { cells = cells.filter { keys.contains($0.key) } }
@@ -89,7 +101,7 @@ actor AtlasStreetMap {
         }
         let covered = nearby.contains { $0.meters <= 135 && $0.row.first == 1 }
         let items = covered ? nearby.sorted { $0.meters < $1.meters }.prefix(1200).map { $0.row } : []
-        return Area(query: query, origin: origin, features: items)
+        return Area(query: query, origin: origin, features: items, sourceCount: files.count)
     }
 
     private static func load(_ url: URL, keys: [Int], into loaded: inout [Int: [[Int]]]) {
@@ -217,7 +229,8 @@ final class AtlasStreetDownloads: ObservableObject {
         }
     }
 
-    func packages(for query: AtlasStreetMap.Query, download: Bool) async -> [URL] {
+    func packages(for query: AtlasStreetMap.Query, download: Bool,
+                  onPartial: (([URL]) async -> Void)? = nil) async -> [URL] {
         if let bundled = AtlasStreetMap.dataURL { return [bundled] }
         var result: [URL] = []
         var failed = false
@@ -232,10 +245,18 @@ final class AtlasStreetDownloads: ObservableObject {
                 catalog = entries
             }
             var seen = Set<Int>()
-            for cell in query.keys {
+            let packages = query.keys.compactMap { cell -> Package? in
                 let tile = (cell / 4_000_000) * 10_000 + (cell % 100_000) / 40
-                guard let item = catalog?[tile], seen.insert(item.id).inserted else { continue }
+                guard let item = catalog?[tile], seen.insert(item.id).inserted else { return nil }
+                return item
+            }
+            // The centre cell comes first. Show it before waiting on a second
+            // region at the boundary, even when that second download is slow.
+            for item in packages {
                 if Task.isCancelled { return [] }
+                if download, !result.isEmpty, !FileManager.default.fileExists(atPath: directory.appendingPathComponent(item.name).path) {
+                    await onPartial?(result)
+                }
                 do { result.append(try await file(item, download: download)) }
                 catch is CancellationError { continue }
                 catch { failed = true }

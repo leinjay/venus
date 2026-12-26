@@ -260,6 +260,11 @@ function buildWorld(base) {
     if(d%6===0) roadSamples.push(f);
     const cross=intersection(d), gap=Math.abs(d+1-cross);
     if(demo)strip(f,g,left,right,0,roadColor);
+    // A schematic corridor follows only the matched route during loading.
+    // Never infer road edges, lane counts or junctions from the route line.
+    else if(!features.length) {
+      strip(f,g,-5.6,5.6,0,roadColor);
+    }
     if(demo && gap>9) {
       for(const r of [left,right]) {
         verge(f,g,r,d);
@@ -363,7 +368,8 @@ function buildWorld(base) {
 
 const symbols={left:'↰',right:'↱',slight_left:'↖',slight_right:'↗',through:'↑',reverse:'↶',merge_to_left:'↖',merge_to_right:'↗',sharp_left:'↰',sharp_right:'↱'};
 function hud(s) {
-  $('mode').textContent=demo?'模拟驾驶':'城市 3D';
+  $('mode').textContent=demo?'模拟驾驶':features.length?'城市 3D':'路线 3D · 加载中';
+  $('attribution').hidden=!features.length;
   $('instruction').textContent=s.instruction;
   $('arrow').style.transform=s.turn==='right'?'scaleX(-1)':s.turn==='slightRight'?'rotate(45deg)':s.turn==='slightLeft'?'rotate(-45deg)':'none';
   const arrows={straight:'<path fill="currentColor" d="M20 45V19H7L24 2L41 19H28V45Z"/>',reverse:'<path d="M37 44V18A12 12 0 0 0 13 18V27M3 20L13 30L23 20" stroke="currentColor" fill="none" stroke-width="6"/>'};
@@ -409,8 +415,12 @@ function hud(s) {
     $('jam').style.right=demo?'-9px':'22px';
   }
   $('progress').style.top=Math.max($('mode').offsetTop+45,innerHeight*.215)+'px';
-  $('view').style.setProperty('--speedTop',($('turn').offsetTop+$('turn').offsetHeight+12)+'px');
   metrics(s.next,s.remaining/s.total);
+  positionSpeed();
+}
+function positionSpeed() {
+  // iOS can apply the safe inset after the first paint, before the next GPS fix.
+  $('view').style.setProperty('--speedTop','calc(var(--top) + '+($('turn').offsetHeight+18)+'px)');
 }
 function metrics(m,remaining) {
   $('meters').textContent=m>=1000?(m/1000).toFixed(1):Math.max(0,Math.round(m));
@@ -516,6 +526,7 @@ function tick(t) {
 
 resize();
 window.addEventListener('resize',resize);
+new ResizeObserver(positionSpeed).observe($('turn'));
 if(demo){
   let theme=0;
   function preview() {

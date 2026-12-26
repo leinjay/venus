@@ -34,9 +34,9 @@ struct AtlasStreetScene: UIViewRepresentable {
         func send(to web: WKWebView) {
             guard active, loaded, case let .guidance(frame, area) = parent.source else { return }
             var sample = frame
-            if sentArea != area.query.key {
+            if sentArea != area.renderKey {
                 sample["features"] = area.features
-                sentArea = area.query.key
+                sentArea = area.renderKey
             }
             guard let data = try? JSONSerialization.data(withJSONObject: sample, options: .sortedKeys) else {
                 DispatchQueue.main.async { self.fail() }
@@ -133,7 +133,7 @@ struct AtlasStreetScene: UIViewRepresentable {
             "time": pose.timestamp.timeIntervalSince1970, "reduce": UIAccessibility.isReduceMotionEnabled,
             "approach": approach, "junction": hasApproach ? window.turn : -1000, "lanes": lanes,
             "streetTraffic": guidance.streetTraffic, "refreshed": guidance.trafficIsLive,
-            "turnAt": window.turn, "sections": sections, "areaKey": area.query.key,
+            "turnAt": window.turn, "sections": sections, "areaKey": area.renderKey,
             "showLanes": showsLanes, "offsetX": (area.origin.x - window.origin.x) * window.scale,
             "offsetZ": (area.origin.y - window.origin.y) * window.scale,
             "night": skin.isNight, "warm": skin.light == .dawn || skin.light == .dusk,
