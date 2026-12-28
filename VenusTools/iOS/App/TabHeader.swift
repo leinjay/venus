@@ -19,14 +19,21 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 struct TabHeader<Actions: View>: View {
     let tab: AppTab
+    var title: String? = nil
+    var leadingAction: (() -> Void)? = nil
     @ViewBuilder var actions: () -> Actions
     @EnvironmentObject private var navigation: AppNavigation
     @EnvironmentObject private var remote: RemoteAccount
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(tab.rawValue)
-                .font(.title.bold())
+            if let leadingAction {
+                Button(action: leadingAction) { TabActionIcon(symbol: "line.3.horizontal") }
+                    .accessibilityLabel("历史对话")
+                    .padding(.trailing, 4)
+            }
+            Text(title ?? tab.rawValue)
+                .font(title == nil ? .title.bold() : .headline)
                 .foregroundStyle(AppTheme.ink)
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .layoutPriority(1)

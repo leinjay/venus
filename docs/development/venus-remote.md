@@ -25,12 +25,13 @@
 
 四隅路线和路况直连高德，离线街道包仍由 Venus 托管。Remote 下发的百炼文字模型通过 `POST /oauth2/venus-domestic/v1/chat/completions` 或 `/responses` 由 Manager 代调，模型列表、账号、速率和并发都在 Manager 校验；问答仍使用 `ai_memory.json` 的场景记忆接口。转写保持 iOS 直连百炼，不写场景记忆。个人保存的百炼密钥仍用于转写。视角的百炼云朗读由 iOS 直接调用，密钥保留在本机。精听讲解由 Manager 按 `listen` 用途调用 Codex，失败时直接返回错误。阅读助手使用 Remote 登录和 Manager 托管的 GPT 会话。独立浏览器继续使用原有服务端流程。退出后可继续使用本机服务，视角在线账号和托管模型仍需登录。
 
-首页 AI 助手按需搜索。两种请求的 JSON 都仅含 `model` 和 `query`。网关校验 HTTPS、同源 Origin 和登录会话，共用每账号每分钟 12 次的搜索限额。Manager 使用服务端凭据调用百炼 Qwen4-Max，检索超时 20 秒，最多返回 6 个去重来源。`venusDomesticChat` 必须已启用并允许 `qwen4-max`。
+首页 AI 助手按需搜索。两种请求的 JSON 都仅含 `model` 和 `query`。网关校验 HTTPS、同源 Origin 和登录会话，共用每账号每分钟 12 次的搜索限额。Manager 按 `venusWebSearch` 配置启动独立的 Codex 原生实时搜索，限时 65 秒，最多返回 6 个去重来源。
 
 - 百炼模型通过 `POST /oauth2/venus-search/v1` 查询，当前模型也必须在 `venusDomesticChat` 允许列表中。
-- 托管 GPT 通过 `POST /oauth2/venus-gpt/v1/web-search` 查询，须匹配 `venusGPTChat` 的 Codex 配置和允许列表，整次请求超时 65 秒。Manager 启动一次性只读会话，保持 `isolatedDynamicTools: true`、空环境及内置搜索禁用，只提供无参数的 `venus_public_search`。工具绑定本轮已校验的关键词及线程、轮次，每轮限一次。该会话不载入对话历史、记忆或图片。Codex 仅返回来源编号，链接取自百炼搜索结果。没有成功检索和有效来源时不生成实时答复。
+- 托管 GPT 通过 `POST /oauth2/venus-gpt/v1/web-search` 查询，须匹配 `venusGPTChat` 的 Codex 配置和允许列表。搜索会话只接收本轮已校验的关键词，来源取自 Codex 原生搜索结果。没有成功检索和有效来源时不生成实时答复。
+- iPhone 使用 `Accept: text/event-stream` 接收搜索进度和结果。Nginx 在这两个路径单独转发 `Accept`，关闭响应缓冲并将读取超时设为 75 秒。普通 JSON 请求仍返回 JSON。
 
-macOS 增量安装使用 `node remote/manager/install-search.mjs /data/software/venus-remotes`，再从部署目录执行 `bash macos/remote.sh restart manager`。安装程序更新搜索模块、认证入口和 Codex 工具调用处理，保留现有记忆、MCP 与同步实现。可在仓库运行 `node --test remote/manager/venus-search.test.mjs` 验证。
+macOS 增量安装使用 `node remote/manager/install-search.mjs /data/software/venus-remotes`，再从部署目录执行 `bash macos/remote.sh restart manager`。用部署目录下的 `macos/runtime/nginx/nginx -t -p "$PWD/" -c config/nginx/nginx-macos.conf -e log/nginx/error.log` 检查配置，再以相同参数将 `-t` 换成 `-s reload` 重载 Nginx。可在仓库运行 `node --test remote/manager/venus-search.test.mjs` 验证。
 
 国内文字模型代调的增量安装使用 `node remote/manager/install-domestic.mjs /data/software/venus-remotes`。安装器更新 Manager 模块、认证路由、Nginx 限额和部署目录的 `ai_model.json` 访问策略，不改转写的 `device` 路径。安装后重启 Manager、重载 Nginx。旧版 iPhone 仍会带原有百炼密钥直连；更新后的客户端才会使用 Manager 代调。
 

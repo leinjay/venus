@@ -399,6 +399,7 @@ struct MemoryMessage: Codable {
     let text: String
     let at: Int64
     let index: Int
+    var searched: Bool? = nil
 }
 
 struct MemoryReply: Decodable {
@@ -449,8 +450,7 @@ extension RemoteAPI {
         body["action"] = action
         if image { body["image"] = true }
         if let messages {
-            body["messages"] = messages.map { ["role": $0.role, "text": $0.text,
-                                             "at": $0.at, "index": $0.index] as [String: Any] }
+            body["messages"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(messages))
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {

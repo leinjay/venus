@@ -9,6 +9,7 @@ const gateway = join(root, 'app/nginx/auth/gateway.mjs');
 const policyFile = join(root, 'app/nginx/manager/ai-policy.ts');
 const workerFile = join(root, 'app/nginx/manager/venus-codex.ts');
 const configFile = join(root, 'config/nginx-manager/ai_model.json');
+const nginxFile = join(root, 'config/nginx/auth_local.conf');
 const read = file => readFileSync(file, 'utf8');
 function install(file, content) {
     if (existsSync(file) && read(file) === content) return;
@@ -72,6 +73,30 @@ if (search.source === 'aliyun') {
 } else if (search.source !== 'codex') throw new Error('Unsupported search source');
 delete config.purposes.venusGPTChat.searchEffort;
 
+// identity_proxy.conf forwards only explicitly allowed headers. Keep SSE negotiation
+// and the longer search timeout local to the two public search endpoints.
+let nginx = read(nginxFile);
+const anchor = 'location ^~ /oauth2/ {';
+if (nginx.split(anchor).length !== 2) throw new Error('Incompatible Nginx gateway');
+for (const path of ['/oauth2/venus-search/v1', '/oauth2/venus-gpt/v1/web-search']) {
+    const location = `location = ${path} {`;
+    const block = `${location}
+    client_max_body_size 1k;
+    client_body_buffer_size 1k;
+    proxy_read_timeout 75s;
+    proxy_buffering off;
+    access_log log/nginx/access.log identity_traffic;
+    proxy_set_header Content-Type $content_type;
+    proxy_set_header Accept $http_accept;
+    include identity_proxy.conf;
+}
+
+`;
+    if (nginx.includes(block)) continue;
+    if (nginx.includes(location)) throw new Error('Conflicting search location: ' + path);
+    nginx = nginx.replace(anchor, block + anchor);
+}
+
 install(join(root, 'app/nginx/manager/codex-search.ts'), read(new URL('./codex-search.ts', import.meta.url)));
 install(join(root, 'app/nginx/manager/venus-search.ts'), read(new URL('./venus-search.ts', import.meta.url)));
 if (!read(workerFile).includes('isolatedDynamicTools:true')) throw new Error('Incompatible Codex worker');
@@ -79,3 +104,4 @@ install(workerFile, read(new URL('./venus-codex.ts', import.meta.url)));
 install(policyFile, policy);
 install(gateway, source);
 install(configFile, JSON.stringify(config, null, 2) + '\n');
+install(nginxFile, nginx);

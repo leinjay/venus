@@ -10,6 +10,7 @@ struct AssistantHome: View {
     let atlas: AtlasStore
     @EnvironmentObject private var navigation: AppNavigation
     @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var follow = true
     @State private var contentHeight: CGFloat = 0
@@ -22,14 +23,22 @@ struct AssistantHome: View {
     @State private var photo: PhotosPickerItem?
     @State private var imageError: String?
 
-    var body: some View {
+    private var drawerAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.26) }
+
+    private func showHistory(_ visible: Bool) {
+        focused = false
+        historyVisible = visible
+    }
+
+    private var chatTitle: String? {
+        session.chats.first { $0.id == session.current.id }?.label
+    }
+
+    @ViewBuilder private var chat: some View {
         VStack(spacing: 0) {
-            TabHeader(tab: .assistant) {
-                if models.managerAPI != nil {
-                    Button { historyVisible = true } label: { TabActionIcon(symbol: "clock.arrow.circlepath") }
-                        .accessibilityLabel("历史对话")
-                        .disabled(session.busy || session.loading)
-                }
+            TabHeader(tab: .assistant, title: chatTitle,
+                      leadingAction: models.managerAPI != nil && !session.busy && !session.loading ?
+                        { showHistory(true) } : nil) {
                 Button {
                     if models.managerAPI != nil { Task { await session.newChat() } }
                     else { clearing = true }
@@ -53,8 +62,45 @@ struct AssistantHome: View {
             composer
         }
         .background(AppTheme.canvas.ignoresSafeArea())
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(360, geometry.size.width * 0.78)
+            ZStack(alignment: .leading) {
+                if historyVisible {
+                    ChatLibrary(session: session, close: { showHistory(false) })
+                        .frame(width: width)
+                        .transition(.move(edge: .leading))
+                        .zIndex(0)
+                }
+                chat
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .allowsHitTesting(!historyVisible)
+                    .accessibilityHidden(historyVisible)
+                    .overlay {
+                        if historyVisible {
+                            Button { showHistory(false) } label: {
+                                AppTheme.canvas.opacity(0.72).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("关闭历史对话")
+                            .gesture(DragGesture(minimumDistance: 20).onEnded { value in
+                                if value.translation.width < -40 { showHistory(false) }
+                            })
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: historyVisible ? 26 : 0, style: .continuous))
+                    .shadow(color: .black.opacity(historyVisible ? 0.12 : 0), radius: 14, x: -2)
+                    .offset(x: historyVisible ? width : 0)
+                    .zIndex(1)
+            }
+            .animation(drawerAnimation, value: historyVisible)
+        }
+        .background(AppTheme.surface.ignoresSafeArea())
+        .toolbar(historyVisible ? .hidden : .automatic, for: .tabBar)
         .task(id: models.managerAPI?.cookie) { await session.bind() }
-        .sheet(isPresented: $historyVisible) { ChatLibrary(session: session) }
+        .onChange(of: models.managerAPI?.cookie) { _, _ in showHistory(false) }
         .sheet(item: $guide) { item in
             NavigationStack {
                 ScrollView {
@@ -95,7 +141,7 @@ struct AssistantHome: View {
                 .ignoresSafeArea()
         }
         .tint(AppTheme.pine)
-        .onDisappear { focused = false; session.stop() }
+        .onDisappear { showHistory(false); session.stop() }
         .onChange(of: scene) { _, value in if value == .background { session.stop() } }
     }
 
@@ -141,6 +187,10 @@ struct AssistantHome: View {
             }
             .onChange(of: session.busy) { _, busy in
                 if busy || follow { proxy.scrollTo("latest", anchor: .bottom) }
+            }
+            .onChange(of: session.current.id) { _, _ in
+                follow = true
+                proxy.scrollTo("latest", anchor: .bottom)
             }
             .overlay(alignment: .bottom) {
                 if !follow {
@@ -283,7 +333,7 @@ private struct AssistantReply: View {
             }
             let run = turn.run
             ChatMessageCard(text: run.trace.active ? run.preview : turn.answer, isUser: false, trace: run.trace,
-                            links: run.destinations, open: busy ? nil : open) {
+                            savedSources: turn.savedSources, links: run.destinations, open: busy ? nil : open) {
                 if run.trace.state == .failed || run.trace.state == .stopped {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(turn.failure ?? "已停止回答。").foregroundStyle(AppTheme.terracotta)
@@ -338,6 +388,7 @@ private struct AssistantTurn: Identifiable {
     var image: Data?
     let hadImage: Bool
     let run: ConversationRun
+    var savedSources: ChatSourceStatus = .none
     var answer = ""
     var failure: String?
 }
@@ -394,7 +445,9 @@ private final class AssistantSession: ObservableObject {
         turns = rows.map { row in
             let run = ConversationRun(.dialogue, .assistant, memory: next)
             run.finish(.complete)
-            return AssistantTurn(question: row.question, image: nil, hadImage: row.image, run: run, answer: row.answer)
+            let confirmed = row.messages?.last(where: { $0.role == "assistant" })?.searched == true
+            return AssistantTurn(question: row.question, image: nil, hadImage: row.image, run: run,
+                                 savedSources: confirmed ? .confirmed : .historical, answer: row.answer)
         }
     }
 
@@ -489,66 +542,160 @@ private final class AssistantSession: ObservableObject {
 
 private struct ChatLibrary: View {
     @ObservedObject var session: AssistantSession
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
+    @EnvironmentObject private var remote: RemoteAccount
+    @EnvironmentObject private var navigation: AppNavigation
     @State private var search = ""
+    @State private var matches: Set<String> = []
+    @State private var searchFailed = false
     @State private var title = ""
     @State private var editing: MemoryReply.Chat?
     @State private var removing: MemoryReply.Chat?
-    private var filtered: [MemoryReply.Chat] {
-        session.chats.filter { search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) }
+
+    private enum Period: String, CaseIterable {
+        case today = "今天", yesterday = "昨天", week = "7 天内", month = "30 天内", earlier = "更早"
+
+        init(days: Int) {
+            switch days {
+            case ...0: self = .today
+            case 1: self = .yesterday
+            case 2..<7: self = .week
+            case 7..<30: self = .month
+            default: self = .earlier
+            }
+        }
     }
-    private func chatRow(_ chat: MemoryReply.Chat) -> some View {
-        let date = Date(timeIntervalSince1970: chat.touched / 1000.0)
-        let stamp = date.formatted(date: .abbreviated, time: .shortened)
-        return HStack {
-            Button {
-                Task { await session.open(chat.id); if session.warning == nil { dismiss() } }
-            } label: {
-                HStack {
-                    Image(systemName: chat.id == session.current.id ? "bubble.left.fill" : "bubble.left")
-                        .foregroundStyle(AppTheme.pine)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(chat.label).lineLimit(1).foregroundStyle(AppTheme.ink)
-                        Text(stamp)
-                            .font(.caption).foregroundStyle(AppTheme.secondary)
-                    }
-                    Spacer()
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Menu {
-                Button("重命名", systemImage: "pencil") { editing = chat; title = chat.title }
-                Button("删除", systemImage: "trash", role: .destructive) { removing = chat }
-            } label: { Image(systemName: "ellipsis").frame(width: 36, height: 40) }
+
+    private var query: String { String(search.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)) }
+
+    private var groups: [Period: [MemoryReply.Chat]] {
+        let calendar = Calendar.autoupdatingCurrent
+        let today = calendar.startOfDay(for: .now)
+        let filtered = session.chats.filter { query.isEmpty || matches.contains($0.id) ||
+            $0.label.localizedCaseInsensitiveContains(query) }
+        return Dictionary(grouping: filtered) { chat in
+            let date = calendar.startOfDay(for: Date(timeIntervalSince1970: chat.touched / 1000))
+            return Period(days: calendar.dateComponents([.day], from: date, to: today).day ?? 0)
         }
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let warning = session.warning { Text(warning).foregroundStyle(AppTheme.terracotta) }
-                Button { Task { await session.newChat(); if session.warning == nil { dismiss() } } } label: {
-                    Label("新对话", systemImage: "square.and.pencil")
+        let grouped = groups
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(AppTheme.secondary)
+                TextField("搜索对话内容…", text: $search)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.search)
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(AppTheme.secondary)
+                    }.accessibilityLabel("清空搜索")
                 }
-                Section("我的对话") {
-                    ForEach(filtered) { chat in
-                        chatRow(chat)
+            }
+            .padding(.horizontal, 15).frame(minHeight: 46)
+            .background(AppTheme.canvas, in: Capsule())
+            .overlay { Capsule().strokeBorder(AppTheme.line) }
+            .padding(.horizontal, 16).padding(.top, 14)
+            if let warning = session.warning {
+                Text(warning).foregroundStyle(AppTheme.terracotta).font(.footnote)
+            }
+            if searchFailed { Text("暂时只能搜索标题").font(.footnote).foregroundStyle(AppTheme.secondary) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        Task { await session.newChat(); if session.warning == nil { close() } }
+                    } label: {
+                        Label("新对话", systemImage: "square.and.pencil")
+                            .font(.body.weight(.medium)).foregroundStyle(AppTheme.pine)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 12).contentShape(Rectangle())
+                    }
+                    if grouped.isEmpty {
+                        Text(query.isEmpty ? "还没有历史对话" : "没有匹配的对话")
+                            .font(.subheadline).foregroundStyle(AppTheme.secondary).padding(12)
+                    }
+                    ForEach(Period.allCases, id: \.self) { period in
+                        if let chats = grouped[period] {
+                            Text(period.rawValue).font(.subheadline).foregroundStyle(AppTheme.secondary)
+                                .padding(.horizontal, 12).padding(.top, 16).padding(.bottom, 4)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(chats) { chat in chatRow(chat) }
+                        }
                     }
                 }
+                .padding(.horizontal, 10).padding(.bottom, 12)
             }
-            .disabled(session.loading)
-            .searchable(text: $search, prompt: "搜索对话标题")
-            .navigationTitle("历史对话")
-            .toolbar { Button("完成") { dismiss() } }
+            .scrollDismissesKeyboard(.interactively)
             .refreshable { await session.reload() }
-            .alert("重命名对话", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), presenting: editing) { chat in
-                TextField("对话标题", text: $title)
-                Button("取消", role: .cancel) {}
-                Button("保存") { Task { await session.rename(chat.id, String(title.prefix(40))) } }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .confirmationDialog("删除对话和对应的场景记忆？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { chat in
-                Button("删除", role: .destructive) { Task { await session.remove(chat.id) } }
-            } message: { _ in Text("已归纳的长期偏好会保留。") }
+            .disabled(session.loading)
+            account
         }
+        .buttonStyle(.plain)
+        .background(AppTheme.surface)
+        .task(id: query) { await findChats(query) }
+        .alert("重命名对话", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), presenting: editing) { chat in
+            TextField("对话标题", text: $title)
+            Button("取消", role: .cancel) {}
+            Button("保存") { Task { await session.rename(chat.id, String(title.prefix(40))) } }
+                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .confirmationDialog("删除对话和对应的场景记忆？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { chat in
+            Button("删除", role: .destructive) { Task { await session.remove(chat.id) } }
+        } message: { _ in Text("已归纳的长期偏好会保留。") }
+    }
+
+    private func findChats(_ term: String) async {
+        matches = []
+        searchFailed = false
+        guard !term.isEmpty else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(300))
+            let results = try await session.current.list(query: term)
+            try Task.checkCancellation()
+            matches = Set(results.map(\.id))
+        } catch {
+            if !Task.isCancelled { searchFailed = true }
+        }
+    }
+
+    private func chatRow(_ chat: MemoryReply.Chat) -> some View {
+        let selected = chat.id == session.current.id
+        return HStack(spacing: 0) {
+            Button {
+                if selected { close(); return }
+                Task { await session.open(chat.id); if session.warning == nil { close() } }
+            } label: {
+                Text(chat.label).lineLimit(1).foregroundStyle(selected ? AppTheme.pineDark : AppTheme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                    .padding(.leading, 12).contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            Menu {
+                Button("重命名", systemImage: "pencil") { editing = chat; title = chat.title }
+                Button("删除", systemImage: "trash", role: .destructive) { removing = chat }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 46).foregroundStyle(AppTheme.secondary)
+            }.accessibilityLabel(chat.label + "的更多操作")
+        }
+        .background(selected ? AppTheme.sage : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var account: some View {
+        Button {
+            close()
+            navigation.settings = .home
+        } label: {
+            HStack(spacing: 12) {
+                if let reader = remote.reader { ReaderAvatar(client: reader, size: 36) }
+                else { Image(systemName: "person.crop.circle").font(.title2) }
+                Text(remote.reader?.displayName ?? remote.owner?.username ?? "账户与设置").lineLimit(1)
+                Spacer()
+                Image(systemName: "ellipsis").foregroundStyle(AppTheme.secondary)
+            }
+            .foregroundStyle(AppTheme.ink).padding(.horizontal, 20).frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("账户与设置")
     }
 }

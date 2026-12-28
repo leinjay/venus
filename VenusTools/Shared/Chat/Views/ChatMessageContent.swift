@@ -92,12 +92,17 @@ private struct ChatQuotePreview: View {
     }
 }
 
+enum ChatSourceStatus {
+    case none, confirmed, historical
+}
+
 struct ChatMessageCard<Footer: View>: View {
     @Environment(\.chatDraft) private var draft
     let text: String
     let isUser: Bool
     var state: TaskMessageState? = nil
     var trace: AssistantTrace?
+    var savedSources: ChatSourceStatus = .none
     var links: [Int: [AssistantDestination]] = [:]
     var open: ((AssistantDestination) -> Void)?
     @ViewBuilder var footer: () -> Footer
@@ -151,8 +156,9 @@ struct ChatMessageCard<Footer: View>: View {
     }
 
     private var answer: some View {
-        let reply = ChatMarkdownDocument.splitSources(message, searched:
-            trace?.state == .complete && trace?.steps.contains { $0.title == "联网搜索" && !$0.failed } == true)
+        let confirmed = savedSources == .confirmed ||
+            (trace?.state == .complete && trace?.steps.contains { $0.title == "联网搜索" && !$0.failed } == true)
+        let reply = ChatMarkdownDocument.splitSources(message, searched: confirmed || savedSources == .historical)
         return VStack(alignment: .leading, spacing: 12) {
             assistantHeader
             if let trace {
@@ -169,23 +175,7 @@ struct ChatMessageCard<Footer: View>: View {
                 if !expanded { destinations(shortcuts) }
             }
             if !reply.sources.isEmpty {
-                DisclosureGroup("\(reply.sources.count) 条参考资料") {
-                    ForEach(reply.sources, id: \.url) { source in
-                        Link(destination: source.url) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(verbatim: source.title).foregroundStyle(AppTheme.ink)
-                                    Text(verbatim: source.url.host ?? source.url.absoluteString)
-                                }
-                                Spacer()
-                                Image(systemName: "arrow.up.right")
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                    }
-                }
-                .font(.footnote).foregroundStyle(AppTheme.secondary)
+                ChatWebSources(sources: reply.sources, confirmed: confirmed)
             }
             footer()
             if !reply.body.isEmpty && !generating {
@@ -394,6 +384,52 @@ private extension AssistantTrace.Step {
         case "查找本机任务", "查找本机录音", "解析查找条件", "查询已保存任务": return "magnifyingglass"
         default: return AssistantAction.allCases.first { $0.title == title }?.symbol ?? "doc.text"
         }
+    }
+}
+
+private struct ChatWebSources: View {
+    let sources: [ChatMarkdownDocument.Source]
+    let confirmed: Bool
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "globe").foregroundStyle(AppTheme.pine)
+                    Text("\(sources.count) 个网页")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
+                }
+                .padding(.horizontal, 12).frame(minHeight: 32)
+                .background(AppTheme.surface, in: Capsule())
+                .overlay { Capsule().strokeBorder(AppTheme.line) }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "已展开" : "已折叠")
+            if expanded {
+                ForEach(sources, id: \.url) { source in
+                    if confirmed {
+                        Link(destination: source.url) { row(source) }
+                    } else {
+                        row(source)
+                    }
+                }
+            }
+        }
+        .font(.footnote).foregroundStyle(AppTheme.secondary)
+    }
+
+    private func row(_ source: ChatMarkdownDocument.Source) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(source.title).foregroundStyle(AppTheme.ink)
+                Text(source.url.host ?? "").font(.caption)
+            }
+            Spacer()
+            if confirmed { Image(systemName: "arrow.up.right") }
+        }
+        .frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 

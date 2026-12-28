@@ -84,7 +84,7 @@ final class ConversationRun {
         try check()
         guard usesMemory, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         try await memory.append(question.isEmpty ? "生成本页摘要" : question, answer,
-                                request: requestID, askedAt: askedAt, image: image)
+                                request: requestID, askedAt: askedAt, image: image, searched: web != nil)
         try check()
     }
     private let remote: Bool
@@ -404,14 +404,14 @@ class SceneConversation {
         return reply
     }
 
-    func append(_ question: String, _ answer: String, request: UUID, askedAt: Date, image: Bool) async throws {
+    func append(_ question: String, _ answer: String, request: UUID, askedAt: Date, image: Bool, searched: Bool) async throws {
         guard api != nil else { return }
         let repliedAt = max(Date(), askedAt)
         let messages = [
             MemoryMessage(role: "user", text: String(question.prefix(8000)),
                           at: Int64(askedAt.timeIntervalSince1970 * 1000), index: 0),
             MemoryMessage(role: "assistant", text: String(answer.prefix(32000)),
-                          at: Int64(repliedAt.timeIntervalSince1970 * 1000), index: 1)
+                          at: Int64(repliedAt.timeIntervalSince1970 * 1000), index: 1, searched: searched ? true : nil)
         ]
         _ = try await call("append", ["turn": request.uuidString], image: image, messages: messages)
     }
@@ -424,7 +424,9 @@ class SceneConversation {
 @MainActor
 final class AssistantConversation: SceneConversation {
     init(_ chatID: String) { super.init("assistant", chatID) }
-    func list() async throws -> [MemoryReply.Chat] { try await call("list").chats ?? [] }
+    func list(query: String = "") async throws -> [MemoryReply.Chat] {
+        try await call("list", query.isEmpty ? [:] : ["query": query]).chats ?? []
+    }
     func create() async throws -> AssistantConversation {
         guard let key = try await call("create").id else { throw RemoteFailure.invalid }
         return AssistantConversation(key)

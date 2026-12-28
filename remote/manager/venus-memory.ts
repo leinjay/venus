@@ -7,7 +7,7 @@ import type { IncomingMessage,ServerResponse } from 'node:http';
 import { scopes, type MemoryPolicy, type Scene } from './memory-policy.ts';
 
 type Turn={question:string;answer:string;image:number;request:string;created:number;messages:string|null};
-type Message={role:string;text:string;at:number;index:number};
+type Message={role:string;text:string;at:number;index:number;searched?:boolean};
 type Input=Record<string,unknown>;
 type SummaryJob={account:string;through:number;previous:string;questions:string[];compact:boolean;generation:number};
 const identifier=/^[a-zA-Z0-9_-]{1,128}$/;
@@ -227,8 +227,15 @@ export class SceneMemory {
 }
 
 export class AssistantMemory extends SceneMemory {
-    list(){
-        return this.db.prepare('SELECT chat AS id,title,touched FROM memory_chats WHERE owner=? ORDER BY touched DESC,rowid DESC').all(this.account);
+    list(query?:unknown){
+        const select='SELECT chat AS id,title,touched FROM memory_chats WHERE owner=?';
+        const order=' ORDER BY touched DESC,rowid DESC';
+        if(query===undefined) return this.db.prepare(select+order).all(this.account);
+        const term=field(query,100).toLowerCase();
+        return this.db.prepare(select+` AND (instr(lower(title),?)>0 OR EXISTS (
+            SELECT 1 FROM memory_turns WHERE owner=memory_chats.owner AND scene='assistant'
+                AND bucket=memory_chats.chat AND (instr(lower(question),?)>0 OR instr(lower(answer),?)>0)
+        ))`+order).all(this.account,term,term,term);
     }
     create(){
         const id=randomUUID();
@@ -261,7 +268,7 @@ export class AssistantMemory extends SceneMemory {
     command(input:Input) {
         const id=input.id as string, scene=input.scene as Scene;
         switch(input.action){
-            case 'list': return {chats:this.list()};
+            case 'list': return {chats:this.list(input.query)};
             case 'create': return {id:this.create()};
             case 'rename': this.rename(id,input.title as string); return {};
             case 'delete': this.remove(id); return {};
@@ -283,8 +290,11 @@ export class AssistantMemory extends SceneMemory {
                             (value.index as number)<=255 && Number.isSafeInteger(value.at) &&
                             (value.at as number)>=946684800000 && (value.at as number)<=4102444800000);
                         previous=value.index as number;
-                        return {role:value.role as string,text:field(value.text,64000),
+                        const message:Message={role:value.role as string,text:field(value.text,64000),
                             at:value.at as number,index:previous};
+                        if(scene==='assistant' && message.role==='assistant' && value.searched===true)
+                            message.searched=true;
+                        return message;
                     });
                     valid(messages.every((message,index)=>index===0 || message.at>=messages[index-1].at));
                     const question=messages.find(message=>message.role==='user')?.text;
