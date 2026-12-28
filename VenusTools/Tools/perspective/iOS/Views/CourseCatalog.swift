@@ -63,6 +63,7 @@ struct EnglishTraining: View {
                 CoursePlayer(player: player, lesson: lesson, course: current, context: context, level: $level,
                              back: { reading = false }, queue: { queue = true })
                     .id(context.page)
+                    .pageSwipeExcluded()
             }
         }
         .background(ReaderTheme.canvas)
@@ -172,7 +173,7 @@ struct EnglishTraining: View {
                             }
                         }
                     }
-                }.scrollIndicators(.hidden)
+                }.scrollIndicators(.hidden).pageSwipeExcluded()
                 Menu {
                     Button("我的生词本") { client.wordsPresented = true }
                     Button("查词翻译") { client.lookup = .init(text: "", context: context.text) }

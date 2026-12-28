@@ -49,7 +49,7 @@ struct ReaderResources: View {
                                     NavigationLink(crumb.title) { ReaderResources(ref: crumb.ref) }
                                 }
                             }.font(.footnote)
-                        }
+                        }.pageSwipeExcluded()
                     }
                     if let node = page.current, node.kind != "directory" {
                         switch node.kind {
@@ -157,6 +157,7 @@ struct ReaderSuggestions: View {
                 TextField("希望增加什么内容？遇到问题时，你在哪个页面、做了什么？", text: $draft, axis: .vertical)
                     .lineLimit(7...14).lineSpacing(6).padding(15).background(.white, in: .rect(cornerRadius: 8))
                     .overlay { RoundedRectangle(cornerRadius: 8).stroke(ReaderTheme.pine.opacity(0.34)) }.disabled(busy)
+                    .pageSwipeExcluded()
                 Text("仅自己和管理员可见。请勿填写密码等敏感信息。").font(.footnote).foregroundStyle(ReaderTheme.muted)
                 Text("\(draft.utf16.count) / 2000").frame(maxWidth: .infinity, alignment: .trailing).font(.footnote)
                 let disabled = busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 2000

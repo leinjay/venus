@@ -47,6 +47,7 @@ struct ReaderBooks: View {
             }.padding(.horizontal, 11).frame(height: 46)
                 .background(ReaderTheme.surface, in: .rect(cornerRadius: 9))
                 .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(ReaderTheme.pine.opacity(0.25)) }
+                .pageSwipeExcluded()
             HStack(spacing: 6) {
                 Button { Task { await search() } } label: {
                     Text("搜索").frame(maxWidth: .infinity).readerButton(filled: true)

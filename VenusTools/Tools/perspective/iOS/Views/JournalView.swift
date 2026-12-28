@@ -34,7 +34,7 @@ struct JournalView: View {
                         }
                     }
                 }.padding(.vertical, 4)
-            }.scrollIndicators(.hidden).padding(.vertical, -8)
+            }.scrollIndicators(.hidden).pageSwipeExcluded().padding(.vertical, -8)
             Divider()
             if let error {
                 ReaderRetry(message: error) { await load() }

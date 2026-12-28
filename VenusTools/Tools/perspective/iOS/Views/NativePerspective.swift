@@ -3,6 +3,14 @@ import SwiftUI
 enum ReaderSection: String, CaseIterable, Identifiable {
     case today = "今日期刊", english = "英语训练", books = "书架", resource = "资源", feedback = "反馈建议"
     var id: Self { self }
+
+    func adjacentSection(for translation: CGSize) -> Self? {
+        guard abs(translation.width) >= 80, abs(translation.width) > abs(translation.height) * 1.5,
+              let index = Self.allCases.firstIndex(of: self) else { return nil }
+        let next = index + (translation.width < 0 ? 1 : -1)
+        return Self.allCases.indices.contains(next) ? Self.allCases[next] : nil
+    }
+
     var icon: String {
         switch self {
         case .today: "newspaper"
@@ -22,12 +30,13 @@ struct NativePerspective: View {
     var body: some View {
         @Bindable var client = client
         VStack(spacing: 0) {
-            header
+            header.onPageSwipe(perform: switchSection)
             ZStack {
                 ForEach(ReaderSection.allCases) { section in
                     if client.section == section || visited.contains(section) {
                         NavigationStack {
                             page(section)
+                                .onPageSwipe(perform: switchSection)
                                 .toolbar(.hidden, for: .navigationBar)
                         }
                         .opacity(client.section == section ? 1 : 0)
@@ -53,6 +62,11 @@ struct NativePerspective: View {
         } message: { Text(client.message ?? "") }
     }
 
+    private func switchSection(_ translation: CGSize) {
+        guard let next = client.section.adjacentSection(for: translation) else { return }
+        withAnimation(.easeOut(duration: 0.2)) { client.section = next }
+    }
+
     @ViewBuilder private func page(_ section: ReaderSection) -> some View {
         switch section {
         case .today: JournalView(offline: $offline)
@@ -72,7 +86,7 @@ struct NativePerspective: View {
             ViewThatFits(in: .horizontal) {
                 navigation(icons: true).fixedSize(horizontal: true, vertical: false).frame(minWidth: 540)
                 navigation(icons: false)
-                ScrollView(.horizontal) { navigation(icons: false) }.scrollIndicators(.hidden)
+                ScrollView(.horizontal) { navigation(icons: false) }.scrollIndicators(.hidden).pageSwipeExcluded()
             }.padding(.horizontal, 16)
             Divider()
         }.background(ReaderTheme.canvas)

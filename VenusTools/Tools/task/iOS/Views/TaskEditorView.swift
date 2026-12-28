@@ -3,19 +3,7 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-private struct TaskEditorSwipeExclusion: ViewModifier {
-    func body(content: Content) -> some View {
-        content.background {
-            GeometryReader { geometry in
-                Color.clear.preference(key: TaskPageSwipeExclusions.self, value: [geometry.frame(in: .global)])
-            }
-        }
-    }
-}
-
 private extension View {
-    func taskEditorSwipeExcluded() -> some View { modifier(TaskEditorSwipeExclusion()) }
-
     func measureTaskVoiceButton(_ frame: Binding<CGRect>) -> some View {
         onGeometryChange(for: CGRect.self) { geometry in
             geometry.frame(in: .named("task-editor"))
@@ -98,7 +86,6 @@ struct TaskEditorView: View {
     @State private var lastVoiceInput = ""
     @State private var imageToPreview: TaskImage?
     @State private var showTaskDrafts = false
-    @State private var swipeExclusions: [CGRect] = []
     private let isEmbedded: Bool
     private let isActive: Bool
     private let modelSettingsRequest: Int
@@ -216,8 +203,7 @@ struct TaskEditorView: View {
     private var observedEditor: some View {
         navigationEditor
         .toolbar { editorToolbar }
-        .simultaneousGesture(DragGesture(minimumDistance: 30, coordinateSpace: .global).onEnded(handleCreationSwipe))
-        .onPreferenceChange(TaskPageSwipeExclusions.self) { swipeExclusions = $0 }
+        .onPageSwipe(reservesBackEdge: false, perform: handleCreationSwipe)
         .onAppear { loadInitialDraft(); editorVisible = isActive }
         .onChange(of: modelSettingsRequest) { _, _ in if isActive { showModelOptions() } }
         .onChange(of: isActive) { _, active in
@@ -284,14 +270,13 @@ struct TaskEditorView: View {
         }
     }
 
-    private func handleCreationSwipe(_ value: DragGesture.Value) {
+    private func handleCreationSwipe(_ translation: CGSize) {
         guard !isEmbedded, draft.base == nil, isActive,
-              !swipeExclusions.contains(where: { $0.contains(value.startLocation) }),
               !voiceHold.isActive, recordingAudioID == nil, transcribingAudioID == nil,
               !modelSettings, !showDependencies, !showTaskDrafts, imageToPreview == nil, !camera, !photoLibrary,
               saveConflicts.isEmpty else { return }
 
-        switch TaskCreationSwipe.action(tab: draft.tab, translation: value.translation) {
+        switch TaskCreationSwipe.action(tab: draft.tab, translation: translation) {
         case .none:
             break
         case .exit:
@@ -412,7 +397,7 @@ struct TaskEditorView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(agent).background { GeometryReader { geometry in Color.clear.preference(key: TaskPageSwipeExclusions.self, value: [geometry.frame(in: .global)]) } } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(agent).pageSwipeExcluded() }
         }
     }
 
@@ -767,11 +752,11 @@ struct TaskEditorView: View {
                 Section("任务草稿列表") { draftTaskSwitcher }
             }
             Section("任务") {
-                TextField("标题（必填）", text: $draft.task.title, axis: .vertical).taskEditorSwipeExcluded()
+                TextField("标题（必填）", text: $draft.task.title, axis: .vertical).pageSwipeExcluded()
                 LabeledContent("创建应用", value: draft.base?.source ?? ReminderItem.localSource)
-                TextField("概要", text: $draft.task.summary, axis: .vertical).taskEditorSwipeExcluded()
-                Picker("重要程度", selection: $draft.task.priority) { ForEach(TaskPriority.allCases) { Text($0.title).tag($0) } }.taskEditorSwipeExcluded()
-                Toggle("已完成", isOn: $draft.task.isDone).taskEditorSwipeExcluded()
+                TextField("概要", text: $draft.task.summary, axis: .vertical).pageSwipeExcluded()
+                Picker("重要程度", selection: $draft.task.priority) { ForEach(TaskPriority.allCases) { Text($0.title).tag($0) } }.pageSwipeExcluded()
+                Toggle("已完成", isOn: $draft.task.isDone).pageSwipeExcluded()
                 Text("此处的修改在点击保存后生效").font(.caption).foregroundStyle(.secondary)
                 if draft.tasks.count > 1 {
                     Button("移除这条草稿", role: .destructive) {
@@ -795,7 +780,7 @@ struct TaskEditorView: View {
                         draft.task.schedule.recurrenceAnchor = nil
                         draft.task.schedule.timeZone = TimeZone.current.identifier
                     }
-                ), displayedComponents: [.date, .hourAndMinute]).taskEditorSwipeExcluded()
+                ), displayedComponents: [.date, .hourAndMinute]).pageSwipeExcluded()
                 Picker("执行周期", selection: Binding(get: { draft.task.schedule.recurrence }, set: { cycle in
                     if cycle != draft.task.schedule.recurrence {
                         draft.task.schedule.recurrence = cycle
@@ -804,10 +789,10 @@ struct TaskEditorView: View {
                     }
                 })) {
                     ForEach(TaskSchedule.Recurrence.allCases) { Text($0.title).tag($0) }
-                }.taskEditorSwipeExcluded()
+                }.pageSwipeExcluded()
                 if draft.task.schedule.recurrence == .hourly {
                     Stepper("每 \(draft.task.schedule.intervalHours) 小时执行一次", value: intervalHours, in: 1...8760)
-                    TextField("间隔小时数", value: intervalHours, format: .number).keyboardType(.numberPad).taskEditorSwipeExcluded()
+                    TextField("间隔小时数", value: intervalHours, format: .number).keyboardType(.numberPad).pageSwipeExcluded()
                 }
                 if draft.task.schedule.recurrence != .once {
                     Text("完成本次后自动进入下一次。每天、每周和每月按设置时区的相同时刻执行；每月遇到短月在月末执行。").font(.caption).foregroundStyle(.secondary)
@@ -815,16 +800,16 @@ struct TaskEditorView: View {
                 }
             }
             Section("具体内容 · Markdown") {
-                Toggle("阅读预览", isOn: $previewMarkdown).taskEditorSwipeExcluded()
+                Toggle("阅读预览", isOn: $previewMarkdown).pageSwipeExcluded()
                 if previewMarkdown { Text(.init(draft.task.body.isEmpty ? "暂无内容" : draft.task.body)).textSelection(.enabled) }
-                else { TextEditor(text: $draft.task.body).frame(minHeight: 180).background { GeometryReader { geometry in Color.clear.preference(key: TaskPageSwipeExclusions.self, value: [geometry.frame(in: .global)]) } } }
+                else { TextEditor(text: $draft.task.body).frame(minHeight: 180).pageSwipeExcluded() }
                 Text("\(draft.task.body.count) / 20,000 字").font(.caption).foregroundStyle(.secondary)
             }
             Section("标签") {
                 ForEach(Array(draft.task.tags.enumerated()), id: \.offset) { index, tag in
                     HStack { Text("\(tag.key): \(tag.value)"); Spacer(); Button(role: .destructive) { draft.task.tags.remove(at: index) } label: { Image(systemName: "minus.circle") } }
                 }
-                HStack { TextField("名称", text: $tagKey).taskEditorSwipeExcluded(); TextField("值", text: $tagValue).taskEditorSwipeExcluded(); Button("添加") { draft.task.tags = TaskRules.normalizedTags(draft.task.tags + [TaskTag(key: tagKey, value: tagValue)]); tagKey = ""; tagValue = "" } }
+                HStack { TextField("名称", text: $tagKey).pageSwipeExcluded(); TextField("值", text: $tagValue).pageSwipeExcluded(); Button("添加") { draft.task.tags = TaskRules.normalizedTags(draft.task.tags + [TaskTag(key: tagKey, value: tagValue)]); tagKey = ""; tagValue = "" } }
             }
             Section("前置任务") {
                 ForEach(draft.task.prerequisiteIDs, id: \.self) { id in

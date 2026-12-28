@@ -120,6 +120,7 @@
 		3C5B4F76EF8E42DFB02F9732 /* TaskListFilters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5B4F76EF8E42DFB02F9733 /* TaskListFilters.swift */; };
 		DC687D90BA3643AC88D26FF1 /* TaskLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB18C952B424935B1CDDA90 /* TaskLookup.swift */; };
 		3C5B4F76EF8E42DFB02F9734 /* SwipeRowTouchSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5B4F76EF8E42DFB02F9735 /* SwipeRowTouchSurface.swift */; };
+		3C5B4F76EF8E42DFB02F9736 /* PageSwipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5B4F76EF8E42DFB02F9737 /* PageSwipe.swift */; };
 		E305DC4C91BC31FB12784071 /* TaskDependencyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87A58B4339EBDF4CDA28416 /* TaskDependencyView.swift */; };
 		4A4C2C117B58D7C1D2B9F3C0 /* TaskRecycleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1221E11199D7E7BA6AB639F9 /* TaskRecycleView.swift */; };
 		1954166EC5683CBA583AE00F /* TaskTodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B29DFE82532057D988401B34 /* TaskTodayView.swift */; };
@@ -366,6 +367,7 @@
 		3C5B4F76EF8E42DFB02F9733 /* TaskListFilters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/Shared/Rules/TaskListFilters.swift; sourceTree = SOURCE_ROOT; };
 		9EB18C952B424935B1CDDA90 /* TaskLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/Shared/Rules/TaskLookup.swift; sourceTree = SOURCE_ROOT; };
 		3C5B4F76EF8E42DFB02F9735 /* SwipeRowTouchSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Components/SwipeRowTouchSurface.swift; sourceTree = SOURCE_ROOT; };
+		3C5B4F76EF8E42DFB02F9737 /* PageSwipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Components/PageSwipe.swift; sourceTree = SOURCE_ROOT; };
 		F87A58B4339EBDF4CDA28416 /* TaskDependencyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/iOS/Views/TaskDependencyView.swift; sourceTree = SOURCE_ROOT; };
 		1221E11199D7E7BA6AB639F9 /* TaskRecycleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/iOS/Views/TaskRecycleView.swift; sourceTree = SOURCE_ROOT; };
 		B29DFE82532057D988401B34 /* TaskTodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/iOS/Views/TaskTodayView.swift; sourceTree = SOURCE_ROOT; };
@@ -603,6 +605,7 @@
 				AA480FFACFDBD3A5DCA00741 /* BrandHeader.swift */,
 				30A289747DE9429AED78B784 /* SurfaceCard.swift */,
 				3C5B4F76EF8E42DFB02F9735 /* SwipeRowTouchSurface.swift */,
+				3C5B4F76EF8E42DFB02F9737 /* PageSwipe.swift */,
 				31894B8D861B4080AF8F715F /* VenusCanvas.swift */,
 			);
 			path = Components;
@@ -1375,6 +1378,7 @@
 				89F55E9D9FC7105F6A979218 /* RecordingMeetingView.swift in Sources */,
 				69D252E9B82D245C61C57664 /* SurfaceCard.swift in Sources */,
 				3C5B4F76EF8E42DFB02F9734 /* SwipeRowTouchSurface.swift in Sources */,
+				3C5B4F76EF8E42DFB02F9736 /* PageSwipe.swift in Sources */,
 				0056148CF2075EBAB81FDFA9 /* BrandHeader.swift in Sources */,
 				3332A81EABBF8A66655679D5 /* AccentLabel.swift in Sources */,
 				DF372FA0B467FBF3FCB05981 /* AIReplyText.swift in Sources */,

@@ -1,10 +1,5 @@
 import SwiftUI
 
-struct TaskPageSwipeExclusions: PreferenceKey {
-    static var defaultValue: [CGRect] { [] }
-    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
-}
-
 struct TaskDetailView: View {
     @ObservedObject var store: TaskStore
     let taskID: UUID
@@ -18,7 +13,6 @@ struct TaskDetailView: View {
     @State private var modelSettingsRequest = 0
     @State private var delete = false
     @State private var removeMapLink = false
-    @State private var swipeExclusions: [CGRect] = []
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var navigation: AppNavigation
     var body: some View {
@@ -49,15 +43,13 @@ struct TaskDetailView: View {
                         }
                     }
                 }
-                .onPreferenceChange(TaskPageSwipeExclusions.self) { swipeExclusions = $0 }
-                .simultaneousGesture(DragGesture(minimumDistance: 30, coordinateSpace: .global).onEnded { value in
-                    guard value.startLocation.x > 28, !swipeExclusions.contains(where: { $0.contains(value.startLocation) }) else { return }
-                    switch TaskDetailSwipe.action(tab: tab, translation: value.translation) {
+                .onPageSwipe { translation in
+                    switch TaskDetailSwipe.action(tab: tab, translation: translation) {
                     case .none: break
                     case .exit: dismiss()
                     case .tab(let next): withAnimation(.easeOut(duration: 0.2)) { selectTab(next) }
                     }
-                })
+                }
                 .navigationTitle("任务详情").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if TaskExecutionHistory.showsCalendar(executions) {
@@ -162,7 +154,7 @@ struct TaskDetailView: View {
                 DisclosureGroup("查看完整依赖图") {
                     TaskDependencyView(tasks: store.reminders, current: taskID, onOpen: onOpen)
                         .padding(.top, 12)
-                        .background { GeometryReader { geometry in Color.clear.preference(key: TaskPageSwipeExclusions.self, value: [geometry.frame(in: .global)]) } }
+                        .pageSwipeExcluded()
                 }.font(.subheadline)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).surfaceCard()
