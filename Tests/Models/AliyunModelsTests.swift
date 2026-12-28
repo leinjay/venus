@@ -233,6 +233,7 @@ final class AliyunModelsTests: XCTestCase {
         XCTAssertFalse(restored.installFixedTextModels())
         XCTAssertNil(restored.manualTextModelID(for: .dialogue))
         XCTAssertEqual(restored.textModelID(for: .dialogue), AliyunModels.defaultModel.id)
+        // The assistant tab keeps its own selection across upgrades.
         XCTAssertEqual(restored.selection(for: .assistant)?.providerID, AliyunModels.models[2].id)
         XCTAssertNil(restored.selection(for: .atlasPlanner)?.providerID)
         XCTAssertEqual(restored.selection(for: .atlasPlanner)?.defaultReasoningEffort, .low)

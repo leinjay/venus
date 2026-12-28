@@ -48,7 +48,7 @@ enum AssistantAction: String, CaseIterable, Codable, Sendable {
     var fields: (required: [String], optional: [String]) {
         switch self {
         case .tasks: ([], ["query", "status", "day"])
-        case .create: (["title"], ["time", "notes", "place"])
+        case .create: (["title"], ["source", "time", "notes", "place"])
         case .reschedule: (["id", "time"], [])
         case .complete, .transcript: (["id"], [])
         case .recordings: ([], ["query", "day"])
@@ -62,7 +62,7 @@ enum AssistantAction: String, CaseIterable, Codable, Sendable {
     var instruction: String {
         switch self {
         case .tasks: "按词 query、日期 day、状态 status (pending/done/all/overdue，默认 pending) 筛选；查全部待办时不传 day。"
-        case .create: "title 为 1 至 100 字，time 可省略，notes 备注，place 可填本轮地点编号。"
+        case .create: "title 为 1 至 100 字，source 仅在用户明确提供任务来源时填写，默认来源为助手。time 可省略，notes 备注，place 可填本轮地点编号。"
         case .reschedule: "按本轮任务编号 id 调整一次性任务的 time。"
         case .complete: "按本轮任务编号 id 完成任务。"
         case .recordings: "按词 query 或日期 day 查录音，默认最近优先，不含逐字稿。"
@@ -96,6 +96,7 @@ struct AssistantRequest: Sendable, Equatable {
     }
 
     subscript(_ key: String) -> String { arguments[key] ?? "" }
+    var taskSource: String { arguments["source"] ?? "助手" }
 
     static func date(_ text: String) -> Date? {
         guard [10, 16].contains(text.count) else { return nil }
@@ -231,8 +232,8 @@ struct AssistantEngine: Sendable {
         let denied: Bool
     }
 
-    func run(question: String, history: String, now: Date = .now) async throws -> String {
-        let context = try await prepare(question: question, history: history, now: now)
+    func run(question: String, history: String, pageContext: String = "", now: Date = .now) async throws -> String {
+        let context = try await prepare(question: question, history: history, pageContext: pageContext, now: now)
         try Task.checkCancellation()
         return try await retry.run { _ in
             let final = try await model(.answering, Self.answerInstructions, context.prompt + context.evidence)

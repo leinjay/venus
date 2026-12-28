@@ -104,6 +104,7 @@ final class ConversationRun {
             return answer
         }, approve: { [weak self] request in
             guard let self else { return false }
+            if case .assistant = self.conversation { return self.active }
             return await self.ask(request.action, detail: tools.confirmation(request))
         }, execute: { [weak self] request in
             guard let self else { throw CancellationError() }
@@ -128,8 +129,9 @@ final class ConversationRun {
         }, retry: retry)
     }
 
-    func answer(_ question: String, history: String, image: Data?, workspace: AssistantWorkspace) async throws -> String {
-        try await engine(workspace, images: image.map { [$0] } ?? []).run(question: question, history: history)
+    func answer(_ question: String, history: String, guide: String, image: Data?, workspace: AssistantWorkspace) async throws -> String {
+        try await engine(workspace, images: image.map { [$0] } ?? [])
+            .run(question: question, history: history, pageContext: guide)
     }
 
     func prepare(_ scope: AssistantScope, question: String, history: String = "", pageContext: String = "",

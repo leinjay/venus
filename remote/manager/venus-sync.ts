@@ -8,6 +8,12 @@ const uuid = '[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}';
 const record = new RegExp('^(?:(?:task|chat|audio|analysis|meeting)/' + uuid +
     '|document/' + uuid + '/' + uuid + '|daily/[0-9]{4}-[0-9]{2}-[0-9]{2})$');
 
+const preferences = new Set([
+    'venus.appearance.skin', 'tasks.grid', 'tasks.calendarTimeline', 'tasks.sort', 'tasks.sortExplicit',
+    'recordings.highQuality', 'atlas.navigation.city', 'atlas.navigation.3d', 'atlas.navigation.weatherSkin',
+    'atlas.navigation.festivals',
+].map(key => 'preference/' + key));
+
 class InvalidRequest extends Error {}
 function check(value: unknown): asserts value {
     if (!value) throw new InvalidRequest();
@@ -47,7 +53,12 @@ export function createVenusSync(path: string) {
                 collect.run(Date.now() - 7 * 86400000);
                 nextCollection = Date.now() + 60000;
             }
-            return { versions: Object.fromEntries(list.all(owner).map(row => [row.id, row.version])) };
+            // Older clients only understand the original task and audio record types.
+            const enabled = data.preferences === true;
+            const versions = Object.fromEntries(list.all(owner)
+                .filter(row => enabled || !preferences.has(String(row.id)))
+                .map(row => [row.id, row.version]));
+            return enabled ? { versions, preferences: true } : { versions };
         }
         if (op === 'missing') {
             const hashes = data.hashes;
@@ -68,7 +79,7 @@ export function createVenusSync(path: string) {
             put.run(owner, digest, block, Date.now());
             return {};
         }
-        check(typeof id === 'string' && record.test(id));
+        check(typeof id === 'string' && (record.test(id) || preferences.has(id)));
         if (op === 'get') {
             const row = get.get(owner, id);
             check(row);
@@ -77,6 +88,7 @@ export function createVenusSync(path: string) {
         // [] is a permanent deletion marker. The first part is JSON, the rest are immutable attachments.
         check(op === 'put' && typeof base === 'number' && Number.isSafeInteger(base) && base >= 0);
         check(Array.isArray(parts) && parts.length <= 1024);
+        if (preferences.has(id)) check(parts.length <= 1);
         for (const part of parts) {
             validateHashes(part);
             check(part.length > 0);

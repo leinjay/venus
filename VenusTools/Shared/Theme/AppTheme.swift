@@ -59,9 +59,16 @@ struct AppPalette {
 }
 
 enum AppTheme {
-    private static var palette: AppPalette {
-        (AppSkin(rawValue: UserDefaults.standard.string(forKey: AppSkin.storageKey) ?? "") ?? .classic).palette
+    // A remotely restored skin can arrive while the user is editing a draft.
+    // Recolor existing views without replacing their navigation stacks.
+    @Observable fileprivate final class Selection {
+        var skin = AppSkin(rawValue: UserDefaults.standard.string(forKey: AppSkin.storageKey) ?? "") ?? .classic
     }
+    private static let selection = Selection()
+    static func apply(_ rawValue: String) {
+        selection.skin = AppSkin(rawValue: rawValue) ?? .classic
+    }
+    private static var palette: AppPalette { selection.skin.palette }
     static var canvas: Color { Color(hex: palette.canvas) }
     static var surface: Color { Color(hex: palette.surface) }
     static var pine: Color { Color(hex: palette.accent) }

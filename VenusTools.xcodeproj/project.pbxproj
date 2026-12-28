@@ -45,12 +45,17 @@
 		F81B00110000000000000001 /* ChatFileText.swift in Sources */ = {isa = PBXBuildFile; fileRef = F81B00110000000000000002 /* ChatFileText.swift */; };
 		B10000000000000000000001 /* VenusToolsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* VenusToolsApp.swift */; };
 		B10000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContentView.swift */; };
+		DB3000000000000000000002 /* TabHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3000000000000000000002 /* TabHeader.swift */; };
 		B10000000000000000000016 /* AppleAccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* AppleAccountStore.swift */; };
 		F1BB00000000000000000001 /* SyncPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000001 /* SyncPlan.swift */; };
 		F1BB00000000000000000002 /* RemoteAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000002 /* RemoteAccount.swift */; };
 		F1BB00000000000000000003 /* RemoteAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000003 /* RemoteAPI.swift */; };
 		F1BB00000000000000000004 /* RemoteLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000004 /* RemoteLibrary.swift */; };
 		F1BB00000000000000000005 /* RemoteLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000005 /* RemoteLoginView.swift */; };
+		B7C100000000000000000002 /* MCPAccessView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C000000000000000000002 /* MCPAccessView.swift */; };
+		CF0200000000000000000001 /* GatewayLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0100000000000000000001 /* GatewayLogin.swift */; };
+		CF0200000000000000000007 /* GatewayForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0100000000000000000007 /* GatewayForm.swift */; };
+		B7C100000000000000000001 /* MCPLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C000000000000000000001 /* MCPLink.swift */; };
 		F1BB00000000000000000006 /* RemoteSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000006 /* RemoteSync.swift */; };
 		B10000000000000000000006 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* AppTheme.swift */; };
 		B10000000000000000000008 /* VenusToolsWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* VenusToolsWatchApp.swift */; };
@@ -115,7 +120,6 @@
 		3C5B4F76EF8E42DFB02F9732 /* TaskListFilters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5B4F76EF8E42DFB02F9733 /* TaskListFilters.swift */; };
 		DC687D90BA3643AC88D26FF1 /* TaskLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB18C952B424935B1CDDA90 /* TaskLookup.swift */; };
 		3C5B4F76EF8E42DFB02F9734 /* SwipeRowTouchSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5B4F76EF8E42DFB02F9735 /* SwipeRowTouchSurface.swift */; };
-		A83C4F17B84973D529E1D170 /* TaskAssistantButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 482534EE1536118BD703DB81 /* TaskAssistantButton.swift */; };
 		E305DC4C91BC31FB12784071 /* TaskDependencyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87A58B4339EBDF4CDA28416 /* TaskDependencyView.swift */; };
 		4A4C2C117B58D7C1D2B9F3C0 /* TaskRecycleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1221E11199D7E7BA6AB639F9 /* TaskRecycleView.swift */; };
 		1954166EC5683CBA583AE00F /* TaskTodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B29DFE82532057D988401B34 /* TaskTodayView.swift */; };
@@ -175,15 +179,29 @@
 		C64000000000000000000012 /* PerspectiveService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000002 /* PerspectiveService.swift */; };
 		C64000000000000000000013 /* PerspectiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000003 /* PerspectiveStore.swift */; };
 		C64000000000000000000014 /* PerspectiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000004 /* PerspectiveView.swift */; };
-		C64000000000000000000017 /* PerspectiveWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000007 /* PerspectiveWebView.swift */; };
+		CC5500000000000000000000 /* PerspectiveGateway.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000000 /* PerspectiveGateway.swift */; };
+		CC5500000000000000000001 /* ReaderMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000001 /* ReaderMarkup.swift */; };
+		CC5500000000000000000002 /* ReaderClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000002 /* ReaderClient.swift */; };
+		CC5500000000000000000003 /* NativePerspective.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000003 /* NativePerspective.swift */; };
+		CC5500000000000000000004 /* ReaderAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000004 /* ReaderAudio.swift */; };
+		CC5500000000000000000005 /* JournalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000005 /* JournalView.swift */; };
+		CC5500000000000000000006 /* JournalReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000006 /* JournalReader.swift */; };
+		CC5500000000000000000007 /* ReaderResources.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000007 /* ReaderResources.swift */; };
+		CC5500000000000000000008 /* ReaderAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000008 /* ReaderAssistant.swift */; };
+		CC5500000000000000000009 /* ReaderBooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5400000000000000000009 /* ReaderBooks.swift */; };
+		CC550000000000000000000A /* EnglishTraining.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC540000000000000000000A /* EnglishTraining.swift */; };
+		CF0200000000000000000005 /* ReaderDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0100000000000000000005 /* ReaderDesign.swift */; };
+		CF0200000000000000000006 /* ReaderAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0100000000000000000006 /* ReaderAccount.swift */; };
+		CF0200000000000000000004 /* ReaderLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0100000000000000000004 /* ReaderLookup.swift */; };
+		CF0200000000000000000003 /* CourseCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0100000000000000000003 /* CourseCatalog.swift */; };
+		CF0200000000000000000002 /* CoursePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0100000000000000000002 /* CoursePlayer.swift */; };
 		CD4000000000000000000019 /* PerspectiveDomestic.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD4000000000000000000009 /* PerspectiveDomestic.swift */; };
 		C64000000000000000000015 /* PerspectiveReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000005 /* PerspectiveReaderView.swift */; };
 		988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24431F5072A08720616871E5 /* AssistantEngine.swift */; };
 		CB762B02BC9E40DD99A82755 /* AssistantTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */; };
 		E304A2DC0DAEB25B6F79FA64 /* AssistantTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */; };
-		D296B75C65239F41DA87BB6D /* AssistantSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */; };
 		79BA71C46FC24BCEAF92A344 /* ConversationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669978FA5A7642549F7E1F7F /* ConversationRun.swift */; };
-		9D4AEEB8CD28023703901FBD /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFF22EF40E37A106A20AD5EF /* AssistantView.swift */; };
+		DB3A71C46FC24BCEAF92A344 /* AssistantHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3978FA5A7642549F7E1F7F /* AssistantHome.swift */; };
 		14F8A167A60FDE23DA34565A /* VenusAssistant-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */; };
 		097CF6B30AF3F39D4333B2FB /* AIElementsUI in Frameworks */ = {isa = PBXBuildFile; productRef = 470D79337FF4FB5D23B7896A /* AIElementsUI */; };
 		B48653D6A64C7642A02762FD /* AgentRunKit in Frameworks */ = {isa = PBXBuildFile; productRef = 04E0F6FEE41793691C2B7004 /* AgentRunKit */; };
@@ -280,12 +298,17 @@
 		F81B00110000000000000002 /* ChatFileText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Core/ChatFileText.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000001 /* VenusToolsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/App/VenusToolsApp.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/App/ContentView.swift; sourceTree = SOURCE_ROOT; };
+		DA3000000000000000000002 /* TabHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/App/TabHeader.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000014 /* AppleAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleAccountStore.swift; sourceTree = "<group>"; };
 		F1AA00000000000000000001 /* SyncPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/Core/SyncPlan.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000002 /* RemoteAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteAccount.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000003 /* RemoteAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteAPI.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000004 /* RemoteLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteLibrary.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000005 /* RemoteLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteLoginView.swift; sourceTree = SOURCE_ROOT; };
+		B7C000000000000000000002 /* MCPAccessView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/MCPAccessView.swift; sourceTree = SOURCE_ROOT; };
+		CF0100000000000000000001 /* GatewayLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/GatewayLogin.swift; sourceTree = SOURCE_ROOT; };
+		CF0100000000000000000007 /* GatewayForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/Core/GatewayForm.swift; sourceTree = SOURCE_ROOT; };
+		B7C000000000000000000001 /* MCPLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/Core/MCPLink.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000006 /* RemoteSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteSync.swift; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000015 /* VenusToolsAppleSignIn.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VenusToolsAppleSignIn.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000006 /* VenusToolsWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Watch/App/VenusToolsWatchApp.swift; sourceTree = SOURCE_ROOT; };
@@ -343,7 +366,6 @@
 		3C5B4F76EF8E42DFB02F9733 /* TaskListFilters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/Shared/Rules/TaskListFilters.swift; sourceTree = SOURCE_ROOT; };
 		9EB18C952B424935B1CDDA90 /* TaskLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/Shared/Rules/TaskLookup.swift; sourceTree = SOURCE_ROOT; };
 		3C5B4F76EF8E42DFB02F9735 /* SwipeRowTouchSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Components/SwipeRowTouchSurface.swift; sourceTree = SOURCE_ROOT; };
-		482534EE1536118BD703DB81 /* TaskAssistantButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/iOS/Views/Components/TaskAssistantButton.swift; sourceTree = SOURCE_ROOT; };
 		F87A58B4339EBDF4CDA28416 /* TaskDependencyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/iOS/Views/TaskDependencyView.swift; sourceTree = SOURCE_ROOT; };
 		1221E11199D7E7BA6AB639F9 /* TaskRecycleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/iOS/Views/TaskRecycleView.swift; sourceTree = SOURCE_ROOT; };
 		B29DFE82532057D988401B34 /* TaskTodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/iOS/Views/TaskTodayView.swift; sourceTree = SOURCE_ROOT; };
@@ -398,16 +420,30 @@
 		C64000000000000000000002 /* PerspectiveService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveService.swift; path = iOS/Services/PerspectiveService.swift; sourceTree = "<group>"; };
 		C64000000000000000000003 /* PerspectiveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveStore.swift; path = iOS/Stores/PerspectiveStore.swift; sourceTree = "<group>"; };
 		C64000000000000000000004 /* PerspectiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveView.swift; path = iOS/Views/PerspectiveView.swift; sourceTree = "<group>"; };
-		C64000000000000000000007 /* PerspectiveWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveWebView.swift; path = iOS/Views/PerspectiveWebView.swift; sourceTree = "<group>"; };
+		CC5400000000000000000000 /* PerspectiveGateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveGateway.swift; path = iOS/Models/PerspectiveGateway.swift; sourceTree = "<group>"; };
+		CC5400000000000000000001 /* ReaderMarkup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderMarkup.swift; path = iOS/Models/ReaderMarkup.swift; sourceTree = "<group>"; };
+		CC5400000000000000000002 /* ReaderClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderClient.swift; path = iOS/Services/ReaderClient.swift; sourceTree = "<group>"; };
+		CC5400000000000000000003 /* NativePerspective.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativePerspective.swift; path = iOS/Views/NativePerspective.swift; sourceTree = "<group>"; };
+		CC5400000000000000000004 /* ReaderAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderAudio.swift; path = iOS/Views/ReaderAudio.swift; sourceTree = "<group>"; };
+		CC5400000000000000000005 /* JournalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = JournalView.swift; path = iOS/Views/JournalView.swift; sourceTree = "<group>"; };
+		CC5400000000000000000006 /* JournalReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = JournalReader.swift; path = iOS/Views/JournalReader.swift; sourceTree = "<group>"; };
+		CC5400000000000000000007 /* ReaderResources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderResources.swift; path = iOS/Views/ReaderResources.swift; sourceTree = "<group>"; };
+		CC5400000000000000000008 /* ReaderAssistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderAssistant.swift; path = iOS/Views/ReaderAssistant.swift; sourceTree = "<group>"; };
+		CC5400000000000000000009 /* ReaderBooks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderBooks.swift; path = iOS/Views/ReaderBooks.swift; sourceTree = "<group>"; };
+		CC540000000000000000000A /* EnglishTraining.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EnglishTraining.swift; path = iOS/Views/EnglishTraining.swift; sourceTree = "<group>"; };
+		CF0100000000000000000005 /* ReaderDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderDesign.swift; path = iOS/Views/ReaderDesign.swift; sourceTree = "<group>"; };
+		CF0100000000000000000006 /* ReaderAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderAccount.swift; path = iOS/Views/ReaderAccount.swift; sourceTree = "<group>"; };
+		CF0100000000000000000004 /* ReaderLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderLookup.swift; path = iOS/Views/ReaderLookup.swift; sourceTree = "<group>"; };
+		CF0100000000000000000003 /* CourseCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CourseCatalog.swift; path = iOS/Views/CourseCatalog.swift; sourceTree = "<group>"; };
+		CF0100000000000000000002 /* CoursePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoursePlayer.swift; path = iOS/Views/CoursePlayer.swift; sourceTree = "<group>"; };
 		CD4000000000000000000009 /* PerspectiveDomestic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveDomestic.swift; path = iOS/Views/PerspectiveDomestic.swift; sourceTree = "<group>"; };
 		C64000000000000000000005 /* PerspectiveReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveReaderView.swift; path = iOS/Views/PerspectiveReaderView.swift; sourceTree = "<group>"; };
 		C64000000000000000000006 /* requirements.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = requirements.md; sourceTree = "<group>"; };
 		24431F5072A08720616871E5 /* AssistantEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantEngine.swift; sourceTree = SOURCE_ROOT; };
 		F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantTrace.swift; sourceTree = SOURCE_ROOT; };
 		C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantTools.swift; sourceTree = SOURCE_ROOT; };
-		CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantSession.swift; sourceTree = SOURCE_ROOT; };
 		669978FA5A7642549F7E1F7F /* ConversationRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/ConversationRun.swift; sourceTree = SOURCE_ROOT; };
-		CFF22EF40E37A106A20AD5EF /* AssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantView.swift; sourceTree = SOURCE_ROOT; };
+		DA3978FA5A7642549F7E1F7F /* AssistantHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantHome.swift; sourceTree = SOURCE_ROOT; };
 		5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "VenusAssistant-LICENSE.txt"; path = "VenusTools/Tools/assistant/VenusAssistant-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -597,7 +633,22 @@
 			isa = PBXGroup;
 			children = (
 				C64000000000000000000004 /* PerspectiveView.swift */,
-				C64000000000000000000007 /* PerspectiveWebView.swift */,
+				CC5400000000000000000000 /* PerspectiveGateway.swift */,
+				CC5400000000000000000001 /* ReaderMarkup.swift */,
+				CC5400000000000000000002 /* ReaderClient.swift */,
+				CC5400000000000000000003 /* NativePerspective.swift */,
+				CC5400000000000000000004 /* ReaderAudio.swift */,
+				CC5400000000000000000005 /* JournalView.swift */,
+				CC5400000000000000000006 /* JournalReader.swift */,
+				CC5400000000000000000007 /* ReaderResources.swift */,
+				CC5400000000000000000008 /* ReaderAssistant.swift */,
+				CC5400000000000000000009 /* ReaderBooks.swift */,
+				CC540000000000000000000A /* EnglishTraining.swift */,
+				CF0100000000000000000005 /* ReaderDesign.swift */,
+				CF0100000000000000000006 /* ReaderAccount.swift */,
+				CF0100000000000000000004 /* ReaderLookup.swift */,
+				CF0100000000000000000003 /* CourseCatalog.swift */,
+				CF0100000000000000000002 /* CoursePlayer.swift */,
 				CD4000000000000000000009 /* PerspectiveDomestic.swift */,
 				C64000000000000000000005 /* PerspectiveReaderView.swift */,
 				C64000000000000000000003 /* PerspectiveStore.swift */,
@@ -852,7 +903,6 @@
 		DA8B86F644C4BB64BC54DDD0 /* Components */ = {
 			isa = PBXGroup;
 			children = (
-				482534EE1536118BD703DB81 /* TaskAssistantButton.swift */,
 				CD2B38D6EBC1D5D41B82021E /* TaskCamera.swift */,
 				3C5B4F76EF8E42DFB02F9731 /* TaskCalendarView.swift */,
 				EE97E1AF447FA6D743013517 /* TaskCard.swift */,
@@ -954,8 +1004,13 @@
 				F1AA00000000000000000003 /* RemoteAPI.swift */,
 				F1AA00000000000000000004 /* RemoteLibrary.swift */,
 				F1AA00000000000000000005 /* RemoteLoginView.swift */,
+				B7C000000000000000000002 /* MCPAccessView.swift */,
+				CF0100000000000000000001 /* GatewayLogin.swift */,
+				CF0100000000000000000007 /* GatewayForm.swift */,
+				B7C000000000000000000001 /* MCPLink.swift */,
 				F1AA00000000000000000006 /* RemoteSync.swift */,
 				A10000000000000000000002 /* ContentView.swift */,
+				DA3000000000000000000002 /* TabHeader.swift */,
 				DE693AB8E5E985E2243F3B03 /* Info.plist */,
 				A10000000000000000000001 /* VenusToolsApp.swift */,
 				A10000000000000000000015 /* VenusToolsAppleSignIn.entitlements */,
@@ -1055,9 +1110,8 @@
 				24431F5072A08720616871E5 /* AssistantEngine.swift */,
 				F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */,
 				C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */,
-				CB74764B4BDDD44AA4F198BF /* AssistantSession.swift */,
 				669978FA5A7642549F7E1F7F /* ConversationRun.swift */,
-				CFF22EF40E37A106A20AD5EF /* AssistantView.swift */,
+				DA3978FA5A7642549F7E1F7F /* AssistantHome.swift */,
 				5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */,
 			);
 			path = assistant;
@@ -1275,9 +1329,8 @@
 				988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */,
 				CB762B02BC9E40DD99A82755 /* AssistantTrace.swift in Sources */,
 				E304A2DC0DAEB25B6F79FA64 /* AssistantTools.swift in Sources */,
-				D296B75C65239F41DA87BB6D /* AssistantSession.swift in Sources */,
 				79BA71C46FC24BCEAF92A344 /* ConversationRun.swift in Sources */,
-				9D4AEEB8CD28023703901FBD /* AssistantView.swift in Sources */,
+				DB3A71C46FC24BCEAF92A344 /* AssistantHome.swift in Sources */,
 				1E1C78911282AA8F60B76FD1 /* TaskConversationMemory.swift in Sources */,
 				F23902A00F6D69DA9451BEBD /* TaskConversationArchive.swift in Sources */,
 				FC82C88D41712A4EED4F8CFF /* TaskExecutionHistory.swift in Sources */,
@@ -1291,7 +1344,6 @@
 				3C5B4F76EF8E42DFB02F9730 /* TaskCalendarView.swift in Sources */,
 				3C5B4F76EF8E42DFB02F9732 /* TaskListFilters.swift in Sources */,
 				DC687D90BA3643AC88D26FF1 /* TaskLookup.swift in Sources */,
-				A83C4F17B84973D529E1D170 /* TaskAssistantButton.swift in Sources */,
 				E305DC4C91BC31FB12784071 /* TaskDependencyView.swift in Sources */,
 				4A4C2C117B58D7C1D2B9F3C0 /* TaskRecycleView.swift in Sources */,
 				1954166EC5683CBA583AE00F /* TaskTodayView.swift in Sources */,
@@ -1362,19 +1414,39 @@
 				B10000000000000000000001 /* VenusToolsApp.swift in Sources */,
 				F10000000000000000000001 /* SharedAudioInbox.swift in Sources */,
 				B10000000000000000000002 /* ContentView.swift in Sources */,
+				DB3000000000000000000002 /* TabHeader.swift in Sources */,
 				B10000000000000000000016 /* AppleAccountStore.swift in Sources */,
 				F1BB00000000000000000001 /* SyncPlan.swift in Sources */,
 				F1BB00000000000000000002 /* RemoteAccount.swift in Sources */,
 				F1BB00000000000000000003 /* RemoteAPI.swift in Sources */,
 				F1BB00000000000000000004 /* RemoteLibrary.swift in Sources */,
 				F1BB00000000000000000005 /* RemoteLoginView.swift in Sources */,
+				B7C100000000000000000002 /* MCPAccessView.swift in Sources */,
+				CF0200000000000000000001 /* GatewayLogin.swift in Sources */,
+				CF0200000000000000000007 /* GatewayForm.swift in Sources */,
+				B7C100000000000000000001 /* MCPLink.swift in Sources */,
 				F1BB00000000000000000006 /* RemoteSync.swift in Sources */,
 				C64000000000000000000011 /* PerspectiveContent.swift in Sources */,
 				C64000000000000000000018 /* PerspectiveSite.swift in Sources */,
 				C64000000000000000000012 /* PerspectiveService.swift in Sources */,
 				C64000000000000000000013 /* PerspectiveStore.swift in Sources */,
 				C64000000000000000000014 /* PerspectiveView.swift in Sources */,
-				C64000000000000000000017 /* PerspectiveWebView.swift in Sources */,
+				CC5500000000000000000000 /* PerspectiveGateway.swift in Sources */,
+				CC5500000000000000000001 /* ReaderMarkup.swift in Sources */,
+				CC5500000000000000000002 /* ReaderClient.swift in Sources */,
+				CC5500000000000000000003 /* NativePerspective.swift in Sources */,
+				CC5500000000000000000004 /* ReaderAudio.swift in Sources */,
+				CC5500000000000000000005 /* JournalView.swift in Sources */,
+				CC5500000000000000000006 /* JournalReader.swift in Sources */,
+				CC5500000000000000000007 /* ReaderResources.swift in Sources */,
+				CC5500000000000000000008 /* ReaderAssistant.swift in Sources */,
+				CC5500000000000000000009 /* ReaderBooks.swift in Sources */,
+				CC550000000000000000000A /* EnglishTraining.swift in Sources */,
+				CF0200000000000000000005 /* ReaderDesign.swift in Sources */,
+				CF0200000000000000000006 /* ReaderAccount.swift in Sources */,
+				CF0200000000000000000004 /* ReaderLookup.swift in Sources */,
+				CF0200000000000000000003 /* CourseCatalog.swift in Sources */,
+				CF0200000000000000000002 /* CoursePlayer.swift in Sources */,
 				CD4000000000000000000019 /* PerspectiveDomestic.swift in Sources */,
 				C64000000000000000000015 /* PerspectiveReaderView.swift in Sources */,
 				C65000000000000000000011 /* AtlasView.swift in Sources */,
@@ -1590,7 +1662,7 @@
 				INFOPLIST_FILE = VenusTools/iOS/App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Venus;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄任务资料，以及在四隅通过实时相机画面显示 AR 路线";
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于扫描 MCP 授权二维码、拍摄任务资料和显示四隅 AR 路线";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你主动配置的局域网模型服务";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于在对话中录音转文字，以及录制并保存音频";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "用于任务编辑中的系统语音听写";
@@ -1628,7 +1700,7 @@
 				INFOPLIST_FILE = VenusTools/iOS/App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Venus;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄任务资料，以及在四隅通过实时相机画面显示 AR 路线";
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于扫描 MCP 授权二维码、拍摄任务资料和显示四隅 AR 路线";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你主动配置的局域网模型服务";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于在对话中录音转文字，以及录制并保存音频";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "用于任务编辑中的系统语音听写";

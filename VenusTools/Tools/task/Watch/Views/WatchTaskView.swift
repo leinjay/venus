@@ -65,6 +65,7 @@ struct WatchTaskHomeView: View {
                                     Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle.dotted").foregroundStyle(AppTheme.pine)
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(task.title).font(.subheadline).foregroundStyle(AppTheme.ink).lineLimit(3)
+                                        Text("来源：\(task.source)").font(.caption2).foregroundStyle(AppTheme.pine).lineLimit(1)
                                         Text(task.schedule.label).font(.caption2).foregroundStyle(WatchTaskPalette.secondary)
                                         if task.schedule.recurrence != .once { Text(task.schedule.recurrenceLabel).font(.caption2).foregroundStyle(WatchTaskPalette.secondary) }
                                     }
@@ -103,6 +104,7 @@ private struct WatchTaskDetailView: View {
             if let task = store.reminders.first(where: { $0.id == taskID }) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(task.title).font(.headline)
+                    Text("来源：\(task.source)").font(.caption).foregroundStyle(WatchTaskPalette.secondary)
                     Label(task.isDone ? "已完成" : "待完成", systemImage: task.isDone ? "checkmark.circle.fill" : "circle.dotted").font(.caption).foregroundStyle(AppTheme.pine)
                     Text(task.schedule.label).font(.caption)
                     Text(task.schedule.recurrenceLabel).font(.caption)

@@ -1,6 +1,6 @@
 # 工具目录与组织约定
 
-Venus Tools 按业务模块组织任务、录音、视角和四隅。每个工具独立维护需求与业务代码，应用入口负责组装页面、导航和跨工具协调。
+Venus Tools 按业务模块组织任务、录音、AI 助手、视角和四隅。每个工具独立维护需求与业务代码，应用入口负责组装页面、导航和跨工具协调。
 
 ## 工具索引
 
@@ -8,10 +8,11 @@ Venus Tools 按业务模块组织任务、录音、视角和四隅。每个工�
 | --- | --- | --- | --- |
 | 任务提醒 | `task` | [任务模块需求](../../VenusTools/Tools/task/requirements.md) | 任务编辑、对话、执行记录、通知和手表同步；[首版历史需求](reminders.md)保留早期设计 |
 | 录音分析 | `audio` | [录音需求](../../VenusTools/Tools/audio/requirements.md) | 手机与手表录音、转写、说话人、分析和同步 |
-| 视角 | `perspective` | [视角接入与独立内容源协议](../../VenusTools/Tools/perspective/requirements.md) | 期刊、英语训练、书架、资源、反馈、网页 AI 助手和离线阅读 |
+| AI 助手 | `assistant` | [对话与工具权限](../../VenusTools/Tools/assistant/requirements.md) | 离线常见问题、跨工具问答与操作 |
+| 视角 | `perspective` | [视角接入与独立内容源协议](../../VenusTools/Tools/perspective/requirements.md) | 期刊、英语训练、书架、资源、反馈、原生 AI 助手和离线阅读 |
 | 四隅 | `atlas` | [四隅需求与数据来源](../../VenusTools/Tools/atlas/requirements.md) | Apple 地图、收藏、AI 路线、天气、地理信息、任务关联和足迹 |
 
-专注、换算、清单没有接入当前应用，相关原型代码已移除；[专注](focus.md)、[换算](converter.md)、[清单](checklist.md)和[智能助手](ai-assistant.md)文档保留为历史参考，不表示存在对应业务模块。
+专注、换算、清单没有接入当前应用，相关原型代码已移除；[专注](focus.md)、[换算](converter.md)、[清单](checklist.md)和[旧版智能助手](ai-assistant.md)文档保留为历史参考。
 
 应用级约束见 [应用需求](../../需求.md)，运行说明见 [仓库说明](../../README.md)，完整分层与依赖约定见 [代码结构](../development/code-structure.md)。用户后来明确的要求优先于早期原型描述；历史决策保留，避免丢失当时的设计依据。
 

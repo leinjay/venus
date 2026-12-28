@@ -55,7 +55,7 @@ final class AssistantTools {
             return "范围：\(status) \(filter)\n将匹配数量及前 15 项的标题、概要、时间、状态、优先级、前置任务数和关联地点发给所选模型。"
         case .create:
             let place = places[request["place"]]?.name
-            return [request["title"], request.arguments["time"] ?? "不设提醒", place, request.arguments["notes"]]
+            return [request["title"], "来源：\(request.taskSource)", request.arguments["time"] ?? "不设提醒", place, request.arguments["notes"]]
                 .compactMap { $0 }.joined(separator: "\n")
         case .complete, .reschedule:
             guard let item = taskRefs[request["id"]] else { return "未找到对应的任务，此操作无法执行。" }
@@ -129,7 +129,7 @@ final class AssistantTools {
             default: guard !item.isDone else { return false }
             }
             if !day.isEmpty, item.schedule.trigger().map({ TaskSchedule.dayString($0) }) != day { return false }
-            let fields = [item.title, item.summary, item.body, item.mapLink?.name ?? ""] + item.tags.map { $0.key + $0.value }
+            let fields = [item.title, item.source, item.summary, item.body, item.mapLink?.name ?? ""] + item.tags.map { $0.key + $0.value }
             return query.isEmpty || fields.contains(where: { $0.localizedCaseInsensitiveContains(query) })
         }.sorted(by: TaskRules.importanceOrder)
         let rows = matches.prefix(15).map { item in
@@ -145,6 +145,7 @@ final class AssistantTools {
         var draft = TaskDraft()
         if request.action == .create {
             draft.task.title = request["title"]
+            draft.task.source = request.taskSource
             draft.task.body = request["notes"]
             if let key = request.arguments["place"] {
                 guard let place = places[key] else { throw AssistantError.unavailable("关联地点无效，未保存任务。") }

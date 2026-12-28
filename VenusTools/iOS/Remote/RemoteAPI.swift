@@ -39,6 +39,7 @@ struct RemoteAPI {
         let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw RemoteFailure.invalid }
         if http.statusCode == 401 { throw RemoteFailure.expired }
+        if http.statusCode == 410 && request.url?.path == "/oauth2/account/mcp-access" { throw RemoteFailure.changed }
         if http.statusCode == 403 { throw RemoteFailure.forbidden }
         if http.statusCode == 429 && canRetry {
             try await Task.sleep(for: .seconds(3))
@@ -51,6 +52,25 @@ struct RemoteAPI {
     func profile() async throws -> RemoteProfile {
         let data = try await send(request("oauth2/account"))
         return try JSONDecoder().decode(RemoteProfile.self, from: data)
+    }
+
+    func mcpAccess(owner: RemoteProfile, action: String? = nil, id: String? = nil) async throws -> MCPAccessReply {
+        struct Identity: Decodable { let accountId: String; let csrf: String }
+        let identity = try JSONDecoder().decode(Identity.self, from: await send(request("oauth2/account")))
+        guard identity.accountId == owner.accountId else { throw RemoteFailure.wrongOwner }
+        var req = request("oauth2/account/mcp-access")
+        if let action, let id {
+            var form = URLComponents()
+            form.queryItems = [
+                URLQueryItem(name: "accountId", value: owner.accountId), URLQueryItem(name: "csrf", value: identity.csrf),
+                URLQueryItem(name: "action", value: action), URLQueryItem(name: "id", value: id)
+            ]
+            req.httpMethod = "POST"
+            req.setValue(Self.origin, forHTTPHeaderField: "Origin")
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+        }
+        return try MCPAccessReply.decode(await send(req, canRetry: action == nil || action == "preview"))
     }
 
     struct ModelSetup: Decodable {
@@ -144,9 +164,11 @@ struct RemoteAPI {
         var digest: String?
         var bytes: Data?
         var accountId: String?
+        var preferences: Bool?
     }
 
     struct Response: Decodable {
+        let preferences: Bool?
         let versions: [String: Int]?
         let version: Int?
         let conflict: Bool?

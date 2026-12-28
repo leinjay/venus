@@ -134,7 +134,7 @@ struct TaskListView: View {
                             .foregroundStyle(AppTheme.ink)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    SmartSearchBar(placeholder: "标题、内容或标签", text: $filters.text, focused: $searchFocused) {
+                    SmartSearchBar(placeholder: "标题、来源、内容或标签", text: $filters.text, focused: $searchFocused) {
                         smartSearch.seed(with: filters.text)
                         showsSmartSearch = true
                     }
@@ -154,25 +154,23 @@ struct TaskListView: View {
                                   rangeLoading: rangeLoading, hasTasks: !tasks.isEmpty)
                     Text(store.notificationMessage).font(.caption).foregroundStyle(.secondary)
                     Text(store.syncMessage).font(.caption).foregroundStyle(.secondary)
-                }.padding(20).padding(.bottom, 76)
+                }
+                .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 76)
+                .frame(maxWidth: 780)
             }
             .background(AppTheme.canvas.ignoresSafeArea())
-            .navigationTitle("庶务").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { navigation.showsAssistant = true } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "sparkles")
-                            Text("助手").font(.subheadline.weight(.medium))
-                        }
-                    }.accessibilityLabel("打开 Venus 助手")
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                TabHeader(tab: .tasks) {
+                    Button { path.append(.new) } label: { TabActionIcon(symbol: "plus") }
+                        .accessibilityLabel("新建任务")
+                    Menu {
+                        Button("回收站（\(store.deleted.count)）") { recycle = true }
+                        Button("重试通知与同步") { store.retryDelivery() }
+                        Toggle("通知隐藏标题与内容", isOn: $hideTitle)
+                    } label: { TabActionIcon(symbol: "ellipsis") }
+                    .accessibilityLabel("庶务选项")
                 }
-                ToolbarItem(placement: .topBarTrailing) { Button { path.append(.new) } label: { Image(systemName: "plus") }.accessibilityLabel("新建任务") }
-                ToolbarItem(placement: .topBarTrailing) { Menu {
-                    Button("回收站（\(store.deleted.count)）") { recycle = true }
-                    Button("重试通知与同步") { store.retryDelivery() }
-                    Toggle("通知隐藏标题与内容", isOn: $hideTitle)
-                } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("庶务选项") }
             }
             .navigationDestination(for: TaskRoute.self) { route in
                 switch route {
@@ -236,7 +234,7 @@ struct TaskListView: View {
         .onChange(of: store.notificationTaskID) { _, id in if let id { if store.item(id) != nil { path = [.detail(id)] } else { notificationError = "该任务已删除或不存在" }; store.notificationTaskID = nil } }
         .onChange(of: store.notificationSummaryRequested, initial: true) { _, requested in
             guard requested else { return }
-            navigation.selectedTab = 0
+            navigation.selectedTab = .tasks
             path = []
             today = true
             store.notificationSummaryRequested = false
@@ -308,7 +306,7 @@ struct TaskListView: View {
         }
     }
 
-    private var overviewIsVisible: Bool { navigation.selectedTab == 0 && path.isEmpty && !today && scenePhase == .active }
+    private var overviewIsVisible: Bool { navigation.selectedTab == .tasks && path.isEmpty && !today && scenePhase == .active }
     private var overviewRefreshID: String { "\(overviewIsVisible)-\(store.revision)-\(TaskSchedule.dayString(now))" }
 
     private var overviewCard: some View {

@@ -181,7 +181,7 @@ private struct SmartSearchResultList: View {
                             .foregroundStyle(AppTheme.secondary).accessibilityHidden(true)
                     }
                     .padding(10)
-                    .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 12))
+                    .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)

@@ -62,4 +62,17 @@ test('interrupted transfers, isolation, atomic publish, retries, edits, deletion
     assert.deepEqual(await call(get), { version: 3, parts: [] });
     assert.deepEqual(await call(index), { versions: { [id]: 3 } });
     assert.deepEqual(await call(put), { version: 3, conflict: true });
+
+    const pref = 'preference/venus.appearance.skin';
+    const options = { ...index, preferences: true };
+    assert.deepEqual(await call(options), { versions: { [id]: 3 }, preferences: true });
+    await call({ ...put, id: 'preference/private', parts: [[meta.digest]] }, 400);
+    await call({ ...put, id: pref }, 400);
+    const skin = block(Buffer.from('"sky"'));
+    await call(skin);
+    assert.deepEqual(await call({ ...put, id: pref, parts: [[skin.digest]] }), { version: 1 });
+    assert.deepEqual(await call(index), { versions: { [id]: 3 } });
+    assert.deepEqual(await call(options), { versions: { [id]: 3, [pref]: 1 }, preferences: true });
+    assert.deepEqual(await call(options, 200, 'U000002'), { versions: {}, preferences: true });
+    assert.deepEqual(await call({ ...get, id: pref }), { version: 1, parts: [[skin.digest]] });
 });

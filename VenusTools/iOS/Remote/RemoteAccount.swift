@@ -15,6 +15,7 @@ final class RemoteAccount: ObservableObject {
     @Published private(set) var syncing = false
     @Published var showLogin = false
     @Published private(set) var sessionID = UUID()
+    private(set) var reader: ReaderClient?
     @Published private(set) var conflicts: [URL] = []
 
     enum AtlasSync { case idle, fetching, ready, retry }
@@ -28,7 +29,10 @@ final class RemoteAccount: ObservableObject {
     private var work: Task<Void, Never>?
     private var library: RemoteLibrary?
     private var active = false
-    private var connected = true
+    private var connected = false
+    private var preferences = SyncedPreference.snapshot()
+    private var delayedSync: Task<Void, Never>?
+    private var retryCount = 0
     private var dirty = false
     private static let binding = RemoteSync.root.appendingPathComponent("owner.json")
     private static let welcome = "venus.remote.welcome"
@@ -45,6 +49,7 @@ final class RemoteAccount: ObservableObject {
                 }
             }
         } catch { status = "无法读取账号，数据保留在本机" }
+        configureReader()
         showLogin = owner == nil && !UserDefaults.standard.bool(forKey: Self.welcome)
         ModelRegistry.shared.setRemoteSession(api, owner: owner?.accountId)
         AtlasRoutingSettings.boundAccount = owner?.accountId
@@ -54,10 +59,14 @@ final class RemoteAccount: ObservableObject {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.connected != online else { return }
                 self.connected = online
-                if online { self.sync() }
-                else if self.api != nil { self.status = "离线使用中，联网后自动同步" }
+                if online {
+                    self.sync()
+                } else if self.api != nil {
+                    self.delayedSync?.cancel()
+                    self.status = "离线使用中，联网后自动同步"
+                }
             }
         }
         monitor.start(queue: DispatchQueue(label: "venus.remote.network"))
@@ -68,6 +77,16 @@ final class RemoteAccount: ObservableObject {
     private static func readOwner() throws -> RemoteProfile? {
         guard FileManager.default.fileExists(atPath: binding.path) else { return nil }
         return try JSONDecoder().decode(RemoteProfile.self, from: Data(contentsOf: binding))
+    }
+
+    // Settings and the reading tab must use the same profile, study records and offline cache.
+    private func configureReader() {
+        reader = nil
+        guard let api, let owner else { return }
+        let library = PerspectiveStore(api: api, owner: owner)
+        guard library.usesGateway else { return }
+        reader = ReaderClient(api: api, owner: owner, library: library)
+        reader?.account = self
     }
 
     func closeWelcome() {
@@ -91,6 +110,7 @@ final class RemoteAccount: ObservableObject {
         try RemoteKeychain.save(service.cookie)
         api = service
         ModelRegistry.shared.setRemoteSession(service, owner: profile.accountId)
+        configureReader()
         sessionID = UUID()
         AtlasRoutingSettings.boundAccount = profile.accountId
         atlasWork?.cancel()
@@ -110,14 +130,17 @@ final class RemoteAccount: ObservableObject {
         aliyunWork?.cancel()
         aliyunWork = nil
         atlasSync = .idle
+        delayedSync?.cancel()
+        retryCount = 0
         work?.cancel()
         work = nil
         dirty = false
         syncing = false
         let old = api
-        if let old, let owner { PerspectiveWebSession.clear(old, owner: owner) }
+        if let old, let owner { LegacyReaderCookies.clear(old, owner: owner) }
         api = nil
         ModelRegistry.shared.setRemoteSession(nil, owner: nil)
+        configureReader()
         sessionID = UUID()
         status = expired ? "登录已过期，重新登录后继续同步" : "已退出，数据保留在本机"
         do { try RemoteKeychain.remove() }
@@ -125,19 +148,35 @@ final class RemoteAccount: ObservableObject {
         if let old, !expired { Task { await old.logout() } }
     }
 
-    func watch(_ source: RemoteLibrary) async {
+    func setActive(_ value: Bool, library source: RemoteLibrary) {
         library = source
-        active = true
-        defer { active = false }
-        while !Task.isCancelled {
-            sync()
-            do { try await Task.sleep(for: .seconds(45)) } catch { break }
-        }
+        active = value
+        if value { sync() }
+        else { delayedSync?.cancel() }
+    }
+
+    func preferencesChanged() {
+        let snapshot = SyncedPreference.snapshot()
+        guard snapshot != preferences else { return }
+        preferences = snapshot
+        localChange()
     }
 
     func localChange() {
+        guard api != nil else { return }
         dirty = true
-        sync()
+        retryCount = 0
+        guard active && connected && !syncing else { return }
+        // A single save can update the item, its conversation and several files.
+        scheduleSync(after: .milliseconds(600))
+    }
+
+    private func scheduleSync(after delay: Duration) {
+        delayedSync?.cancel()
+        delayedSync = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            self?.beginSync()
+        }
     }
 
     private func refreshAliyunKey() {
@@ -178,37 +217,56 @@ final class RemoteAccount: ObservableObject {
     }
 
     func sync() {
+        retryCount = 0
+        delayedSync?.cancel()
+        if syncing { dirty = true; return }
+        beginSync()
+    }
+
+    private func beginSync() {
         if active && connected {
             refreshAtlasKey()
             refreshAliyunKey()
         }
         guard active, let api, let owner, let library, !syncing else { return }
         guard connected else { status = "离线使用中，联网后自动同步"; return }
-        status = "正在同步庶务和拾音"
+        status = "正在同步"
         dirty = false
         syncing = true
         let id = sessionID
         work = Task {
+            var needsRetry = false
             defer {
                 if sessionID == id {
                     syncing = false
                     work = nil
                     refreshConflicts()
+                    if !connected { status = "离线使用中，联网后自动同步" }
                     if dirty { sync() }
+                    else if needsRetry && active && connected && retryCount < 4 {
+                        scheduleSync(after: .seconds(5 << retryCount))
+                        retryCount += 1
+                    }
                 }
             }
             do {
                 let transfer = RemoteTransfer(api: api, owner: owner.accountId)
-                let result = try await RemoteSync(library: library, transfer: transfer).run()
+                let result = try await RemoteSync(library: library, transfer: transfer).run { key in
+                    // The defaults notification is delivered on the next run loop.
+                    // Don't treat this downloaded change as another local save.
+                    preferences[key] = key.value()
+                }
                 guard sessionID == id else { return }
+                needsRetry = result.pending > 0
                 status = result.pending == 0
                     ? "已同步 · " + Date().formatted(date: .omitted, time: .shortened)
                     : "\(result.pending) 条记录等待重试"
-                if result.conflicts > 0 { status += " · 已保留 \(result.conflicts) 份本机冲突副本" }
+                if result.conflicts > 0 { status += " · 已保留 \(result.conflicts) 份冲突副本" }
             } catch RemoteFailure.expired {
                 if sessionID == id { signOut(expired: true) }
             } catch {
-                if sessionID == id { status = "暂时无法同步，已保存在本机，将自动重试" }
+                needsRetry = true
+                if sessionID == id { status = "暂时无法同步，已保存在本机" }
             }
         }
     }

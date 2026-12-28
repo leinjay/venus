@@ -8,9 +8,7 @@ enum SettingsRoute: Hashable { case models, gpt, aliyun, storage, atlasRouting }
 
 @MainActor
 final class AppNavigation: ObservableObject {
-    static let atlasTab = 4
-    @Published var selectedTab = 0
-    @Published var showsAssistant = false
+    @Published var selectedTab: AppTab = .tasks
     @Published var recordingPath: [UUID] = []
     @Published private(set) var requestedTaskID: UUID?
     @Published private(set) var requestedMapLink: TaskMapLink?
@@ -19,7 +17,7 @@ final class AppNavigation: ObservableObject {
 
     func openTask(_ id: UUID) {
         requestedTaskID = id
-        selectedTab = 0
+        selectedTab = .tasks
     }
 
     func consumeTaskRequest() -> UUID? {
@@ -30,7 +28,7 @@ final class AppNavigation: ObservableObject {
     func openAtlas(_ link: TaskMapLink, preview: AtlasRoute? = nil) {
         routePreview = preview
         requestedMapLink = link
-        selectedTab = Self.atlasTab
+        selectedTab = .atlas
     }
 
     func consumeMapRequest() -> (link: TaskMapLink, preview: AtlasRoute?)? {
@@ -41,36 +39,40 @@ final class AppNavigation: ObservableObject {
     func showSharedRecordings() {
         recordingPath = []
         sharedAudioRequestPending = true
-        selectedTab = 1
+        selectedTab = .recordings
     }
 
     func openRecording(_ id: UUID) {
         sharedAudioRequestPending = false
         recordingPath = [id]
-        selectedTab = 1
+        selectedTab = .recordings
     }
 
     func consumeSharedAudioRequest() {
         sharedAudioRequestPending = false
     }
 
-    @Published var settingsPath: [SettingsRoute] = []
-    @Published private(set) var returnTab: Int?
+    enum SettingsPage: String, Identifiable {
+        case home, models, atlasRouting
+        var id: Self { self }
+    }
+
+    @Published var settings: SettingsPage?
     private var returnAction: (() -> Void)?
+
     func openModels(onReturn: (() -> Void)? = nil) {
-        openSettings(.models, onReturn: onReturn)
+        returnAction = onReturn
+        settings = .models
     }
+
     func openAtlasRoutingSettings(onReturn: (() -> Void)? = nil) {
-        openSettings(.atlasRouting, onReturn: onReturn)
+        returnAction = onReturn
+        settings = .atlasRouting
     }
-    private func openSettings(_ route: SettingsRoute, onReturn: (() -> Void)?) {
-        if selectedTab != 3 { returnTab = selectedTab; returnAction = onReturn }
-        settingsPath = [route]; selectedTab = 3
-    }
-    func returnFromSettings() {
-        let tab = returnTab, action = returnAction
-        returnTab = nil; returnAction = nil; settingsPath = []
-        if let tab { selectedTab = tab }
+
+    func settingsDismissed() {
+        let action = returnAction
+        returnAction = nil
         action?()
     }
 }
@@ -80,7 +82,6 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
     @StateObject private var navigation = AppNavigation()
-    @StateObject private var assistant = AssistantSession()
     @StateObject private var reminderStore = TaskStore()
     @StateObject private var recordingStore = RecordingStore()
     @StateObject private var appleAccount = AppleAccountStore()
@@ -93,42 +94,43 @@ struct ContentView: View {
         TabView(selection: $navigation.selectedTab) {
             TaskListView(store: reminderStore)
                 .overlay { miniPlayer }
-                .tabItem { Label("庶务", systemImage: "bell") }
-                .tag(0)
+                .tabItem { AppTab.tasks.label }.tag(AppTab.tasks)
             RecordingView(store: recordingStore, tasks: reminderStore)
                 .overlay { miniPlayer }
-                .tabItem { Label("拾音", systemImage: "waveform") }
-                .tag(1)
-            PerspectiveView(isSelected: navigation.selectedTab == 2, api: remote.api, owner: remote.owner)
+                .tabItem { AppTab.recordings.label }.tag(AppTab.recordings)
+            AssistantHome(tasks: reminderStore, recordings: recordingStore, atlas: atlas)
+                .overlay { miniPlayer }
+                .tabItem { AppTab.assistant.label }.tag(AppTab.assistant)
+            PerspectiveView(isSelected: navigation.selectedTab == .perspective, account: remote)
                 .id(remote.sessionID)
                 .overlay { miniPlayer }
-                .tabItem { Label("视角", systemImage: "book.closed") }
-                .tag(2)
-            AtlasView(isSelected: navigation.selectedTab == AppNavigation.atlasTab, store: atlas, tasks: reminderStore)
+                .tabItem { AppTab.perspective.label }.tag(AppTab.perspective)
+            AtlasView(isSelected: navigation.selectedTab == .atlas, store: atlas, tasks: reminderStore)
                 .overlay { if !atlas.isNavigating { miniPlayer } }
-                .tabItem { Label("四隅", systemImage: "map") }
-                .tag(AppNavigation.atlasTab)
-            SettingsView(appleAccount: appleAccount)
-                .overlay { miniPlayer }
-                .tabItem { Label("设置", systemImage: "gearshape") }
-                .tag(3)
+                .tabItem { AppTab.atlas.label }.tag(AppTab.atlas)
         }
-        .id(skin)
-        .sheet(isPresented: $remote.showLogin) { RemoteLoginView().environmentObject(remote) }
+        .onChange(of: skin, initial: true) { _, value in AppTheme.apply(value) }
+        .sheet(item: $navigation.settings, onDismiss: navigation.settingsDismissed) { page in
+            SettingsView(appleAccount: appleAccount, page: page)
+                .fullScreenCover(isPresented: $remote.showLogin) { RemoteLoginView() }
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { remote.showLogin && navigation.settings == nil },
+            set: { remote.showLogin = $0 }
+        )) { RemoteLoginView() }
+        .modifier(MCPLinkHandler(account: remote))
         .environmentObject(remote)
+        .task(id: remote.sessionID) {
+            if let reader = remote.reader { try? await reader.loadProfile() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .venusLibraryChanged)
-            .debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in remote.localChange() }
-        .task(id: scenePhase == .active) {
-            if scenePhase == .active {
-                await remote.watch(RemoteLibrary(tasks: reminderStore, audio: recordingStore))
-            }
+            .receive(on: RunLoop.main)) { _ in remote.localChange() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)) { _ in remote.preferencesChanged() }
+        .onChange(of: scenePhase == .active, initial: true) { _, active in
+            remote.setActive(active, library: RemoteLibrary(tasks: reminderStore, audio: recordingStore))
         }
         .background(KeyboardOutsideTap().allowsHitTesting(false))
-        .sheet(isPresented: $navigation.showsAssistant) {
-            AssistantView(session: assistant, tasks: reminderStore, recordings: recordingStore, atlas: atlas)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        }
         .environmentObject(navigation)
         .environment(\.assistantWorkspace, AssistantWorkspace(tasks: reminderStore, recordings: recordingStore, atlas: atlas))
         .onAppear { reminderStore.updateWatchRecordingTargets(recordingStore.watchRecordingTargets) }
@@ -157,9 +159,9 @@ struct ContentView: View {
             }
         }
         .onChange(of: recordingStore.watchRecordingTargets) { _, targets in reminderStore.updateWatchRecordingTargets(targets) }
-        .onChange(of: reminderStore.notificationTaskID) { _, id in if id != nil { navigation.selectedTab = 0 } }
+        .onChange(of: reminderStore.notificationTaskID) { _, id in if id != nil { navigation.selectedTab = .tasks } }
         .onChange(of: reminderStore.notificationSummaryRequested, initial: true) { _, requested in
-            if requested { navigation.selectedTab = 0 }
+            if requested { navigation.selectedTab = .tasks }
         }
         .tint(AppTheme.pine)
         .onPreferenceChange(AtlasDriveAppearance.self) { driveAppearance = $0 }
@@ -168,7 +170,7 @@ struct ContentView: View {
 
     @ViewBuilder private var miniPlayer: some View {
         if let id = recordingStore.floatingPlaybackRecordingID, let item = recordingStore.recording(id),
-           navigation.selectedTab != 1 || navigation.recordingPath.last != id {
+           navigation.selectedTab != .recordings || navigation.recordingPath.last != id {
             RecordingMiniPlayer(title: item.title, isPlaying: recordingStore.playbackIsPlaying,
                                 position: $miniPlayerPosition,
                                 open: { navigation.openRecording(id) },

@@ -128,6 +128,7 @@ struct TaskDetailView: View {
             }
             VStack(alignment: .leading, spacing: 12) {
                 LabeledContent("当前状态", value: task.isDone ? "已完成" : "未完成")
+                LabeledContent("来源", value: task.source)
                 LabeledContent("执行时间", value: task.schedule.label)
                 LabeledContent("执行周期", value: task.schedule.recurrenceLabel)
                 LabeledContent("添加时间", value: task.addedAt.formatted())

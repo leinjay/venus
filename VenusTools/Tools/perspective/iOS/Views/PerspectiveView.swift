@@ -2,57 +2,26 @@ import SwiftUI
 
 struct PerspectiveView: View {
     let isSelected: Bool
-    let api: RemoteAPI?
-    let owner: RemoteProfile?
-
+    let client: ReaderClient?
     @EnvironmentObject private var account: RemoteAccount
+
     @StateObject private var store: PerspectiveStore
     @State private var opened = false
-    @State private var phase = PerspectiveWebPhase.loading
-    @State private var attempt = 0
     @State private var showOffline = false
 
-    init(isSelected: Bool, api: RemoteAPI?, owner: RemoteProfile?) {
+    init(isSelected: Bool, account: RemoteAccount) {
         self.isSelected = isSelected
-        self.api = api
-        self.owner = owner
-        _store = StateObject(wrappedValue: PerspectiveStore(api: api, owner: owner))
+        client = account.reader
+        _store = StateObject(wrappedValue: account.reader?.library ?? PerspectiveStore(api: account.api, owner: account.owner))
     }
 
     var body: some View {
-        if store.usesGateway, let api, let owner {
-            ZStack {
-                AppTheme.canvas.ignoresSafeArea()
+        if let client {
+            Group {
                 if opened {
-                    PerspectiveWebView(api: api, owner: owner, phase: $phase,
-                                       onOffline: { showOffline = true }, onReading: store.remember,
-                                       onWithdrawal: store.forget)
-                        .id(attempt)
-                        .opacity(phase == .ready ? 1 : 0)
-                        .allowsHitTesting(phase == .ready)
-                        .accessibilityHidden(phase != .ready)
-                }
-                switch phase {
-                case .ready:
-                    EmptyView()
-                case .loading:
-                    ProgressView("正在打开视角")
-                case .failed(let message):
-                    ContentUnavailableView {
-                        Label("暂时无法打开视角", systemImage: "book.closed")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        Button("重试") { phase = .loading; attempt += 1 }
-                            .buttonStyle(.borderedProminent)
-                        Button("离线阅读") { showOffline = true }
-                    }
-                case .expired:
-                    ProgressView("正在更新登录状态")
-                        .onAppear {
-                            guard account.api?.cookie == api.cookie else { return }
-                            account.signOut(expired: true)
-                        }
+                    NativePerspective(client: client, offline: $showOffline)
+                } else {
+                    AppTheme.canvas
                 }
             }
             .onChange(of: isSelected, initial: true) { _, selected in
@@ -64,25 +33,35 @@ struct PerspectiveView: View {
             }
         } else {
             PerspectiveLibraryView(isSelected: isSelected, store: store)
+                .onChange(of: isSelected, initial: true) { _, selected in
+                    guard selected, !opened, store.usesGateway, account.api == nil else { return }
+                    opened = true
+                    account.showLogin = true
+                }
         }
     }
 }
 
-private struct PerspectiveLibraryView: View {
+struct PerspectiveLibraryView: View {
     let isSelected: Bool
     @ObservedObject var store: PerspectiveStore
     @EnvironmentObject private var account: RemoteAccount
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
-    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 40.0
     @State private var category: PerspectiveKind?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    header
+                    if store.isOfflineLibrary {
+                        Text("离线阅读").font(.headline).foregroundStyle(AppTheme.ink)
+                    } else {
+                        let date = store.feed?.editionDate ?? PerspectiveDate.edition()
+                        Text(PerspectiveDate.heading(for: date))
+                            .font(.subheadline.weight(.medium)).foregroundStyle(AppTheme.pine)
+                    }
                     if store.needsLogin {
                         Text("登录后可浏览完整期刊、练习英语、阅读和听书、查看资源，并使用页面中的 AI 助手。")
                             .font(.subheadline)
@@ -110,13 +89,14 @@ private struct PerspectiveLibraryView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 12)
+                .padding(.top, 10)
                 .padding(.bottom, 28)
-                .frame(maxWidth: 680)
+                .frame(maxWidth: 780)
                 .frame(maxWidth: .infinity, alignment: .top)
             }
             .background(AppTheme.canvas.ignoresSafeArea())
             .modifier(PerspectiveRefresh(store: store))
+            .safeAreaInset(edge: .top, spacing: 0) { header }
             .toolbar(.hidden, for: .navigationBar)
         }
         .task(id: isSelected && scenePhase == .active) {
@@ -143,50 +123,26 @@ private struct PerspectiveLibraryView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                if !store.isOfflineLibrary {
-                    let date = store.feed?.editionDate ?? PerspectiveDate.edition()
-                    Text(PerspectiveDate.heading(for: date))
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AppTheme.pine)
-                }
-                Text(store.isOfflineLibrary ? "离线阅读" : "视角")
-                    .font(.system(size: titleSize, weight: .bold))
-                    .foregroundStyle(AppTheme.ink)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            Spacer(minLength: 0)
-            if store.isOfflineLibrary && !store.needsLogin {
-                Button("完成") { dismiss() }
-            } else if store.isPreview {
-                Text("内容预览")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(AppTheme.pineDark)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(AppTheme.sage, in: Capsule())
-            } else if store.isConfigured && !store.needsLogin {
-                Button {
-                    Task { await store.refresh() }
-                } label: {
-                    Group {
-                        if store.isRefreshing {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.body.weight(.semibold))
-                        }
+    @ViewBuilder private var header: some View {
+        if store.isOfflineLibrary && !store.needsLogin {
+            HStack {
+                Spacer()
+                Button("完成") { dismiss() }.frame(minHeight: 44)
+            }.padding(.horizontal, 20).background(AppTheme.canvas)
+        } else {
+            TabHeader(tab: .perspective) {
+                if store.isPreview {
+                    Text("内容预览").font(.caption.weight(.medium))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(AppTheme.sage, in: Capsule())
+                } else if store.isConfigured && !store.needsLogin {
+                    Button { Task { await store.refresh() } } label: {
+                        if store.isRefreshing { ProgressView().frame(width: 44, height: 44) }
+                        else { TabActionIcon(symbol: "arrow.clockwise") }
                     }
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(AppTheme.pine)
-                    .background(AppTheme.surface, in: Circle())
-                    .overlay { Circle().strokeBorder(AppTheme.line) }
+                    .disabled(store.isRefreshing)
+                    .accessibilityLabel(store.isRefreshing ? "正在更新视角" : "刷新视角")
                 }
-                .buttonStyle(.plain)
-                .disabled(store.isRefreshing)
-                .accessibilityLabel(store.isRefreshing ? "正在更新视角" : "刷新视角")
             }
         }
     }

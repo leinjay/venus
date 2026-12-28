@@ -244,6 +244,12 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertTrue(h.prompts.last?.contains("plan_route 的真实结果") == true)
     }
 
+    func testTaskSourceUsesExplicitValueOrAssistantDefault() throws {
+        XCTAssertEqual(try AssistantRequest(.create, ["title": "提交"]).taskSource, "助手")
+        XCTAssertEqual(try AssistantRequest(.create, ["title": "提交", "source": " 周会 "]).taskSource, "周会")
+        XCTAssertThrowsError(try AssistantRequest(.create, ["title": "提交", "source": "  "]))
+    }
+
     func testValidationAndHiddenReasoning() throws {
         XCTAssertThrowsError(try AssistantRequest(.create, ["time":"2027-02-29", "title":"提交"]))
         XCTAssertThrowsError(try AssistantRequest(.create, ["title":"   "]))

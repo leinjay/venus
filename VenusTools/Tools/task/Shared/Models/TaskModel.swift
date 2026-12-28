@@ -142,6 +142,8 @@ struct ReminderItem: Identifiable, Codable, Equatable {
     var id = UUID()
     var displayID: Int?
     var title = ""
+    var source = ""
+    var trimmedSource: String { source.trimmingCharacters(in: .whitespacesAndNewlines) }
     var summary = ""
     var body = ""
     var mapLink: TaskMapLink?
@@ -166,7 +168,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, displayID, title, summary, body, mapLink, addedAt, addedAtInferred, schedule, tags, prerequisiteIDs
+        case id, displayID, title, source, summary, body, mapLink, addedAt, addedAtInferred, schedule, tags, prerequisiteIDs
         case priority, isDone, completedAt, deletedAt, revision, fieldVersions, lifecycle, notificationVersion, dueAt
     }
 
@@ -175,6 +177,8 @@ struct ReminderItem: Identifiable, Codable, Equatable {
         id = try c.decode(UUID.self, forKey: .id)
         displayID = try c.decodeIfPresent(Int.self, forKey: .displayID)
         title = try c.decode(String.self, forKey: .title)
+        // Only legacy records lack the key. An explicitly empty draft must stay empty.
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? "未记录"
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
         mapLink = try c.decodeIfPresent(TaskMapLink.self, forKey: .mapLink)
@@ -199,6 +203,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id); try c.encode(title, forKey: .title)
+        try c.encode(source, forKey: .source)
         try c.encodeIfPresent(displayID, forKey: .displayID)
         try c.encode(summary, forKey: .summary); try c.encode(body, forKey: .body)
         try c.encodeIfPresent(mapLink, forKey: .mapLink)
@@ -213,11 +218,12 @@ struct ReminderItem: Identifiable, Codable, Equatable {
 }
 
 enum TaskField: String, Codable, CaseIterable, Identifiable {
-    case title, summary, body, addedAt, schedule, tags, prerequisiteIDs, priority, isDone, mapLink
+    case title, source, summary, body, addedAt, schedule, tags, prerequisiteIDs, priority, isDone, mapLink
     var id: String { rawValue }
     var label: String {
         switch self {
         case .title: return "标题"
+        case .source: return "来源"
         case .summary: return "概要"
         case .body: return "具体内容"
         case .addedAt: return "添加时间"
@@ -232,6 +238,7 @@ enum TaskField: String, Codable, CaseIterable, Identifiable {
     func value(_ task: ReminderItem) -> String {
         switch self {
         case .title: return task.title
+        case .source: return task.source
         case .summary: return task.summary
         case .body: return task.body
         case .addedAt: return String(task.addedAt.timeIntervalSince1970)
@@ -256,6 +263,7 @@ enum TaskField: String, Codable, CaseIterable, Identifiable {
     func copy(from other: ReminderItem, to task: inout ReminderItem) {
         switch self {
         case .title: task.title = other.title
+        case .source: task.source = other.source
         case .summary: task.summary = other.summary
         case .body: task.body = other.body
         case .addedAt: task.addedAt = other.addedAt
@@ -399,7 +407,7 @@ struct TaskDraft: Codable {
 
 extension ReminderItem {
     var isBlankDraftTask: Bool {
-        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && summary.isEmpty && body.isEmpty
+        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && trimmedSource.isEmpty && summary.isEmpty && body.isEmpty
             && schedule.mode == .unplanned && tags.isEmpty && prerequisiteIDs.isEmpty && priority == .unspecified && !isDone
     }
 }

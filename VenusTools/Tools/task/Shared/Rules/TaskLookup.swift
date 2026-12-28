@@ -19,6 +19,7 @@ struct TaskLookup: Decodable {
         let id: UUID
         let displayID: Int?
         let title: String
+        let source: String
         let summary: String
         let addedAt: Date
         let isDone: Bool
@@ -37,6 +38,7 @@ struct TaskLookup: Decodable {
             id = task.id
             displayID = task.displayID
             title = task.title
+            source = task.source
             summary = task.summary
             addedAt = task.addedAt
             isDone = task.isDone

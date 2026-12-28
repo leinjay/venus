@@ -271,6 +271,16 @@ struct AtlasView: View {
 
     private var navigationContent: some View {
         mapContent
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if guidance.route == nil && !planning && !isSearching {
+                TabHeader(tab: .atlas) {
+                    Button { panel = .library } label: { TabActionIcon(symbol: "bookmark") }
+                        .accessibilityLabel("收藏与路线")
+                    Button { panel = .planner } label: { TabActionIcon(symbol: "sparkles") }
+                        .accessibilityLabel("AI 地图助手")
+                }
+            }
+        }
         .background(AppTheme.canvas.ignoresSafeArea())
         .toolbar(guidance.route == nil && directionsStops == nil ? .visible : .hidden, for: .tabBar)
         .toolbarBackground(.hidden, for: .tabBar)
@@ -424,14 +434,12 @@ struct AtlasView: View {
                 Text("模拟").font(.system(size: 10, weight: .semibold))
             }
             .foregroundStyle(.white).frame(width: 44, height: 44)
-            .background(LinearGradient(colors: [.blue, .teal], startPoint: .top, endPoint: .bottom),
+            .background(LinearGradient(colors: [AppTheme.pine, AppTheme.pineDark], startPoint: .top, endPoint: .bottom),
                         in: RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("3D 模拟驾驶")
-        tool("AI 地图助手", symbol: "sparkles") { panel = .planner }
         tool("天气与地理信息", symbol: currentWeather?.current.condition.symbol ?? "cloud") { panel = .weather }
-        tool("收藏与路线", symbol: "bookmark") { panel = .library }
         tool("足迹", symbol: store.isRecording ? "record.circle" : "shoeprints.fill") { panel = .footprints }
         Menu {
             ForEach(AtlasMapLayer.allCases, id: \.self) { option in

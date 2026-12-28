@@ -88,7 +88,7 @@ private struct ChatQuotePreview: View {
         .buttonStyle(.plain)
         .font(.footnote).foregroundStyle(AppTheme.ink.opacity(0.75))
         .padding(9)
-        .background(Color(hex: 0xE9EBF0), in: RoundedRectangle(cornerRadius: 10))
+        .background(AppTheme.pine.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -144,7 +144,7 @@ struct ChatMessageCard<Footer: View>: View {
             }
             .foregroundStyle(AppTheme.ink)
             .padding(.horizontal, 15).padding(.vertical, 11)
-            .background(Color(hex: 0xF2F2F4), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(AppTheme.sage, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .accessibilityAction(named: Text("复制问题")) { copy() }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -217,7 +217,7 @@ struct ChatMessageCard<Footer: View>: View {
                 Circle().frame(width: 4, height: 4).opacity(0.55)
             }
             .frame(width: 25, height: 25)
-            .background(Color(hex: 0xF5F5F6), in: Circle())
+            .background(AppTheme.sage, in: Circle())
             .accessibilityHidden(true)
             Text(trace?.state == .local ? "本机" : (trace?.model ?? "助手"))
                 .font(.footnote).textSelection(.enabled)
@@ -443,7 +443,7 @@ extension View {
         } : nil)
         return scrollDismissesKeyboard(.interactively)
             .environment(\.chatDraft, busy ? nil : actions)
-            .background(Color.white)
+            .background(AppTheme.canvas)
     }
 
     @ViewBuilder
@@ -684,6 +684,7 @@ struct ChatComposerField: View {
             text = draft.text
         }), axis: .vertical)
             .lineLimit(1...maximumLines)
+            .foregroundStyle(AppTheme.ink)
             .focused(focused)
             .padding(.vertical, 9)
             .frame(minHeight: 44)

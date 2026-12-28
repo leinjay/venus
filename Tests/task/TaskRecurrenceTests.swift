@@ -8,6 +8,7 @@ final class TaskRecurrenceTests: XCTestCase {
 
     private func task(_ cycle: TaskSchedule.Recurrence, start: String = "2026-01-31T09:00:00+08:00") -> ReminderItem {
         var task = ReminderItem(title: "周期任务", dueAt: date(start))
+        task.source = "日程"
         task.schedule.timeZone = "Asia/Shanghai"
         task.schedule.recurrence = cycle
         return task

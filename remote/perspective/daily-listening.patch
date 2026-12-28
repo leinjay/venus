@@ -1,0 +1,140 @@
+diff --git a/app/venus_perspective/src/publish-english.ts b/app/venus_perspective/src/publish-english.ts
+index f6bf32d..00c5230 100644
+--- a/app/venus_perspective/src/publish-english.ts
++++ b/app/venus_perspective/src/publish-english.ts
+@@ -1,5 +1,5 @@
+-import { randomUUID } from 'node:crypto';
+-import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
++import { createHash, randomUUID } from 'node:crypto';
++import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+ import { gzipSync } from 'node:zlib';
+ 
+ const reports = new URL('../../../data/dagu-task/reports/english/', import.meta.url);
+@@ -32,7 +32,30 @@ for (const name of files) {
+         }
+     }
+     lesson.studyExtra = tips[lesson.day - 1];
+-    const media = mediaByDate[lesson.date];
++    const fixed = lesson.date >= '2026-12-27';
++    if (fixed) {
++        const { support, standard, stretch } = lesson.levels;
++        const entries = [support, standard, stretch, ...(lesson.listeningExtras ?? [])];
++        if (Object.keys(lesson.levels).length !== 3 || entries.map(i => i?.level).join(',') !== 'A2,B1,B1,A2' || lesson.media)
++            throw new Error('Invalid daily listening levels for ' + lesson.date);
++        const replay = JSON.parse(await readFile(new URL(lesson.date + '.replay.json', manifest), 'utf8'));
++        const seen = new Set<string>();
++        for (const { listening: clip } of entries) {
++            const track = replay[clip.audioUrl];
++            if (!Array.isArray(clip.transcript) || !clip.transcript.every((line: unknown) => typeof line === 'string' && line.trim()) ||
++                (clip.transcript.join(' ').match(/[A-Za-z]+(?:['’][A-Za-z]+)*/g) ?? []).length < 50 ||
++                !clip.url || !clip.audioUrl || !/^[a-f0-9]{64}\.mp3$/.test(clip.audioFile) ||
++                track?.audioFile !== clip.audioFile ||
++                track.digest !== createHash('sha256').update(clip.transcript.join('\n')).digest('hex') ||
++                !(await stat(new URL(clip.audioFile, manifest))).size)
++                throw new Error('Incomplete daily listening for ' + lesson.date);
++            for (const key of [clip.url, clip.audioUrl, clip.audioFile, track.digest]) {
++                if (seen.has(key)) throw new Error('Duplicate daily listening for ' + lesson.date);
++                seen.add(key);
++            }
++        }
++    }
++    const media = fixed ? undefined : mediaByDate[lesson.date];
+     if (media) {
+         for (const field of Object.keys(mediaFields) as (keyof typeof mediaFields)[]) {
+             const filename = media[field];
+diff --git a/code/dagu_task/english_daily.py b/code/dagu_task/english_daily.py
+index 7396cfe..e2fbb9a 100644
+--- a/code/dagu_task/english_daily.py
++++ b/code/dagu_task/english_daily.py
+@@ -121,8 +121,8 @@ def retrieve(http, url, *, audio=False):
+     return None
+ 
+ 
+-def live_urls(http, level):
+-    response = retrieve(http, INDEXES[level])
++def live_urls(http, level, *, index=None, pattern=LESSON_PATH):
++    response = retrieve(http, index or INDEXES[level])
+     if not response:
+         return []
+     location, data = response
+@@ -130,7 +130,7 @@ def live_urls(http, level):
+     urls = {}
+     for anchor in soup.select("a[href]"):
+         url = publisher_url(anchor["href"], location)
+-        if not url or not LESSON_PATH.fullmatch(urlsplit(url).path):
++        if not url or not pattern.fullmatch(urlsplit(url).path):
+             continue
+         # The publisher's level pages may list each lesson via its cover and title.
+         row = anchor.find("img")
+@@ -408,6 +408,9 @@ def refresh_playback(root, day=None):
+         for path in paths:
+             lesson = json.loads(path.read_text(encoding="utf-8"))
+             updated = False
++            # Fixed daily sets update transcripts and replay hashes together during generation.
++            if any(i["listening"].get("audioFile") for i in lesson["levels"].values()):
++                continue
+             material_list = [tier["listening"] for tier in lesson["levels"].values()]
+             material_list.extend(extra["listening"] for extra in lesson.get("listeningExtras", []))
+             for material in material_list:
+@@ -506,9 +509,21 @@ def choose_dialogue(http, today, day, scale, past, used, avoid):
+     return chosen, {"id": key, "reason": pick["reason"]}
+ 
+ 
++def study_phase(day):
++    return (
++        ("Get used to everyday speech", "熟悉日常口语") if day <= 7 else
++        ("Hear reductions and connected speech", "听辨弱读与连读") if day <= 14 else
++        ("Follow dialogue at normal speed", "跟上正常语速的对话") if day <= 21 else
++        ("Follow the story", "跟上剧情")
++    )
++
++
+ def generate(root, now):
++    import daily_listening
+     today = now.date()
+     day = (today - START).days + 1
++    if today >= daily_listening.START:
++        return daily_listening.generate(root, now)
+     if not 1 <= day <= DAYS:
+         print(f"{today} is outside the 30-day English program.")
+         return None
+@@ -529,12 +544,7 @@ def generate(root, now):
+         for tier in TIERS
+     }
+     scale = ("A1", "A2", "B1") if day <= 7 else ("A2", "B1", "B2") if day <= 21 else ("B1", "B2", "B2")
+-    phase = (
+-        ("Get used to everyday speech", "熟悉日常口语") if day <= 7 else
+-        ("Hear reductions and connected speech", "听辨弱读与连读") if day <= 14 else
+-        ("Follow dialogue at normal speed", "跟上正常语速的对话") if day <= 21 else
+-        ("Follow the story", "跟上剧情")
+-    )
++    phase = study_phase(day)
+     tiers = {}
+     with client() as http:
+         avoid = {topic_of(lesson["levels"]["standard"]["listening"]["title"]["en"]) for lesson in past[-3:]} - {""}
+diff --git a/code/dagu_task/english_media.py b/code/dagu_task/english_media.py
+index 7da3c87..3daefea 100644
+--- a/code/dagu_task/english_media.py
++++ b/code/dagu_task/english_media.py
+@@ -233,6 +233,9 @@ def publish(reports, output, today, catalog_path=CATALOG):
+         print(f"No English lesson to attach media to on {today}.")
+         return
+     lesson = json.loads(report_path.read_text(encoding="utf-8"))
++    from daily_listening import START
++    if today >= START:
++        return
+     catalog = read_catalog(catalog_path)
+     output.mkdir(parents=True, exist_ok=True)
+     manifest_path = output / "media.json"
+@@ -268,6 +271,11 @@ def prepare_replays(reports, output, today):
+         return
+     output.mkdir(parents=True, exist_ok=True)
+     lesson = json.loads(report.read_text(encoding="utf-8"))
++    from daily_listening import START, save_replay
++    if today >= START:
++        save_replay(lesson, output)
++        print(f"{today}: four original recordings ready for Perspective")
++        return
+     manifest = output / "media.json"
+     local = json.loads(manifest.read_text(encoding="utf-8")).get(str(today), {}) if manifest.is_file() else {}
+     path = output / f"{today}.replay.json"

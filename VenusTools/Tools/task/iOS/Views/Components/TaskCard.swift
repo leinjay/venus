@@ -148,15 +148,19 @@ private struct TaskCardContent: View {
             badgeStrip(badges, showing: badges.count)
             badgeStrip(badges, showing: statuses.count)
             badgeStrip(badges, showing: 2)
-            badgeStrip(badges, showing: 1)
-            badgeStrip(badges, showing: 0)
+            HStack(spacing: 4) {
+                TaskSourceLabel(source: task.source)
+                if let first = badges.first { badgeView(first).fixedSize() }
+                badgeView(Badge(title: "+\(badges.count - 1)")).fixedSize()
+            }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(badges.map { $0.spokenTitle ?? $0.title }.joined(separator: "，"))
+        .accessibilityLabel((["来源：\(task.source)"] + badges.map { $0.spokenTitle ?? $0.title }).joined(separator: "，"))
     }
 
     private func badgeStrip(_ badges: [Badge], showing count: Int) -> some View {
         HStack(spacing: 4) {
+            TaskSourceLabel(source: task.source)
             ForEach(Array(badges.prefix(count).enumerated()), id: \.offset) { _, badge in
                 badgeView(badge)
             }
@@ -264,16 +268,27 @@ private struct TaskCardHeaderLayout: Layout {
 
         let titleHeight = title.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         place(title, width: width)
-        let secondRowTop = titleHeight + rowGap
-        let badgeCapacity = summary == nil ? width : max(0, (width - columnGap) * 0.44)
-        let badgeSize = badges.sizeThatFits(ProposedViewSize(width: badgeCapacity, height: nil))
-        place(badges, x: max(0, width - badgeSize.width), y: secondRowTop, width: badgeSize.width)
-        guard let summary else { return secondRowTop + badgeSize.height }
+        var badgeTop = titleHeight + rowGap
+        if let summary {
+            place(summary, y: badgeTop, width: width)
+            badgeTop += summary.sizeThatFits(ProposedViewSize(width: width, height: nil)).height + rowGap
+        }
+        place(badges, y: badgeTop, width: width)
+        return badgeTop + badges.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+    }
+}
 
-        let summaryWidth = max(0, width - badgeSize.width - columnGap)
-        let summaryHeight = summary.sizeThatFits(ProposedViewSize(width: summaryWidth, height: nil)).height
-        place(summary, y: secondRowTop, width: summaryWidth)
-        return secondRowTop + max(summaryHeight, badgeSize.height)
+struct TaskSourceLabel: View {
+    let source: String
+
+    var body: some View {
+        Text("来源：\(source)")
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(AppTheme.pineDark)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(AppTheme.pine.opacity(0.10), in: Capsule())
     }
 }
 

@@ -1,6 +1,6 @@
 # 四隅
 
-2026-11-28 更新 iPhone 页签。Apple 地图铺满屏幕，搜索、天气、AI、收藏、足迹、图层和定位入口浮在地图上。地点和目的地搜索会按地图视野在输入框下方联想地点名和地址，也支持直接输入经纬度。选中候选后在地图上打开地点。用户也可长按地图选点。首次打开时显示上海外滩。 [Apple 地点联想](https://developer.apple.com/documentation/mapkit/mklocalsearchcompleter)
+四隅页首提供收藏、AI 地图助手和账户入口。搜索、天气、足迹、图层和定位入口浮在 Apple 地图上。搜索、规划路线或导航时收起页首。地点和目的地搜索会按地图视野在输入框下方联想地点名和地址，也支持直接输入经纬度。选中候选后在地图上打开地点。用户也可长按地图选点。首次打开时显示上海外滩。 [Apple 地点联想](https://developer.apple.com/documentation/mapkit/mklocalsearchcompleter)
 
 ## 地点、路线与足迹
 

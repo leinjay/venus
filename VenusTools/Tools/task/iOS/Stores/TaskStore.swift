@@ -43,7 +43,7 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
             task.revision = next.revision
             next.tasks.insert(task, at: position)
         }
-        try commit(next)
+        try commit(next, notifyRemote: false)
     }
 
     override init() {
@@ -105,12 +105,12 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         try JSONEncoder().encode(value).write(to: dataURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    private func commit(_ value: TaskDatabase) throws {
+    private func commit(_ value: TaskDatabase, notifyRemote: Bool = true) throws {
         var next = value
         next.assignDisplayIDs()
         try write(next)
         database = next
-        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
+        if notifyRemote { NotificationCenter.default.post(name: .venusLibraryChanged, object: nil) }
         publishSnapshot()
         refreshNotifications()
     }
@@ -167,6 +167,7 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         } else if next.tasks.contains(where: { $0.id == task.id }) { throw TaskFailure("任务已保存，请重新打开") }
         task.displayID = old?.displayID
         task.title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        task.source = task.trimmedSource
         task.tags = TaskRules.normalizedTags(task.tags)
         try TaskRules.validate(task, among: candidates, previous: old)
         let completesCycle = task.isDone && old?.isDone != true && task.schedule.recurrence != .once

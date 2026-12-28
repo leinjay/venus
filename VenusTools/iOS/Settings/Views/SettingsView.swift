@@ -4,9 +4,10 @@ import UIKit
 
 struct SettingsView: View {
     let appleAccount: AppleAccountStore
+    let page: AppNavigation.SettingsPage
+    @Environment(\.dismiss) private var dismiss
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
     @ObservedObject private var registry = ModelRegistry.shared
-    @EnvironmentObject private var navigation: AppNavigation
     private static let buildVersion: String = {
         guard let url = Bundle.main.url(forResource: "VenusBuildVersion", withExtension: "plist"),
               let data = try? Data(contentsOf: url),
@@ -17,80 +18,98 @@ struct SettingsView: View {
 
     private var selectedSkin: AppSkin { AppSkin(rawValue: skin) ?? .classic }
     var body: some View {
-        NavigationStack(path: $navigation.settingsPath) {
-            List {
-                RemoteAccountSection()
-                AppleAccountSection(account: appleAccount)
-
-                Section("外观") {
-                    Picker("皮肤", selection: $skin) {
-                        ForEach(AppSkin.allCases) { skin in Text(skin.title).tag(skin.rawValue) }
-                    }.pickerStyle(.menu)
-                    HStack(spacing: 12) {
-                        Image(systemName: "sparkles").font(.title2).foregroundStyle(AppTheme.pine)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(selectedSkin.title).foregroundStyle(AppTheme.ink)
-                            Text("清爽底色 · 柔和卡片 · 清晰文字").font(.caption).foregroundStyle(AppTheme.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        HStack(spacing: 5) {
-                            ForEach([selectedSkin.palette.accent, selectedSkin.palette.soft, selectedSkin.palette.highlight], id: \.self) { color in
-                                Circle().fill(Color(hex: color)).frame(width: 14, height: 14)
-                            }
-                        }.accessibilityHidden(true)
-                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 12))
+        NavigationStack {
+            Group {
+                switch page {
+                case .home: home
+                case .models: ModelListView()
+                case .atlasRouting: AtlasRoutingSettingsView()
                 }
-
-                Section {
-                    NavigationLink(value: SettingsRoute.models) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("模型列表")
-                            Text("\(registry.configurations.count) 个固定的百炼文字模型").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    NavigationLink("使用列表") { ModelBindingsView() }
-                    RemoteModelKeyButton()
-                    NavigationLink(value: SettingsRoute.gpt) {
-                        providerLabel("GPT", logo: "OpenAILogo", artworkSize: 40)
-                    }
-                    NavigationLink(value: SettingsRoute.aliyun) {
-                        providerLabel("阿里云", logo: "AliyunLogo", artworkSize: 33)
-                    }
-                    NavigationLink { WebSearchSettingsView() } label: {
-                        Label("联网搜索", systemImage: "globe")
-                    }
-                } footer: { Text("对话默认使用 GLM-5.4。手动选择会保存在各自对话中。") }
-                Section {
-                    NavigationLink(value: SettingsRoute.atlasRouting) {
-                        Label("四隅路线服务", systemImage: "map")
-                    }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
                 }
-                Section {
-                    NavigationLink(value: SettingsRoute.storage) {
-                        Label("存储空间分析", systemImage: "internaldrive")
-                    }
-                    LabeledContent {
-                        Text(verbatim: Self.buildVersion).monospacedDigit().textSelection(.enabled)
-                    } label: {
-                        Text("版本号")
-                    }
+            }
+            .navigationDestination(for: SettingsRoute.self) { route in
+                switch route {
+                case .models: ModelListView()
+                case .gpt: GPTSettingsView()
+                case .aliyun: AliyunSettingsView()
+                case .storage: AppStorageAnalysisView()
+                case .atlasRouting: AtlasRoutingSettingsView()
                 }
-                if let error = registry.storageError { Section { Text(error).foregroundStyle(.red) } }
-            }.navigationTitle("设置")
-                .navigationDestination(for: SettingsRoute.self) { route in
-                    switch route {
-                    case .models: ModelListView()
-                    case .gpt: GPTSettingsView()
-                    case .aliyun: AliyunSettingsView()
-                    case .storage: AppStorageAnalysisView()
-                    case .atlasRouting: AtlasRoutingSettingsView()
-                    }
-                }
+            }
         }
-        .onChange(of: navigation.settingsPath) { _, path in
-            if path.isEmpty && navigation.returnTab != nil { navigation.returnFromSettings() }
+        .presentationDragIndicator(.visible)
+        .tint(AppTheme.pine)
+    }
+
+    private var home: some View {
+        List {
+            RemoteAccountSection()
+            AppleAccountSection(account: appleAccount)
+
+            Section("外观") {
+                Picker("皮肤", selection: $skin) {
+                    ForEach(AppSkin.allCases) { skin in Text(skin.title).tag(skin.rawValue) }
+                }.pickerStyle(.menu)
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles").font(.title2).foregroundStyle(AppTheme.pine)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(selectedSkin.title).foregroundStyle(AppTheme.ink)
+                        Text("清爽底色 · 柔和卡片 · 清晰文字").font(.caption).foregroundStyle(AppTheme.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 5) {
+                        ForEach([selectedSkin.palette.accent, selectedSkin.palette.soft, selectedSkin.palette.highlight], id: \.self) { color in
+                            Circle().fill(Color(hex: color)).frame(width: 14, height: 14)
+                        }
+                    }.accessibilityHidden(true)
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 12))
+            }
+
+            Section {
+                NavigationLink(value: SettingsRoute.models) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("模型列表")
+                        Text("\(registry.configurations.count) 个固定的百炼文字模型").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                NavigationLink("使用列表") { ModelBindingsView() }
+                RemoteModelKeyButton()
+                NavigationLink(value: SettingsRoute.gpt) {
+                    providerLabel("GPT", logo: "OpenAILogo", artworkSize: 40)
+                }
+                NavigationLink(value: SettingsRoute.aliyun) {
+                    providerLabel("阿里云", logo: "AliyunLogo", artworkSize: 33)
+                }
+                NavigationLink { WebSearchSettingsView() } label: {
+                    Label("联网搜索", systemImage: "globe")
+                }
+            } footer: { Text("对话默认使用 GLM-5.4。手动选择会保存在各自对话中。") }
+            Section {
+                NavigationLink(value: SettingsRoute.atlasRouting) {
+                    Label("四隅路线服务", systemImage: "map")
+                }
+            }
+            Section {
+                NavigationLink(value: SettingsRoute.storage) {
+                    Label("存储空间分析", systemImage: "internaldrive")
+                }
+                LabeledContent {
+                    Text(verbatim: Self.buildVersion).monospacedDigit().textSelection(.enabled)
+                } label: {
+                    Text("版本号")
+                }
+            }
+            if let error = registry.storageError { Section { Text(error).foregroundStyle(.red) } }
         }
+        .scrollContentBackground(.hidden)
+        .background(AppTheme.canvas)
+        .navigationTitle("设置")
     }
 
     private func providerLabel(_ title: LocalizedStringKey, logo: String, artworkSize: CGFloat) -> some View {
@@ -182,7 +201,6 @@ private struct RemoteModelKeyButton: View {
 
 struct AtlasRoutingSettingsView: View {
     @EnvironmentObject private var remote: RemoteAccount
-    @EnvironmentObject private var navigation: AppNavigation
     @AppStorage(AtlasRoutingSettings.trafficKey) private var refreshTraffic = true
     @AppStorage(AtlasRoutingSettings.preferDrivingKey) private var preferAmapDriving = false
     @AppStorage(AtlasRoutingSettings.lanesKey) private var showsLanes = true
@@ -191,10 +209,6 @@ struct AtlasRoutingSettingsView: View {
     @State private var managed = false
     @State private var error: String?
     @State private var confirmingRemoval = false
-
-    private var returnsToAtlas: Bool {
-        navigation.returnTab == AppNavigation.atlasTab && navigation.settingsPath == [.atlasRouting]
-    }
 
     var body: some View {
         Form {
@@ -258,14 +272,6 @@ struct AtlasRoutingSettingsView: View {
         }
         .navigationTitle("四隅路线服务")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(returnsToAtlas)
-        .toolbar {
-            if returnsToAtlas {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { navigation.returnFromSettings() } label: { Label("返回四隅", systemImage: "chevron.left") }
-                }
-            }
-        }
         .task(id: remote.atlasSync) { readKeys() }
         .confirmationDialog(managed ? "移除本机配置？下次登录会重新获取。" : "移除个人 Key？",
                             isPresented: $confirmingRemoval, titleVisibility: .visible) {
@@ -360,7 +366,7 @@ private struct AppleAccountSection: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Section("账户") {
+        Section("Apple 账户") {
             if let profile = account.profile {
                 HStack(spacing: 12) {
                     Image(systemName: "person.crop.circle.fill")
@@ -393,7 +399,6 @@ private struct AppleAccountSection: View {
 }
 
 struct ModelListView: View {
-    @EnvironmentObject private var navigation: AppNavigation
     @ObservedObject private var registry = ModelRegistry.shared
     var body: some View {
         List {
@@ -415,12 +420,6 @@ struct ModelListView: View {
                 }
             }
         }.navigationTitle("模型列表")
-            .navigationBarBackButtonHidden(navigation.returnTab != nil && navigation.settingsPath == [.models])
-            .toolbar {
-                if navigation.returnTab != nil && navigation.settingsPath == [.models] {
-                    ToolbarItem(placement: .topBarLeading) { Button { navigation.returnFromSettings() } label: { Label("返回任务", systemImage: "chevron.left") } }
-                }
-            }
     }
 }
 
@@ -437,9 +436,9 @@ struct ModelBindingPanel: View {
     let purpose: ModelPurpose
     var conversation: ModelConversation? = nil
     var onManage: (() -> Void)? = nil
+    @EnvironmentObject private var navigation: AppNavigation
     var onModelChanged: () -> Void = {}
     @ObservedObject private var registry = ModelRegistry.shared
-    @EnvironmentObject private var navigation: AppNavigation
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -452,8 +451,15 @@ struct ModelBindingPanel: View {
                 ConversationModelControl(purpose: purpose, conversation: conversation, onModelChanged: onModelChanged)
                 if let selected = registry.selected(purpose, conversation: conversation), AliyunModels.contains(selected.id) { AliyunUsageCard(configuration: selected) }
             }
-            Button("管理模型配置") { if let onManage { onManage() } else { navigation.openModels() } }
-                .font(.caption).buttonStyle(.borderless)
+            Group {
+                if let onManage {
+                    Button("管理模型配置", action: onManage)
+                } else if navigation.settings != nil {
+                    NavigationLink("管理模型配置", value: SettingsRoute.models)
+                } else {
+                    Button("管理模型配置") { navigation.openModels() }
+                }
+            }.font(.caption).buttonStyle(.borderless)
         }
         .padding(.vertical, 4)
     }

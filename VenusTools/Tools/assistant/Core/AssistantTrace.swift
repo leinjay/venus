@@ -22,7 +22,7 @@ enum AssistantScope: Sendable, Equatable {
     var instructions: String {
         let context: String
         switch self {
-        case .assistant: return ""
+        case .assistant: return "操作会直接执行。用户询问使用方法时直接返回 finish，不执行示例。仅在缺少必要信息时澄清。"
         case .taskDraft(let batch):
             context = "任务编辑器会根据当前草稿起草或修改任务，用户手动保存。" + (batch ? "编辑器自带已保存任务查询。" : "")
         case .daily: context = "今日概览已有今天和逾期的任务统计及清单，只读。"

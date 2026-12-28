@@ -176,7 +176,10 @@ private struct TaskTimelineCard: View {
         Button(action: onOpen) {
             HStack(alignment: .top, spacing: 9) {
                 VStack(alignment: .leading, spacing: 7) {
-                    if let number = result.task.displayID { TaskNumberLabel(number: number) }
+                    HStack(spacing: 6) {
+                        if let number = result.task.displayID { TaskNumberLabel(number: number).fixedSize() }
+                        TaskSourceLabel(source: result.task.source)
+                    }
                     if dynamicTypeSize.isAccessibilitySize {
                         Text(time).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(AppTheme.secondary)
                     }

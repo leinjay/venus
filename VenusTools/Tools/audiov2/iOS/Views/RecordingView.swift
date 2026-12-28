@@ -18,6 +18,7 @@ struct RecordingView: View {
     @State private var originFilter: RecordingOrigin?
     @State private var showsAudioImporter = false
     @State private var isImportingAudio = false
+    @AppStorage(SyncedPreference.highQuality.rawValue) private var highQuality = false
 
     private var filteredRecordings: [VoiceRecording] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,12 +36,15 @@ struct RecordingView: View {
             .navigationDestination(for: UUID.self) { id in
                 RecordingDetailView(store: store, tasks: tasks, recordingID: id)
             }
-            .navigationTitle("拾音")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(isImportingAudio ? "正在导入…" : "导入音频") { showsAudioImporter = true }
-                        .disabled(isImportingAudio)
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                TabHeader(tab: .recordings) {
+                    Button { showsAudioImporter = true } label: {
+                        if isImportingAudio { ProgressView().frame(width: 44, height: 44) }
+                        else { TabActionIcon(symbol: "square.and.arrow.down") }
+                    }
+                    .accessibilityLabel(isImportingAudio ? "正在导入…" : "导入音频")
+                    .disabled(isImportingAudio)
                 }
             }
         }
@@ -145,8 +149,9 @@ struct RecordingView: View {
                     .background(AppTheme.sage.opacity(0.7), in: RoundedRectangle(cornerRadius: 17))
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 18)
+                .padding(.top, 10)
                 .padding(.bottom, 36)
+                .frame(maxWidth: 780)
             }
             .onChange(of: navigation.recordingPath.isEmpty, initial: true) { _, isAtRoot in
                 if isAtRoot, store.pendingSupplementForID != nil {
@@ -214,9 +219,9 @@ struct RecordingView: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppTheme.ink)
                     Spacer()
-                    Picker("保存品质", selection: $store.captureQuality) {
+                    Picker("保存品质", selection: $highQuality) {
                         ForEach(RecordingCaptureQuality.allCases) { quality in
-                            Text(quality.title).tag(quality)
+                            Text(quality.title).tag(quality == .high)
                         }
                     }
                     .pickerStyle(.menu)

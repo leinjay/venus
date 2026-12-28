@@ -75,7 +75,9 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var transcriptionFailures: [UUID: String] = [:]
     @Published var errorMessage: String?
     @Published var captureSource = RecordingCaptureSource.microphone
-    @Published var captureQuality = RecordingCaptureQuality.ordinary
+    private var captureQuality: RecordingCaptureQuality {
+        UserDefaults.standard.bool(forKey: SyncedPreference.highQuality.rawValue) ? .high : .ordinary
+    }
 
     private let engine = AVAudioEngine()
     private var deviceCapture: (any DeviceAudioCapture)?
@@ -835,7 +837,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 taskID = try await service.submit(audio: audio, stage: stage)
                 submittedAt = .now
                 input = prepared
-                try updateRecording(item.id, for: job.id) {
+                try updateRecording(item.id, for: job.id, notifyRemote: false) {
                     $0.cloudTranscription?.taskID = taskID
                     $0.cloudTranscription?.submittedAt = submittedAt
                     $0.cloudTranscription?.input = prepared
@@ -901,7 +903,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         } catch {
             guard !Task.isCancelled, recording(item.id)?.cloudTranscription?.id == job.id else { return }
             if error is AliyunRecordingTranscription.ExpiredJob || error is AliyunRecordingTranscription.FailedJob {
-                try? updateRecording(item.id, for: job.id) { $0.cloudTranscription = nil }
+                try? updateRecording(item.id, for: job.id, notifyRemote: false) { $0.cloudTranscription = nil }
             }
             transcriptionFailures[item.id] = error.localizedDescription
             let failed = Date()
@@ -950,13 +952,13 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         RecordingStorage.root.appendingPathComponent("Processing", isDirectory: true).appendingPathComponent("\(id.uuidString).json")
     }
 
-    private func updateRecording(_ id: UUID, for job: UUID, change: (inout VoiceRecording) -> Void) throws {
+    private func updateRecording(_ id: UUID, for job: UUID, notifyRemote: Bool = true, change: (inout VoiceRecording) -> Void) throws {
         guard let index = recordings.firstIndex(where: { $0.id == id && $0.cloudTranscription?.id == job }) else {
             throw CancellationError()
         }
         let previous = recordings[index]
         change(&recordings[index])
-        do { try persist() }
+        do { try persist(notifyRemote: notifyRemote) }
         catch { recordings[index] = previous; throw error }
     }
 
@@ -1302,7 +1304,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             recordings.append(value)
             recordings.sort { $0.createdAt > $1.createdAt }
         }
-        do { try persist() }
+        do { try persist(notifyRemote: false) }
         catch { recordings = previous; throw error }
         if playingID == id { finishPlayback() }
         if value == nil, let removed = previous.first(where: { $0.id == id }) {
@@ -1320,23 +1322,23 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             analysisHistory.append(value)
             analysisHistory.sort { $0.savedAt > $1.savedAt }
         }
-        do { try persistAnalysisHistory() }
+        do { try persistAnalysisHistory(notifyRemote: false) }
         catch { analysisHistory = previous; throw error }
     }
 
-    private func persist() throws {
+    private func persist(notifyRemote: Bool = true) throws {
         guard writable else { throw ModelFailure("录音库不可写，请检查设备存储空间") }
         var value = VoiceRecordingCatalog(recordings: recordings)
         let assignedIDs = value.assignDisplayIDs()
         try JSONEncoder().encode(value).write(to: RecordingStorage.catalogURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         if assignedIDs { recordings = value.recordings }
-        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
+        if notifyRemote { NotificationCenter.default.post(name: .venusLibraryChanged, object: nil) }
     }
 
-    private func persistAnalysisHistory() throws {
+    private func persistAnalysisHistory(notifyRemote: Bool = true) throws {
         guard writable, analysisHistoryWritable else { throw ModelFailure("分析缓存不可写，原文件已保留") }
         try JSONEncoder().encode(analysisHistory).write(to: RecordingStorage.analysisHistoryURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
+        if notifyRemote { NotificationCenter.default.post(name: .venusLibraryChanged, object: nil) }
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

@@ -22,11 +22,16 @@ struct RemoteRecord {
 // The wire key never becomes a filesystem path. Resolve attachments only after decoding
 // and validating the owning model, in exactly the same order on both devices.
 enum RemoteKey {
+    case preference(SyncedPreference)
     case task(UUID), chat(UUID), daily(String), audio(UUID), analysis(UUID), meeting(UUID), document(UUID, UUID)
 
     init(_ raw: String) throws {
         let parts = raw.components(separatedBy: "/")
         guard parts.count >= 2 else { throw RemoteFailure.invalid }
+        if parts[0] == "preference", parts.count == 2, let key = SyncedPreference(rawValue: parts[1]) {
+            self = .preference(key)
+            return
+        }
         if parts[0] == "daily", parts.count == 2, PerspectiveDate.isValidEdition(parts[1]) {
             self = .daily(parts[1])
             return
@@ -62,7 +67,7 @@ struct RemoteLibrary {
 
     func keys() throws -> Set<String> {
         guard tasks.canSync, audio.canSync else { throw RemoteFailure.unavailable }
-        var result = Set<String>()
+        var result = Set(SyncedPreference.snapshot().keys.map(\.record))
         for item in tasks.database.tasks {
             result.insert("task/" + item.id.uuidString)
             if fm.fileExists(atPath: chatURL(item.id).path) { result.insert("chat/" + item.id.uuidString) }
@@ -119,6 +124,8 @@ struct RemoteLibrary {
     func read(_ key: RemoteKey) throws -> RemoteRecord? {
         guard tasks.canSync, audio.canSync else { throw RemoteFailure.unavailable }
         switch key {
+        case .preference(let preference):
+            return try preference.value().map { try RemoteRecord($0) }
         case .task(let id):
             guard let item = tasks.database.tasks.first(where: { $0.id == id }) else { return nil }
             return try RemoteRecord(RemoteTask(task: item, history: tasks.versions(id), executions: tasks.executions(id)))
@@ -169,6 +176,9 @@ struct RemoteLibrary {
             }
         }
         switch key {
+        case .preference(let preference):
+            let value = try decode(String.self)
+            return Change { try preference.apply(value) }
         case .task(let id):
             let value = try decode(RemoteTask.self)
             if let value {

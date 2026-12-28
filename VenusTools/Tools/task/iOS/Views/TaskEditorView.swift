@@ -360,7 +360,7 @@ struct TaskEditorView: View {
                         }
                         if draft.messages.isEmpty {
                             ChatIntroduction(title: "从一件想做的事开始") {
-                                Text("说说你想做的事，也可以切到属性表单调整。离开后会自动保留草稿。")
+                                Text("说说你想做的事和任务来源，也可以切到属性表单调整。离开后会自动保留草稿。")
                                     .font(.subheadline).foregroundStyle(AppTheme.secondary)
                             }
                         }
@@ -769,6 +769,10 @@ struct TaskEditorView: View {
             }
             Section("任务") {
                 TextField("标题（必填）", text: $draft.task.title, axis: .vertical).taskEditorSwipeExcluded()
+                LabeledContent("来源") {
+                    TextField("必填，例如邮件、周会", text: $draft.task.source)
+                        .multilineTextAlignment(.trailing)
+                }.taskEditorSwipeExcluded()
                 TextField("概要", text: $draft.task.summary, axis: .vertical).taskEditorSwipeExcluded()
                 Picker("重要程度", selection: $draft.task.priority) { ForEach(TaskPriority.allCases) { Text($0.title).tag($0) } }.taskEditorSwipeExcluded()
                 Toggle("已完成", isOn: $draft.task.isDone).taskEditorSwipeExcluded()
@@ -850,8 +854,7 @@ struct TaskEditorView: View {
                 if draft.task.prerequisiteIDs.contains(task.id) { draft.task.prerequisiteIDs.removeAll { $0 == task.id } }
                 else {
                     var candidate = draft.task; candidate.prerequisiteIDs.append(task.id)
-                    if candidate.title.isEmpty { candidate.title = "待补充" }
-                    do { try TaskRules.validate(candidate, among: dependencyCandidates); draft.task.prerequisiteIDs.append(task.id) } catch { self.error = error.localizedDescription }
+                    do { try TaskRules.validate(candidate, among: dependencyCandidates, isDraft: true); draft.task.prerequisiteIDs.append(task.id) } catch { self.error = error.localizedDescription }
                 }
             } label: { HStack { Text(task.title); Spacer(); if draft.task.prerequisiteIDs.contains(task.id) { Image(systemName: "checkmark") } } }
         }.navigationTitle("选择前置任务").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showDependencies = false } } } }
@@ -1214,6 +1217,7 @@ struct TaskEditorView: View {
             openDraftTask(failure.taskID)
             error = failure.localizedDescription
         } catch {
+            if draft.task.trimmedSource.isEmpty { openDraftTask(draft.task.id) }
             self.error = error.localizedDescription
         }
     }

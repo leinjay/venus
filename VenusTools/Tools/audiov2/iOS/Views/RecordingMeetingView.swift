@@ -322,6 +322,7 @@ struct RecordingMeetingView: View {
         draft.task.id = suggestion.id
         draft.meetingSuggestionID = suggestion.id
         draft.task.title = suggestion.title
+        draft.task.source = "会议录音"
         var notes = [suggestion.detail ?? ""]
         if let assignee = suggestion.assignee, !assignee.isEmpty { notes.append("负责人：\(assignee)") }
         if let due = suggestion.due, !due.isEmpty { notes.append("会议提及的期限：\(due)") }

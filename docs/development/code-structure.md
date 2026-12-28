@@ -2,14 +2,14 @@
 
 当前录音流程及打包方式见 [audiov2 录音需求](../../VenusTools/Tools/audiov2/requirements.md)。
 
-各页面的对话流程和工具范围见 [Venus 助手](../../VenusTools/Tools/assistant/requirements.md)。
+各页面的对话流程和工具范围见[对话与工具权限](../../VenusTools/Tools/assistant/requirements.md)。
 
 ## 目录职责
 
 ```text
 VenusTools/
   Tools/
-    assistant/                 助手、对话规划、工具权限和分析摘要
+    assistant/                 对话规划、工具权限和分析摘要
     task/                      任务业务
     audio/                     录音共享数据、Watch、录音活动与旧版源码
     audiov2/                   iPhone 录音界面、云端转写与会议流程

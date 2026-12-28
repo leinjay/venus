@@ -220,9 +220,10 @@ enum TaskRules {
         return result
     }
 
-    static func validate(_ task: ReminderItem, among tasks: [ReminderItem], previous: ReminderItem? = nil) throws {
+    static func validate(_ task: ReminderItem, among tasks: [ReminderItem], previous: ReminderItem? = nil, isDraft: Bool = false) throws {
         let title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard previous?.title == task.title || (!title.isEmpty && title.count <= 100) else { throw TaskFailure("标题需要 1～100 个字符") }
+        guard previous?.title == task.title || ((isDraft || !title.isEmpty) && title.count <= 100) else { throw TaskFailure("标题需要 1～100 个字符") }
+        guard isDraft || !task.trimmedSource.isEmpty else { throw TaskFailure("请填写任务来源") }
         guard previous?.summary == task.summary || task.summary.count <= 300 else { throw TaskFailure("概要最多 300 个字符") }
         guard previous?.body == task.body || task.body.count <= 20_000 else { throw TaskFailure("具体内容最多 20,000 个字符") }
         guard task.tags.count <= 20, task.tags.allSatisfy({ (1...20).contains($0.key.count) && (1...50).contains($0.value.count) }) else {
@@ -358,7 +359,7 @@ enum TaskRules {
     }
 
     static func matches(_ task: ReminderItem, query: String) -> Bool {
-        let text = ([task.title, task.summary, task.body] + task.tags.map { "\($0.key):\($0.value)" }).joined(separator: " ").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let text = ([task.title, task.source, task.summary, task.body] + task.tags.map { "\($0.key):\($0.value)" }).joined(separator: " ").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         return query.split(whereSeparator: \.isWhitespace).allSatisfy { term in
             let word = String(term).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             if text.contains(word) { return true }
@@ -379,6 +380,7 @@ enum TaskRules {
             let term = String(word)
             if task.title.localizedCaseInsensitiveContains(term) { return score + 100 }
             if task.summary.localizedCaseInsensitiveContains(term) { return score + 40 }
+            if task.source.localizedCaseInsensitiveContains(term) { return score + 30 }
             if task.tags.contains(where: { "\($0.key):\($0.value)".localizedCaseInsensitiveContains(term) }) { return score + 30 }
             if task.body.localizedCaseInsensitiveContains(term) { return score + 10 }
             return score + 1

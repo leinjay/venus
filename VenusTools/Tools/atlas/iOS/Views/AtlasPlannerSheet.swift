@@ -225,7 +225,7 @@ private struct AtlasWebSources: View {
             }
         }
         .padding(10)
-        .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 12))
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func annotated(sources: [URL]) -> AttributedString {
