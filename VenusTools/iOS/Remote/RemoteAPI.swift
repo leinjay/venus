@@ -75,7 +75,11 @@ struct RemoteAPI {
 
     struct ModelSetup: Decodable {
         let models: [String]
+        let defaultModel: String
+        let gptOptions: [String: ManagedGPT.Options]?
         let aliyun: String
+        let domesticModels: [String]
+        let transcriptionModels: [String]
     }
 
     func modelSetup(for owner: RemoteProfile) async throws -> ModelSetup {

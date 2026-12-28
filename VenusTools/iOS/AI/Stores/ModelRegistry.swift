@@ -160,12 +160,34 @@ final class ModelRegistry: ObservableObject {
         if let managed = data.managedGPT { return managed.models }
         return gptProxySnapshot?.activeNode == nil ? [] : gptModels
     }
+    var defaultGPTModel: String? {
+        if let managed = data.managedGPT, let id = managed.defaultModel, managed.models.contains(id) { return id }
+        return GPTModel.defaultModel(in: availableGPTModels)
+    }
+    func gptEfforts(for id: String) -> [ModelReasoningEffort] {
+        data.managedGPT?.efforts(for: id) ?? GPTModel.reasoningEfforts(for: id)
+    }
+    func supportsFast(_ id: String) -> Bool {
+        data.managedGPT?.options?[id]?.fast == true
+    }
     var aliyunRequestOptions: AliyunRequestOptions { data.aliyunRequestOptions ?? AliyunRequestOptions() }
     var aliyunBaseURL: String { data.aliyunAccount?.baseURL ?? AliyunModels.defaultBaseURL }
     var aliyunCredentialID: UUID? { data.aliyunAccount?.credentialID }
     var hasAliyunKey: Bool { (try? aliyunCredentials()) != nil }
+    var availableDomesticModels: [AliyunModels.Model] {
+        let allowed = data.managedDomesticModels
+        let fixed = AliyunModels.models.filter { allowed == nil || allowed!.contains($0.code) }
+        let extra = (allowed ?? []).filter { code in !AliyunModels.models.contains(where: { $0.code == code }) }
+        return fixed + extra.map { code in
+            AliyunModels.Model(id:AliyunModels.managedID(code), title:code, code:code)
+        }
+    }
+    var allowedTranscriptionModels: [String] {
+        data.managedTranscriptionModels ?? [AliyunRecordingTranscription.shortModel, AliyunRecordingTranscription.model]
+    }
     var configurations: [ModelConfiguration] {
-        AliyunModels.models.map { AliyunModels.configuration(for: $0, options: aliyunRequestOptions, account: data.aliyunAccount) }
+        availableDomesticModels.map { AliyunModels.configuration(for: $0, options: aliyunRequestOptions, account: data.aliyunAccount) } +
+            data.configurations.filter { $0.id != GPTModel.id && !AliyunModels.contains($0.id) && $0.enabled }
     }
     var hasAliyunWebSearch: Bool {
         hasAliyunKey && configurations.contains(where: ModelWire.supportsAliyunWebSearch)
@@ -220,7 +242,7 @@ final class ModelRegistry: ObservableObject {
             if let bytes = try? JSONEncoder().encode(accumulated) { UserDefaults.standard.set(bytes, forKey: "models.gpt.usage.v1") }
             return
         }
-        guard AliyunModels.contains(config.id) else { return }
+        guard availableDomesticModels.contains(where: { $0.id == config.id }) else { return }
         let key = config.baseURL + "/" + config.modelID
         let old = aliyunUsage[key] ?? ModelTokenUsage(input: 0, output: 0, total: 0)
         guard let accumulated = old.adding(usage) else { return }
@@ -239,7 +261,7 @@ final class ModelRegistry: ObservableObject {
     }
     func defaultAliyunConfiguration(effort: ModelReasoningEffort? = nil,
                                     options: AliyunRequestOptions? = nil) -> ModelConfiguration {
-        let model = AliyunModels.defaultModel
+        let model = availableDomesticModels.first ?? AliyunModels.defaultModel
         let supportedEffort = effort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
         return AliyunModels.configuration(for: model, options: options ?? aliyunRequestOptions, effort: supportedEffort, account: data.aliyunAccount)
     }
@@ -254,8 +276,19 @@ final class ModelRegistry: ObservableObject {
     }
 
     func selectModel(_ selection: ConversationModelSelection?, for conversation: ModelConversation) throws {
+        let active = activeModel(for: conversation)
+        guard active?.providerID != selection?.providerID || active?.gptModelID != selection?.gptModelID else { return }
         var choice = selection ?? ConversationModelSelection()
         choice.defaultReasoningEffort = savedModel(for: conversation)?.defaultReasoningEffort
+        try saveModel(choice, for: conversation)
+    }
+
+    func setFast(_ enabled: Bool, for conversation: ModelConversation) throws {
+        var choice = savedModel(for: conversation) ?? ConversationModelSelection()
+        guard let config = data.managedGPT?.configuration(for: choice, base: gptConfiguration),
+              choice.providerID == nil || choice.providerID == GPTModel.id,
+              supportsFast(config.modelID) else { throw ModelFailure("当前模型不支持加速") }
+        choice.fast = enabled ? true : nil
         try saveModel(choice, for: conversation)
     }
 
@@ -268,7 +301,7 @@ final class ModelRegistry: ObservableObject {
 
     func saveModel(_ selection: ConversationModelSelection?, for conversation: ModelConversation) throws {
         let previous = data.selection(for: conversation)
-        let choice = selection.flatMap { $0.providerID == nil && $0.defaultReasoningEffort == nil ? nil : $0 }
+        let choice = selection.flatMap { $0.providerID == nil && $0.defaultReasoningEffort == nil && $0.fast != true ? nil : $0 }
         guard previous != choice else { return }
         if let selection = choice, selection.providerID != nil {
             guard let config = configuration(for: selection) else { throw ModelFailure("所选对话模型当前不可用") }
@@ -281,7 +314,19 @@ final class ModelRegistry: ObservableObject {
     }
 
     private func configuration(for selection: ConversationModelSelection) -> ModelConfiguration? {
-        guard let model = selection.providerID.flatMap(AliyunModels.model) else { return nil }
+        if selection.providerID == GPTModel.id, let managed = data.managedGPT {
+            return managed.configuration(for: selection, base: gptConfiguration)
+        }
+        if selection.providerID == GPTModel.id, let id = selection.gptModelID ?? defaultGPTModel,
+           availableGPTModels.contains(id) {
+            var config = gptConfiguration
+            config.modelID = id
+            config.generation.reasoningEffort = selection.reasoningEffort
+            return config
+        }
+        guard let model = availableDomesticModels.first(where: { $0.id == selection.providerID }) else {
+            return data.configurations.first { $0.id == selection.providerID && $0.enabled && $0.textCapable }
+        }
         let effort = selection.reasoningEffort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
         return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: effort, account: data.aliyunAccount)
     }
@@ -293,7 +338,7 @@ final class ModelRegistry: ObservableObject {
 
     func gptTestConfiguration(options: GPTRequestOptions) -> ModelConfiguration {
         var draft = options
-        draft.modelID = GPTModel.defaultModel(in: availableGPTModels) ?? GPTModel.testModelID
+        draft.modelID = defaultGPTModel ?? GPTModel.testModelID
         draft.reasoningEffort = nil
         return draft.applying(to: gptConfiguration)
     }
@@ -304,15 +349,25 @@ final class ModelRegistry: ObservableObject {
             config.name = "阿里云百炼"
             config.execution = .thirdParty
             config.adapter = .transcription
-            config.modelID = purpose == .transcription ? AliyunRecordingTranscription.shortModel : AliyunRecordingTranscription.model
+            config.modelID = purpose == .transcription ?
+                (data.managedTranscriptionModels?.first ?? AliyunRecordingTranscription.shortModel) :
+                (data.managedTranscriptionModels?.last ?? AliyunRecordingTranscription.model)
             config.baseURL = aliyunBaseURL
             config.textCapable = false
             return config
         }
         if let conversation {
-            return activeModel(for: conversation).flatMap { configuration(for: $0) }
-                ?? defaultAliyunConfiguration(effort: savedModel(for: conversation)?.defaultReasoningEffort)
+            if let choice = activeModel(for: conversation), let config = configuration(for: choice) { return config }
+            let saved = savedModel(for: conversation) ?? ConversationModelSelection()
+            if let managed = data.managedGPT {
+                var defaults = ConversationModelSelection()
+                defaults.defaultReasoningEffort = saved.defaultReasoningEffort
+                if saved.providerID == nil { defaults.fast = saved.fast }
+                return managed.configuration(for: defaults, base: gptConfiguration)
+            }
+            return defaultAliyunConfiguration(effort: saved.defaultReasoningEffort)
         }
+        if usesManagerGPT, let config = configuration(for: ConversationModelSelection(GPTModel.id)) { return config }
         let id = data.textModelID(for: purpose)
         return configurations.first { $0.id == id } ?? defaultAliyunConfiguration()
     }
@@ -388,11 +443,16 @@ final class ModelRegistry: ObservableObject {
 
     func installRemoteModels(_ setup: RemoteAPI.ModelSetup, owner: String) throws {
         guard owner == sessionOwner, managerAPI != nil, !setup.models.isEmpty,
-              setup.models.allSatisfy({ $0.range(of: #"\Agpt-[a-zA-Z0-9._:-]{1,128}\z"#, options: .regularExpression) != nil })
+              setup.models.contains(setup.defaultModel),
+              setup.models.allSatisfy({ $0.range(of: #"\Agpt-6[a-zA-Z0-9._:-]{0,128}\z"#, options: .regularExpression) != nil && !$0.contains("astra") }),
+              !setup.domesticModels.isEmpty, !setup.transcriptionModels.isEmpty,
+              setup.domesticModels.allSatisfy({ $0.range(of: #"\A[a-z0-9][a-z0-9.-]{1,80}\z"#, options: .regularExpression) != nil })
         else { throw RemoteFailure.invalid }
         let key = try AliyunModels.validatedKey(setup.aliyun)
         var next = data
-        next.managedGPT = ManagedGPT(owner: owner, models: setup.models)
+        next.managedGPT = ManagedGPT(owner: owner, models: setup.models, defaultModel: setup.defaultModel, options: setup.gptOptions)
+        next.managedDomesticModels = setup.domesticModels
+        next.managedTranscriptionModels = setup.transcriptionModels
         let previous = data.aliyunAccount
         if try ModelKeychain.read(previous?.keychainReference)?.key != key {
             let account = AliyunModels.Account(venusOwner: owner)
@@ -583,8 +643,16 @@ final class ModelRegistry: ObservableObject {
     }
     func credential(_ configuration: ModelConfiguration) throws -> ModelCredential? {
         if configuration.id == GPTModel.id, usesManagerGPT { return nil }
-        if AliyunModels.contains(configuration.id) {
-            try AliyunModels.validateDestination(configuration, account: data.aliyunAccount)
+        if let model = availableDomesticModels.first(where: { $0.id == configuration.id }) {
+            let options = AliyunRequestOptions(stream: configuration.generation.stream,
+                                               maxTokens: configuration.generation.maxTokens,
+                                               timeoutSeconds: configuration.timeoutSeconds)
+            let expected = AliyunModels.configuration(for: model, options: options,
+                                                       effort: configuration.generation.reasoningEffort,
+                                                       account: data.aliyunAccount)
+            guard expected.fingerprint == configuration.fingerprint else {
+                throw ModelFailure("阿里云模型配置不匹配，请重新选择模型")
+            }
             return try ModelCredential(key: aliyunCredentials().key)
         }
         if configuration.credentialRef?.hasPrefix("aliyun.") == true {
@@ -599,7 +667,7 @@ final class ModelRegistry: ObservableObject {
         }
         if !config.enabled { return config.execution == .onDevice && !config.textCapable ? "尚未接入运行能力" : "已禁用" }
         if config.execution == .onDevice { return "本机模型已停用" }
-        if AliyunModels.contains(config.id) { return hasAliyunKey ? "阿里云 API Key 已保存" : "请在「设置 → 阿里云」中填写 API Key" }
+        if availableDomesticModels.contains(where: { $0.id == config.id }) { return hasAliyunKey ? "阿里云 API Key 已保存" : "请登录 Venus Remotes 获取 API Key" }
         if config.requiresKey, (try? credential(config))?.key.isEmpty != false { return "请填写或导入密钥" }
         guard let test = config.validTest else { return "未测试" }
         return test.success ? (config.adapter == .transcription ? "音频转写测试成功" : "文字测试成功") : "测试失败"
@@ -607,7 +675,7 @@ final class ModelRegistry: ObservableObject {
     func save(_ value: ModelConfiguration, credential: ModelCredential?) throws {
         guard value.execution != .onDevice else { throw ModelFailure("请选择云端或局域网模型。") }
         guard !value.isBocha else { throw ModelFailure("已移除博查配置") }
-        guard !AliyunModels.contains(value.id) else { throw ModelFailure("阿里云内置模型无需编辑，请直接选择使用") }
+        guard !availableDomesticModels.contains(where: { $0.id == value.id }) else { throw ModelFailure("Manager 模型无需编辑，请直接选择使用") }
         if value.id == GPTModel.id, credential?.headers.isEmpty == false { throw ModelFailure("GPT 只使用 OpenAI API Key") }
         var config = value; config.name = config.name.trimmingCharacters(in: .whitespacesAndNewlines)
         config.modelID = config.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -665,7 +733,7 @@ final class ModelRegistry: ObservableObject {
         try write(next); data = next; callEpoch += 1
     }
     func delete(_ config: ModelConfiguration, replacingWith replacement: UUID? = nil) throws {
-        guard !AliyunModels.contains(config.id) else { throw ModelFailure("阿里云内置模型无需删除，可切换到其他模型") }
+        guard !availableDomesticModels.contains(where: { $0.id == config.id }) else { throw ModelFailure("Manager 模型无需删除，可切换到其他模型") }
         guard config.id != GPTModel.id else { throw ModelFailure("GPT 是内置对话模型") }
         if let replacement { guard replacement != config.id, let target = configuration(replacement), target.enabled, references(config.id).allSatisfy({ $0.accepts(target) }) else { throw ModelFailure("替代配置须支持所有被引用功能") } }
         var next = data

@@ -189,7 +189,8 @@ struct TaskTodayView: View {
         let snapshot = overview, current = token, revision = store.revision
         let conversation = modelConversation
         let searchWeb = webSearchEnabled && !question.isEmpty
-        let context = TaskConversationMemory.context(messages)
+        let selectedManagerGPT = ModelRegistry.shared.selected(.summary, conversation: conversation)?.id == GPTModel.id && ModelRegistry.shared.usesManagerGPT
+        let context = selectedManagerGPT ? "" : TaskConversationMemory.context(messages)
         if !question.isEmpty && appendUserMessage { messages.append(TaskMessage(isUser: true, text: question, state: .complete)) }
         if !question.isEmpty && input.trimmingCharacters(in: .whitespacesAndNewlines) == question { input = "" }
         let assistant = TaskMessage(isUser: false, text: "", state: .receiving)

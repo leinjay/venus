@@ -55,7 +55,7 @@ enum TaskAI {
         context.mapLink = nil
         if context.body.count > 2000 { context.body = "[长正文未传入，请只提出本轮明确涉及的修改；不可整体重写]" }
         let json = String(data: try encoder.encode(context), encoding: .utf8)!
-        let transcript = TaskConversationMemory.context(dialogue)
+        let transcript = run.managerGPT ? "" : TaskConversationMemory.context(dialogue)
         let dependencyContext = input + "\n" + transcript
         let available = candidates.filter { task in task.id != draft.id && dependencyContext.localizedCaseInsensitiveContains(task.title) }.prefix(20)
         let candidateText = available.map { "\($0.id.uuidString):\($0.title)" }.joined(separator: "\n")
@@ -88,7 +88,7 @@ enum TaskAI {
             return value
         }
         let json = String(decoding: try encoder.encode(context), as: UTF8.self)
-        let transcript = TaskConversationMemory.context(dialogue)
+        let transcript = run.managerGPT ? "" : TaskConversationMemory.context(dialogue)
         let dependencyContext = input + "\n" + transcript
         let directCandidates = Array(candidates.filter {
             !$0.title.isEmpty && dependencyContext.localizedCaseInsensitiveContains($0.title)

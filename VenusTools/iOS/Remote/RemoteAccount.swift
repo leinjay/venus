@@ -184,9 +184,9 @@ final class RemoteAccount: ObservableObject {
         let id = sessionID
         aliyunWork = Task { [weak self] in
             do {
-                let key = try await api.aliyunKey(for: owner)
+                let setup = try await api.modelSetup(for: owner)
                 guard let self, !Task.isCancelled, sessionID == id else { return }
-                try ModelRegistry.shared.installAliyunKey(key, owner: owner.accountId)
+                try ModelRegistry.shared.installRemoteModels(setup, owner: owner.accountId)
                 nextAliyunSync = Date().addingTimeInterval(6 * 3600)
             } catch {
                 guard let self, !Task.isCancelled, sessionID == id else { return }

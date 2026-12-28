@@ -191,6 +191,7 @@ enum ModelWire {
             if !generation.isEmpty { body["generationConfig"] = generation }
         case .mlx, .transcription: throw ModelFailure("此配置不支持文字对话，请选择文字模型")
         }
+        if managerGPT { body["service_tier"] = g.fast == true ? "fast" : "default" }
         guard let url = URL(string: address) else { throw ModelFailure("服务地址无效") }
         var request = URLRequest(url: url, timeoutInterval: min(Double(config.timeoutSeconds), deadline))
         request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")

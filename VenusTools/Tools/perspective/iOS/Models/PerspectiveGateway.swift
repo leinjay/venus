@@ -292,7 +292,7 @@ struct ReaderStudy: Codable {
 }
 
 struct ReaderThread: Decodable {
-    struct Model: Decodable, Identifiable { let id: String; let efforts: [String]; let search: Bool }
+    struct Model: Decodable, Identifiable { let id: String; let efforts: [String]; let search: Bool; let fast: Bool? }
     struct Turn: Decodable {
         let question, answerHtml: String
         let selections: [String]?

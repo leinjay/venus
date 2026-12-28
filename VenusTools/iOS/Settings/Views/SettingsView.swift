@@ -72,24 +72,16 @@ struct SettingsView: View {
             }
 
             Section {
-                NavigationLink(value: SettingsRoute.models) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("模型列表")
-                        Text("\(registry.configurations.count) 个固定的百炼文字模型").font(.caption).foregroundStyle(.secondary)
-                    }
+                NavigationLink {
+                    ModelConfigurationEditor()
+                } label: {
+                    Label("添加新模型", systemImage: "plus.circle")
                 }
-                NavigationLink("使用列表") { ModelBindingsView() }
-                RemoteModelKeyButton()
-                NavigationLink(value: SettingsRoute.gpt) {
-                    providerLabel("GPT", logo: "OpenAILogo", artworkSize: 40)
-                }
-                NavigationLink(value: SettingsRoute.aliyun) {
-                    providerLabel("阿里云", logo: "AliyunLogo", artworkSize: 33)
-                }
-                NavigationLink { WebSearchSettingsView() } label: {
-                    Label("联网搜索", systemImage: "globe")
-                }
-            } footer: { Text("对话默认使用 GLM-5.4。手动选择会保存在各自对话中。") }
+            } header: {
+                Text("AI 模型")
+            } footer: {
+                Text("登录 Venus Remotes 后自动配置 Manager 提供的 GPT、国内模型及语音转文字。")
+            }
             Section {
                 NavigationLink(value: SettingsRoute.atlasRouting) {
                     Label("四隅路线服务", systemImage: "map")
@@ -465,6 +457,29 @@ struct ModelBindingPanel: View {
     }
 }
 
+struct GPTFastButton: View {
+    let enabled: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            Label("加速", systemImage: enabled ? "bolt.fill" : "bolt")
+                .font(.caption.weight(.semibold))
+                .fixedSize()
+                .padding(.horizontal, 9)
+                .frame(height: 30)
+                .foregroundStyle(enabled ? Color.white : AppTheme.pine)
+                .background(enabled ? AppTheme.pine : AppTheme.sage, in: Capsule())
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(enabled ? "已开启" : "已关闭")
+        .accessibilityHint("请求更快的回复，费用可能更高")
+        .accessibilityAddTraits(enabled ? .isSelected : [])
+    }
+}
+
 struct ConversationModelControl: View {
     let purpose: ModelPurpose
     var conversation: ModelConversation? = nil
@@ -483,18 +498,30 @@ struct ConversationModelControl: View {
     private var selectedAliyun: ModelConfiguration? { selected.flatMap { AliyunModels.contains($0.id) ? $0 : nil } }
     private var modelTitle: String {
         guard let selected else { return "选择对话模型" }
-        return AliyunModels.model(selected.id)?.title ?? selected.name
+        if selected.id == GPTModel.id { return selected.modelID }
+        return registry.availableDomesticModels.first(where: { $0.id == selected.id })?.title ?? selected.name
     }
     private var efforts: [ModelReasoningEffort] {
         guard let selected else { return [] }
-        return AliyunModels.model(selected.id)?.reasoningEfforts ?? []
+        return selected.id == GPTModel.id ? registry.gptEfforts(for: selected.modelID) :
+            registry.availableDomesticModels.first(where: { $0.id == selected.id })?.reasoningEfforts ?? []
     }
 
     private var reasoningEffort: ModelReasoningEffort? { selected?.generation.reasoningEffort }
 
     var body: some View {
-        HStack(spacing: 12) {
-            if conversation != nil { reasoningMenu }
+        HStack(spacing: 8) {
+            if let conversation {
+                if let selected, selected.id == GPTModel.id, registry.supportsFast(selected.modelID) {
+                    GPTFastButton(enabled: selected.generation.fast == true) {
+                        do {
+                            try registry.setFast(selected.generation.fast != true, for: conversation)
+                            onModelChanged()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }
+                reasoningMenu.layoutPriority(1)
+            }
             if selectedAliyun != nil {
                 Button { showingUsage = true } label: {
                     Image(systemName: "chart.bar.xaxis").foregroundStyle(AppTheme.pine).padding(8)
@@ -507,7 +534,7 @@ struct ConversationModelControl: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "sparkles")
-                    Text("模型 · " + modelTitle).lineLimit(1)
+                    Text(selected?.id == GPTModel.id ? modelTitle : "模型 · " + modelTitle).lineLimit(1)
                     Image(systemName: "chevron.down").font(.caption2)
                 }
                 .frame(minHeight: 38)
@@ -541,7 +568,11 @@ struct ConversationModelControl: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Text("推理程度 · " + value)
+                ViewThatFits(in: .horizontal) {
+                    Text("推理程度 · " + value).fixedSize()
+                    Text("推理 · " + value).fixedSize()
+                    Text(value).lineLimit(1)
+                }
                 if !efforts.isEmpty { Image(systemName: "chevron.down").font(.caption2) }
             }
             .frame(minHeight: 38)
@@ -576,7 +607,7 @@ struct ConversationModelControl: View {
     }
 
     private func select(_ selection: ConversationModelSelection?) throws {
-        guard selection?.providerID != manual?.providerID || (selection == nil && conversation != nil) else { return }
+        guard selection != manual || (selection == nil && conversation != nil) else { return }
         if let conversation {
             try registry.selectModel(selection, for: conversation)
             onModelChanged()
@@ -593,19 +624,27 @@ private struct ConversationModelPicker: View {
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 40
     @State private var error: String?
 
+    @ObservedObject private var registry = ModelRegistry.shared
     private var listHeight: CGFloat {
-        rowHeight * CGFloat(AliyunModels.models.count)
+        rowHeight * CGFloat(registry.availableGPTModels.count + registry.configurations.filter(\.textCapable).count)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(AliyunModels.models) { model in
-                        let isDefault = model.id == AliyunModels.defaultModel.id
-                        let suffix = isDefault ? " · 默认" : (model.directSupply ? " · 阿里直供" : "")
-                        row(model.title + suffix, selected: (selection?.providerID ?? AliyunModels.defaultModel.id) == model.id) {
-                            choose(isDefault ? nil : ConversationModelSelection(model.id))
+                    ForEach(registry.availableGPTModels, id: \.self) { id in
+                        let isDefault = id == registry.defaultGPTModel
+                        row(id + (isDefault ? " · 默认" : ""),
+                            selected: (selection?.providerID ?? GPTModel.id) == GPTModel.id &&
+                                (selection?.gptModelID ?? registry.defaultGPTModel) == id) {
+                            choose(isDefault ? nil : ConversationModelSelection(GPTModel.id, gptModelID: id))
+                        }
+                    }
+                    ForEach(registry.configurations.filter(\.textCapable)) { model in
+                        let title = registry.availableDomesticModels.first { $0.id == model.id }?.title ?? model.name
+                        row(title, selected: selection?.providerID == model.id) {
+                            choose(ConversationModelSelection(model.id))
                         }
                     }
                 }

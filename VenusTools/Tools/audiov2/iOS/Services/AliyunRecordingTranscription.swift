@@ -144,8 +144,10 @@ struct AliyunRecordingTranscription {
     private let key: String
     private let credentialID: UUID
     private let session: URLSession
+    private let allowedModels: [String]
 
     @MainActor init() throws {
+        allowedModels = ModelRegistry.shared.allowedTranscriptionModels
         let credentials = try ModelRegistry.shared.aliyunCredentials()
         base = credentials.baseURL.deletingLastPathComponent().deletingLastPathComponent().appending(path: "api/v1")
         key = credentials.key
@@ -168,6 +170,7 @@ struct AliyunRecordingTranscription {
     }
 
     func submit(audio: URL, stage: @escaping @Sendable (RecordingCloudStage) -> Void) async throws -> String {
+        guard allowedModels.contains(Self.model) else { throw ModelFailure("当前账号未启用录音转写模型") }
         stage(.uploading(-1))
         var components = URLComponents(url: base.appending(path: "uploads"), resolvingAgainstBaseURL: false)
         components?.queryItems = [.init(name: "action", value: "getPolicy"), .init(name: "model", value: Self.model)]
@@ -230,6 +233,7 @@ struct AliyunRecordingTranscription {
     }
 
     func transcribeShortAudio(_ audio: URL) async throws -> String {
+        guard allowedModels.contains(Self.shortModel) else { throw ModelFailure("当前账号未启用语音转文字模型") }
         let size = try audio.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard (1...20_000_000).contains(size) else { throw ModelFailure("音频为空或超过 20 MB，请录制较短的内容。") }
         let format = audio.pathExtension.lowercased() == "wav" ? "wav" : "m4a"

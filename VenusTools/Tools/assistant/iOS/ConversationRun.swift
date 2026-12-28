@@ -36,6 +36,7 @@ final class ConversationRun {
     let conversation: ModelConversation
     let fingerprint: String
     let modelRecipient: String
+    let managerGPT: Bool
     private let remote: Bool
     @ObservationIgnored private var pendingResults: [Int] = []
     @ObservationIgnored private var pendingPlannerResults: [Int] = []
@@ -55,6 +56,7 @@ final class ConversationRun {
         self.conversation = conversation
         let registry = ModelRegistry.shared
         let config = registry.selected(purpose, conversation: conversation)
+        managerGPT = config?.id == GPTModel.id && registry.usesManagerGPT
         epoch = registry.callEpoch
         fingerprint = config?.fingerprint ?? ""
         remote = config?.execution != .onDevice
@@ -131,7 +133,7 @@ final class ConversationRun {
 
     func answer(_ question: String, history: String, guide: String, image: Data?, workspace: AssistantWorkspace) async throws -> String {
         try await engine(workspace, images: image.map { [$0] } ?? [])
-            .run(question: question, history: history, pageContext: guide)
+            .run(question: question, history: managerGPT ? "" : history, pageContext: guide)
     }
 
     func prepare(_ scope: AssistantScope, question: String, history: String = "", pageContext: String = "",
@@ -141,7 +143,7 @@ final class ConversationRun {
         // not trigger unrelated tools, e.g. when a task change refreshes the overview.
         if !scope.tools.isEmpty, !question.isEmpty, let workspace {
             let context = try await engine(workspace, images: images)
-                .prepare(question: question, history: String(history.suffix(2400)), scope: scope, pageContext: pageContext)
+                .prepare(question: question, history: managerGPT ? "" : String(history.suffix(2400)), scope: scope, pageContext: pageContext)
             try check()
             guard !context.denied else { throw CancellationError() }
             evidence = context.evidence

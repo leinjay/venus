@@ -1136,7 +1136,7 @@ struct TaskEditorView: View {
                     if Date().timeIntervalSince(lastProgressSaved) >= 0.5 { lastProgressSaved = Date(); persistDraft() }
                 }
                 try await run.prepare(.taskDraft(batch: batch != nil), question: input,
-                                      history: TaskConversationMemory.context(dialogue),
+                                      history: run.managerGPT ? "" : TaskConversationMemory.context(dialogue),
                                       pageContext: [base.title, base.summary].joined(separator: "\n"),
                                       workspace: workspace, online: searchWeb, images: imageJPEGs)
                 run.record("读取任务草稿", "本轮有 \(batch?.count ?? 1) 条草稿、\(images.count) 张图片")

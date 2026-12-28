@@ -322,6 +322,21 @@ final class AliyunModelsTests: XCTestCase {
         XCTAssertThrowsError(try AliyunModels.validateDestination(config, account: nil))
     }
 
+    func testManagedGPTAndAddedDomesticSelectionsSurviveSettingsRoundTrip() throws {
+        let conversation = ModelConversation.task(UUID())
+        var settings = ModelSettingsData(configurations: [], bindings: [:])
+        settings.managedGPT = ManagedGPT(owner: "U000001", models: ["gpt-6.2-sol"], defaultModel: "gpt-6.2-sol")
+        let gpt = ConversationModelSelection(GPTModel.id, gptModelID: "gpt-6.2-sol", reasoningEffort: .high)
+        settings.select(gpt, for: conversation)
+        XCTAssertEqual(settings.selection(for: conversation), gpt)
+
+        settings.managedDomesticModels = ["custom-domestic-model"]
+        let domestic = ConversationModelSelection(AliyunModels.managedID("custom-domestic-model"))
+        settings.select(domestic, for: conversation)
+        let restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(restored.selection(for: conversation), domestic)
+    }
+
     func testBuiltinKeyRejectsChangedDestinationAndModelBeforeReadingCredential() {
         let account = AliyunModels.Account()
         let original = AliyunModels.configuration(for: AliyunModels.models[0], account: account)

@@ -8,6 +8,7 @@ struct ReaderAssistant: View {
     @State private var input = ""
     @State private var model = ""
     @State private var effort = ""
+    @State private var fast = false
     @State private var search = false
     @State private var include = true
     @State private var settings = false
@@ -148,14 +149,21 @@ struct ReaderAssistant: View {
             LabeledContent("首选模型") {
                 Picker("首选模型", selection: $model) {
                     ForEach(thread?.models ?? []) { Text($0.id).tag($0.id) }
-                }.labelsHidden().onChange(of: model) { _, _ in effort = ""; search = false }
+                }.labelsHidden().onChange(of: model) { _, _ in effort = ""; search = false; fast = false }
             }
             if let selected {
                 LabeledContent("推理程度") {
                     Picker("推理程度", selection: $effort) {
                         Text("推理 · 默认").tag("")
-                        ForEach(selected.efforts, id: \.self) { Text($0).tag($0) }
+                        ForEach(selected.efforts, id: \.self) { id in
+                            Text(ModelReasoningEffort(rawValue: id)?.title ?? id).tag(id)
+                        }
                     }.labelsHidden().disabled(selected.efforts.isEmpty)
+                }
+                if selected.fast == true {
+                    LabeledContent("速度") {
+                        GPTFastButton(enabled: fast) { fast.toggle() }
+                    }
                 }
                 Toggle("联网搜索", isOn: $search).disabled(!selected.search)
             }
@@ -195,6 +203,7 @@ struct ReaderAssistant: View {
                     payload["selections"] = quotes
                     if !model.isEmpty { payload["model"] = model }
                     if !effort.isEmpty { payload["effort"] = effort }
+                    if selected?.fast == true { payload["fast"] = fast }
                     payload["search"] = search
                     payload["title"] = include ? ReaderText.limited(ReaderText.redacted(context.title), to: 300) : ""
                     payload["pageText"] = include ? excerpt : ""

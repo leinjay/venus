@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Fixed identities keep selections stable across launches and app upgrades.
 enum AliyunModels {
@@ -94,6 +95,11 @@ enum AliyunModels {
     }
 
     static func model(_ id: UUID) -> Model? { models.first { $0.id == id } }
+    static func managedID(_ code: String) -> UUID {
+        let bytes = Array(SHA256.hash(data: Data(("venus.aliyun." + code).utf8)))
+        return UUID(uuid: (bytes[0],bytes[1],bytes[2],bytes[3],bytes[4],bytes[5],bytes[6],bytes[7],
+                           bytes[8],bytes[9],bytes[10],bytes[11],bytes[12],bytes[13],bytes[14],bytes[15]))
+    }
     static func contains(_ id: UUID) -> Bool { models.contains { $0.id == id } }
     static func isTextPurpose(_ purpose: ModelPurpose) -> Bool {
         switch purpose {
@@ -126,9 +132,10 @@ struct ConversationModelSelection: Codable, Equatable {
     let gptModelID: String?
     var reasoningEffort: ModelReasoningEffort?
     var defaultReasoningEffort: ModelReasoningEffort?
+    var fast: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case providerID, gptModelID, reasoningEffort
+        case providerID, gptModelID, reasoningEffort, fast
         case defaultReasoningEffort = "rotationReasoningEffort"
     }
 
@@ -164,8 +171,39 @@ enum ModelConversation {
 }
 
 struct ManagedGPT: Codable, Equatable {
+    struct Options: Codable, Equatable {
+        let efforts: [String]
+        let fast: Bool
+    }
     let owner: String
     let models: [String]
+    let defaultModel: String?
+    let options: [String: Options]?
+
+    init(owner: String, models: [String], defaultModel: String? = nil, options: [String: Options]? = nil) {
+        self.owner = owner
+        self.models = models
+        self.defaultModel = defaultModel
+        self.options = options
+    }
+
+    func efforts(for id: String) -> [ModelReasoningEffort] {
+        let supported = GPTModel.reasoningEfforts(for: id)
+        guard let configured = options?[id]?.efforts else { return supported }
+        return supported.filter { configured.contains($0.rawValue) }
+    }
+
+    func configuration(for selection: ConversationModelSelection, base: ModelConfiguration) -> ModelConfiguration? {
+        let explicit = selection.providerID == GPTModel.id
+        guard let id = (explicit ? selection.gptModelID : nil) ?? defaultModel ?? GPTModel.defaultModel(in: models),
+              models.contains(id) else { return nil }
+        var request = GPTRequestOptions(base)
+        request.modelID = id
+        let effort = explicit ? selection.reasoningEffort : selection.defaultReasoningEffort
+        request.reasoningEffort = effort.flatMap { efforts(for: id).contains($0) ? $0 : nil }
+        request.fast = options?[id]?.fast == true && selection.fast == true
+        return request.applying(to: base)
+    }
 }
 
 struct ModelSettingsData: Codable {
@@ -176,6 +214,8 @@ struct ModelSettingsData: Codable {
     var aliyunTaskModelsVersion: Int?
     var gptProxy: GPTProxySettings?
     var managedGPT: ManagedGPT?
+    var managedDomesticModels: [String]?
+    var managedTranscriptionModels: [String]?
     var aliyunAccount: AliyunModels.Account?
     var aliyunRequestOptions: AliyunRequestOptions?
     var conversationModels: [String: ConversationModelSelection]?
@@ -187,8 +227,13 @@ struct ModelSettingsData: Codable {
 
     func selection(for conversation: ModelConversation) -> ConversationModelSelection? {
         guard let selection = conversationModels?[conversation.storageKey] else { return nil }
-        // Keep the default reasoning preference when the saved model is no longer available.
-        if let id = selection.providerID, !AliyunModels.contains(id) {
+        if let id = selection.providerID,
+           !(id == GPTModel.id && managedGPT.map({ managed in
+               selection.gptModelID.map { managed.models.contains($0) } ?? true
+           }) == true) &&
+           !AliyunModels.contains(id) &&
+           !configurations.contains(where: { $0.id == id }) &&
+           !(managedDomesticModels ?? []).contains(where: { AliyunModels.managedID($0) == id }) {
             guard let effort = selection.defaultReasoningEffort else { return nil }
             var fallback = ConversationModelSelection()
             fallback.defaultReasoningEffort = effort

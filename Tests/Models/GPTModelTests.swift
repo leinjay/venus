@@ -2,6 +2,38 @@ import XCTest
 @testable import VenusModelCore
 
 final class GPTModelTests: XCTestCase {
+    func testManagerSpeedAndEffortForDefaultAndExplicitModels() throws {
+        let sol = "gpt-6.2-sol", luna = "gpt-6-luna"
+        let managed = ManagedGPT(owner: "test", models: [sol, luna], defaultModel: sol, options: [
+            sol: .init(efforts: ["medium", "high"], fast: true),
+            luna: .init(efforts: ["low"], fast: false)
+        ])
+        func body(_ choice: ConversationModelSelection, search: Bool = false) throws -> [String: Any] {
+            let config = try XCTUnwrap(managed.configuration(for: choice, base: GPTModel.configuration))
+            let request = try ModelWire.request(config, key: nil, system: "规则", prompt: "问题",
+                                                webSearch: search, managerGPT: true)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        }
+        var choice = ConversationModelSelection()
+        choice.defaultReasoningEffort = .high
+        let standard = try body(choice)
+        XCTAssertEqual(standard["service_tier"] as? String, "default")
+        XCTAssertEqual(standard["reasoning_effort"] as? String, "high")
+        choice.fast = true
+        let saved = try JSONDecoder().decode(ConversationModelSelection.self, from: JSONEncoder().encode(choice))
+        let fast = try body(saved, search: true)
+        XCTAssertEqual(fast["service_tier"] as? String, "fast")
+        XCTAssertEqual((fast["reasoning"] as? [String: String])?["effort"], "high")
+        var explicit = ConversationModelSelection(GPTModel.id, gptModelID: luna, reasoningEffort: .high)
+        explicit.fast = true
+        let restricted = try body(explicit)
+        XCTAssertEqual(restricted["model"] as? String, luna)
+        XCTAssertEqual(restricted["service_tier"] as? String, "default")
+        XCTAssertNil(restricted["reasoning_effort"])
+        explicit.reasoningEffort = .low
+        XCTAssertEqual(try body(explicit)["reasoning_effort"] as? String, "low")
+    }
+
     func testManagerGPTUsesOnlyBuiltInRequestBodiesWithoutProviderCredential() throws {
         for search in [false, true] {
             let request = try ModelWire.request(GPTModel.configuration, key: nil, system: "说明", prompt: "问题",

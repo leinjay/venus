@@ -113,6 +113,7 @@ enum ModelReasoningEffort: String, Codable, CaseIterable, Identifiable {
 struct GPTRequestOptions: Equatable {
     var modelID: String
     var reasoningEffort: ModelReasoningEffort?
+    var fast: Bool?
     var stream: Bool
     var maxCompletionTokens: Int?
     var timeoutSeconds: Int
@@ -120,6 +121,7 @@ struct GPTRequestOptions: Equatable {
     init(_ config: ModelConfiguration) {
         modelID = config.modelID
         reasoningEffort = config.generation.reasoningEffort
+        fast = config.generation.fast
         stream = config.generation.stream
         maxCompletionTokens = config.generation.maxTokens
         timeoutSeconds = config.timeoutSeconds
@@ -130,6 +132,7 @@ struct GPTRequestOptions: Equatable {
         updated.modelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.generation.tokenField = GPTModel.tokenField(for: updated.modelID)
         updated.generation.reasoningEffort = reasoningEffort
+        updated.generation.fast = fast
         updated.generation.stream = stream
         updated.generation.maxTokens = maxCompletionTokens
         updated.timeoutSeconds = timeoutSeconds

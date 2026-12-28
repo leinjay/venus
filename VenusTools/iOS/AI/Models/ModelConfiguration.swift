@@ -67,6 +67,7 @@ struct ModelGeneration: Codable, Equatable {
     var stream = false
     var jsonOutput = false
     var reasoningEffort: ModelReasoningEffort?
+    var fast: Bool?
 }
 struct ModelTestResult: Codable, Equatable {
     var fingerprint: String
