@@ -44,7 +44,7 @@ struct AssistantHome: View {
                     else { clearing = true }
                     follow = true
                 } label: { TabActionIcon(symbol: "square.and.pencil") }
-                    .disabled(session.busy || session.loading)
+                    .disabled(session.turns.isEmpty || session.busy || session.loading)
                     .accessibilityLabel("新对话")
                     .confirmationDialog("清空本次离线对话？", isPresented: $clearing, titleVisibility: .visible) {
                         Button("开始新对话", role: .destructive) { session.clear() }
@@ -97,7 +97,7 @@ struct AssistantHome: View {
             }
             .animation(drawerAnimation, value: historyVisible)
         }
-        .background(AppTheme.surface.ignoresSafeArea())
+        .background(AppTheme.canvas.ignoresSafeArea())
         .toolbar(historyVisible ? .hidden : .automatic, for: .tabBar)
         .task(id: models.managerAPI?.cookie) { await session.bind() }
         .onChange(of: models.managerAPI?.cookie) { _, _ in showHistory(false) }
@@ -453,6 +453,7 @@ private final class AssistantSession: ObservableObject {
 
     func open(_ id: String) async { await manage { try await select(id) } }
     func newChat() async {
+        guard !turns.isEmpty else { return }
         await manage {
             let next = try await current.create()
             clear()
