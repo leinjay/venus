@@ -2,13 +2,13 @@ import Foundation
 
 @MainActor
 enum PerspectiveDomestic {
-    static func send(_ action: String, _ payload: [String: Any], api: RemoteAPI, owner: RemoteProfile) async throws -> String {
+    static func speech(text: String, voice: String, rate: Double, api: RemoteAPI, owner: RemoteProfile) async throws -> Data {
         try Task.checkCancellation()
         let auth = try ModelRegistry.shared.aliyunCredentials()
         guard ModelRegistry.shared.managerAPI?.cookie == api.cookie,
               AtlasRoutingSettings.boundAccount == owner.accountId,
               auth.baseURL.host == "dashscope.aliyuncs.com" else { throw RemoteFailure.wrongOwner }
-        let result = try await perform(action, payload, key: auth.key)
+        let result = try await perform(text: text, voice: voice, rate: rate, key: auth.key)
         try Task.checkCancellation()
         guard ModelRegistry.shared.managerAPI?.cookie == api.cookie else { throw RemoteFailure.expired }
         return result
@@ -23,58 +23,24 @@ enum PerspectiveDomestic {
         return URLSession(configuration: config, delegate: RemoteRedirectGuard(), delegateQueue: nil)
     }()
 
-    private static func perform(_ action: String, _ payload: [String: Any], key: String) async throws -> String {
-        let body: [String: Any]
-        let path: String
-        switch action {
-        case "speech":
-            guard let text = payload["text"] as? String, !text.isEmpty, text.utf16.count <= 512,
-                  let voice = payload["voice"] as? String, voice.utf8.count <= 150,
-                  voice.wholeMatch(of: #/aliyun:(flash|plus):[A-Za-z0-9._-]+/#) != nil,
-                  let rate = payload["rate"] as? Double, (0.5...2.0).contains(rate) else { throw RemoteFailure.invalid }
-            let parts = voice.components(separatedBy: ":")
-            path = "/api/v1/services/audio/tts/SpeechSynthesizer"
-            body = ["model": "qwen-audio-3.1-tts-" + parts[1],
-                    "input": ["voice": parts[2], "text": text, "format": "mp3", "sample_rate": 44100, "rate": rate] as [String: Any]]
-        case "assistant":
-            guard let model = payload["model"] as? String,
-                  model.wholeMatch(of: #/qwen[\w.-]{1,60}/#) != nil,
-                  let input = payload["input"] as? [[String: String]], (1...25).contains(input.count),
-                  input.allSatisfy({ ["user", "assistant"].contains($0["role"] ?? "") && $0.count == 2 && $0["content"] != nil }),
-                  let instructions = payload["instructions"] as? String,
-                  let effort = payload["effort"] as? String, ["none","low","medium","high","xhigh"].contains(effort),
-                  let search = payload["search"] as? Bool else { throw RemoteFailure.invalid }
-            path = "/compatible-mode/v1/responses"
-            var options: [String: Any] = ["model": model, "input": input, "store": false,
-                "instructions": instructions + (search ? "\n可联网查找公开资料并标明来源，搜索词不包含私人信息。" : "\n本次不使用联网搜索。"),
-                "reasoning": ["effort": effort], "max_output_tokens": effort == "xhigh" ? 24000 : effort == "high" ? 16000 : 9600]
-            if search {
-                options["tools"] = [["type": "web_search"]]
-                options["include"] = ["web_search_call.action.sources"]
-            }
-            body = options
-        default: throw RemoteFailure.invalid
-        }
-        var request = URLRequest(url: URL(string: "https://dashscope.aliyuncs.com" + path)!)
-        request.timeoutInterval = action == "speech" ? 50 : 240
+    private static func perform(text: String, voice: String, rate: Double, key: String) async throws -> Data {
+        guard !text.isEmpty, text.utf16.count <= 512, voice.utf8.count <= 150,
+              voice.wholeMatch(of: #/aliyun:(flash|plus):[A-Za-z0-9._-]+/#) != nil,
+              (0.5...2.0).contains(rate) else { throw RemoteFailure.invalid }
+        let parts = voice.components(separatedBy: ":")
+        let body: [String: Any] = ["model": "qwen-audio-3.1-tts-" + parts[1],
+            "input": ["voice": parts[2], "text": text, "format": "mp3", "sample_rate": 44100, "rate": rate] as [String: Any]]
+        var request = URLRequest(url: URL(string: "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer")!)
+        request.timeoutInterval = 50
         request.httpMethod = "POST"
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if action == "speech" { request.setValue("enable", forHTTPHeaderField: "X-DashScope-SSE") }
+        request.setValue("enable", forHTTPHeaderField: "X-DashScope-SSE")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         guard (request.httpBody?.count ?? 0) <= 512 * 1024 else { throw RemoteFailure.invalid }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.url == request.url, data.count <= 12 * 1024 * 1024 else { throw RemoteFailure.unavailable }
-        if action == "assistant" {
-            guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  !["failed", "incomplete"].contains(result["status"] as? String ?? ""),
-                  let output = result["output"] as? [[String: Any]] else { throw RemoteFailure.invalid }
-            let visible = output.filter { ["message", "web_search_call"].contains($0["type"] as? String ?? "") }
-            let reply = try JSONSerialization.data(withJSONObject: ["output": visible])
-            guard reply.count < 192 * 1024 else { throw RemoteFailure.invalid }
-            return String(decoding: reply, as: UTF8.self)
-        }
         guard http.mimeType == "text/event-stream" else { throw RemoteFailure.invalid }
         var audio = Data()
         var complete = false
@@ -91,6 +57,6 @@ enum PerspectiveDomestic {
         }
         guard complete, audio.count >= 300, audio.starts(with: "ID3".utf8) ||
               (audio[0] == 255 && (audio[1] & 224) == 224) else { throw RemoteFailure.invalid }
-        return audio.base64EncodedString()
+        return audio
     }
 }

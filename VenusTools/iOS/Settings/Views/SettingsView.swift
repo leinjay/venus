@@ -171,7 +171,7 @@ private struct RemoteModelKeyButton: View {
                 }
                 do {
                     try registry.installRemoteModels(setup, owner: owner.accountId)
-                    message = "GPT 已由 Manager 代调。阿里云密钥已存入本机钥匙串，退出账号后仍可直连百炼。"
+                    message = "GPT 和国内文字模型由 Manager 代调。阿里云密钥已存入本机钥匙串，转写仍由设备直连百炼。"
                 } catch {
                     message = "无法保存模型设置，原配置已保留。请解锁设备后重试。"
                 }
@@ -441,7 +441,9 @@ struct ModelBindingPanel: View {
                 Text("对话内可单独选择模型").font(.subheadline)
             } else {
                 ConversationModelControl(purpose: purpose, conversation: conversation, onModelChanged: onModelChanged)
-                if let selected = registry.selected(purpose, conversation: conversation), AliyunModels.contains(selected.id) { AliyunUsageCard(configuration: selected) }
+                if conversation == nil, let selected = registry.selected(purpose), AliyunModels.contains(selected.id) {
+                    AliyunUsageCard(configuration: selected)
+                }
             }
             Group {
                 if let onManage {
@@ -485,7 +487,6 @@ struct ConversationModelControl: View {
     var conversation: ModelConversation? = nil
     var onModelChanged: () -> Void = {}
     @ObservedObject private var registry = ModelRegistry.shared
-    @State private var showingUsage = false
     @State private var showingModelPicker = false
     @State private var error: String?
 
@@ -495,7 +496,6 @@ struct ConversationModelControl: View {
         guard let id = registry.manualTextModel(purpose), id == selected?.id else { return nil }
         return ConversationModelSelection(id)
     }
-    private var selectedAliyun: ModelConfiguration? { selected.flatMap { AliyunModels.contains($0.id) ? $0 : nil } }
     private var modelTitle: String {
         guard let selected else { return "选择对话模型" }
         if selected.id == GPTModel.id { return selected.modelID }
@@ -522,12 +522,6 @@ struct ConversationModelControl: View {
                 }
                 reasoningMenu.layoutPriority(1)
             }
-            if selectedAliyun != nil {
-                Button { showingUsage = true } label: {
-                    Image(systemName: "chart.bar.xaxis").foregroundStyle(AppTheme.pine).padding(8)
-                        .background(AppTheme.sage, in: Capsule())
-                }.buttonStyle(.plain).accessibilityLabel("查看模型用量")
-            }
             Spacer(minLength: 0)
             Button {
                 showingModelPicker = true
@@ -553,7 +547,6 @@ struct ConversationModelControl: View {
             }
         }
         .font(.caption.weight(.medium))
-        .popover(isPresented: $showingUsage, content: usage)
         .alert("更新对话模型失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
@@ -587,13 +580,6 @@ struct ConversationModelControl: View {
         Button(action: action) {
             if selected { Label(title, systemImage: "checkmark") }
             else { Text(title) }
-        }
-    }
-
-    @ViewBuilder private func usage() -> some View {
-        if let selected = selectedAliyun {
-            AliyunUsageCard(configuration: selected).padding(20).frame(idealWidth: 340)
-                .presentationCompactAdaptation(.popover)
         }
     }
 

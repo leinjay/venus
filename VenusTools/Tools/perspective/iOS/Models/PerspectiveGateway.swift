@@ -302,7 +302,6 @@ struct ReaderThread: Decodable {
     }
     let version: String
     let configured, busy: Bool
-    let fallbackModel: String?
     let models: [Model]
     let turns: [Turn]
 }

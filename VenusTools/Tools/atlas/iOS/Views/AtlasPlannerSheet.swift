@@ -75,10 +75,7 @@ struct AtlasPlannerSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .onDisappear {
-            planner.stop()
-            planner.webEnabled = false
-        }
+        .onDisappear { planner.stop() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { planner.stop() } }
     }
 
@@ -111,7 +108,7 @@ struct AtlasPlannerSheet: View {
     private var composer: some View {
         let text = planner.input.trimmingCharacters(in: .whitespacesAndNewlines)
         return ChatComposer(purpose: .routePlanning, conversation: planner.conversation, draftText: $planner.input,
-                            online: $planner.webEnabled, generating: planner.isGenerating,
+                            generating: planner.isGenerating,
                             canSend: planner.isGenerating || (!text.isEmpty && planner.input.count <= ChatInput.limit && !(includesLocation && store.isLocating)),
                             optionsDisabled: planner.isGenerating, onSend: sendOrStop) {
             locationControl

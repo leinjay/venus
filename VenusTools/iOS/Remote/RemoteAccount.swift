@@ -34,7 +34,7 @@ final class RemoteAccount: ObservableObject {
     private var delayedSync: Task<Void, Never>?
     private var retryCount = 0
     private var dirty = false
-    private static let binding = RemoteSync.root.appendingPathComponent("owner.json")
+    private nonisolated static let binding = RemoteSync.root.appendingPathComponent("owner.json")
     private static let welcome = "venus.remote.welcome"
 
     init() {
@@ -74,7 +74,7 @@ final class RemoteAccount: ObservableObject {
 
     deinit { monitor.cancel() }
 
-    private static func readOwner() throws -> RemoteProfile? {
+    nonisolated static func readOwner() throws -> RemoteProfile? {
         guard FileManager.default.fileExists(atPath: binding.path) else { return nil }
         return try JSONDecoder().decode(RemoteProfile.self, from: Data(contentsOf: binding))
     }

@@ -6,7 +6,12 @@ final class ChatMarkdownTests: XCTestCase {
         let reply = "正文\n\n**网页来源**\n\n1. [参考一](https://example.com/a)\n2. [参考二](https://example.com/b)"
         let parts = ChatMarkdownDocument.splitSources(reply, searched: true)
         XCTAssertEqual(parts.body, "正文")
-        XCTAssertEqual(parts.sources, ["[1] 参考一\nhttps://example.com/a", "[2] 参考二\nhttps://example.com/b"])
+        XCTAssertEqual(parts.sources.map(\.title), ["[1] 参考一", "[2] 参考二"])
+        XCTAssertEqual(parts.sources.map(\.url.absoluteString), ["https://example.com/a", "https://example.com/b"])
+        for url in ["file:///private", "javascript:alert(1)", "https://user@fake.example.com/a"] {
+            let fake = "正文\n\n**网页来源**\n\n1. [参考资料](\(url))"
+            XCTAssertTrue(ChatMarkdownDocument.splitSources(fake, searched: true).sources.isEmpty)
+        }
         XCTAssertEqual(ChatMarkdownDocument.splitSources(reply, searched: false).body, reply)
         XCTAssertEqual(ChatMarkdownDocument.splitSources(reply + "\n还有正文", searched: true).sources, [])
     }

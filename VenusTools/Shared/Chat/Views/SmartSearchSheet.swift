@@ -52,7 +52,6 @@ struct SmartSearchSheet: View {
     @FocusState private var focused: Bool
     @State private var drawerHeight: PresentationDetent = .large
     @State private var followReply = true
-    @State private var webSearchEnabled = false
 
     var body: some View {
         NavigationStack {
@@ -132,14 +131,14 @@ struct SmartSearchSheet: View {
     private var composer: some View {
         let hasText = !conversation.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return ChatComposer(purpose: .search, conversation: conversation.modelConversation, draftText: $conversation.input,
-                            online: $webSearchEnabled, generating: conversation.generating,
+                            generating: conversation.generating,
                             canSend: conversation.generating || (hasText && conversation.input.count <= ChatInput.limit),
                             onSend: sendOrStop) {
             EmptyView()
         } actions: {
             if !hasText { Button("填入查找示例", systemImage: "text.badge.plus", action: fillExample) }
         } input: {
-            ChatComposerField(placeholder: webSearchEnabled ? "搜索网页…" : "输入查找条件…", text: $conversation.input, focused: $focused,
+            ChatComposerField(placeholder: "输入查找条件…", text: $conversation.input, focused: $focused,
                               voiceEnabled: !conversation.generating)
         }
     }
@@ -154,7 +153,7 @@ struct SmartSearchSheet: View {
         else {
             focused = false
             followReply = true
-            conversation.send(scope: scope, calendar: calendar, online: webSearchEnabled, match: match)
+            conversation.send(scope: scope, calendar: calendar, match: match)
         }
     }
 }

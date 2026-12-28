@@ -2,9 +2,16 @@ import Foundation
 
 @MainActor
 struct RemoteSync {
-    static let root = URL.applicationSupportDirectory.appendingPathComponent("VenusRemote", isDirectory: true)
+    nonisolated static let root = URL.applicationSupportDirectory.appendingPathComponent("VenusRemote", isDirectory: true)
     let library: RemoteLibrary
     let transfer: RemoteTransfer
+
+    // Keep a deletion until a successful sync, even if no checkpoint ever existed.
+    // Only identifiers go into the queue. The library remains bound when signed out.
+    nonisolated static func rememberDeletion(_ key: String) {
+        guard let owner = try? RemoteAccount.readOwner() else { return }
+        SyncDeletions(owner: owner.accountId).add(key)
+    }
 
     struct Result {
         var conflicts = 0
@@ -21,27 +28,42 @@ struct RemoteSync {
             try JSONEncoder().encode(checkpoints).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
         let index = try await transfer.call(.init(op: "index", preferences: true))
-        guard let versions = index.versions else { throw RemoteFailure.invalid }
-        let names = try library.keys().union(versions.keys).union(checkpoints.keys).filter {
+        let conversationTransfer = RemoteTransfer(api: transfer.api, owner: transfer.owner, conversation: true)
+        let conversationIndex = try await conversationTransfer.call(.init(op: "index"))
+        guard var versions = index.versions, let conversationVersions = conversationIndex.versions,
+              !versions.keys.contains(where: { $0.hasPrefix("chat/") || $0.hasPrefix("daily/") }),
+              conversationVersions.keys.allSatisfy({ $0.hasPrefix("chat/") || $0.hasPrefix("daily/") })
+        else { throw RemoteFailure.invalid }
+        versions.merge(conversationVersions) { _, new in new }
+        let queue = SyncDeletions(owner: transfer.owner)
+        let deleted = queue.pending()
+        func acknowledge(_ name: String) {
+            if let token = deleted[name] { queue.acknowledge(name, token: token) }
+        }
+        let names = try library.keys().union(versions.keys).union(checkpoints.keys).union(deleted.keys).filter {
             index.preferences == true || !$0.hasPrefix("preference/")
         }
         var result = Result()
         // Prioritize small changes over original audio. Each completed record survives cancellation.
         let ordered = names.sorted {
+            if (deleted[$0] != nil) != (deleted[$1] != nil) { return deleted[$0] != nil }
             if $0.hasPrefix("audio/") != $1.hasPrefix("audio/") { return $1.hasPrefix("audio/") }
             return $0 < $1
         }
         for name in ordered {
             try Task.checkCancellation()
             do {
+                let selected = (name.hasPrefix("chat/") || name.hasPrefix("daily/")) ? conversationTransfer : transfer
                 let key = try RemoteKey(name)
                 let local = try library.read(key)
                 let fingerprint = local?.fingerprint
-                let plan = SyncPlan.decide(previous: checkpoints[name], local: fingerprint, remote: versions[name])
+                let plan = SyncPlan.decide(previous: checkpoints[name], local: fingerprint, remote: versions[name],
+                                           explicitlyDeleted: deleted[name] != nil)
                 let next: SyncCheckpoint
                 switch plan {
                 case .unchanged:
                     if checkpoints[name]?.version == 0 && versions[name] == nil { try save(nil, for: name) }
+                    acknowledge(name)
                     continue
                 case .publish(let base):
                     // If the first PUT succeeds but its reply is lost, a deletion
@@ -49,37 +71,37 @@ struct RemoteSync {
                     if checkpoints[name] == nil {
                         try save(SyncCheckpoint(version: 0, fingerprint: fingerprint), for: name)
                     }
-                    let version = try await transfer.publish(local, key: name, base: base)
+                    let version = try await selected.publish(local, key: name, base: base, resetMemory: deleted[name] != nil)
                     // A newer edit made during upload must still differ from this snapshot next time.
                     next = SyncCheckpoint(version: version, fingerprint: fingerprint)
                 case .archiveAndPublish(let base):
                     // Save the exact remote revision before replacing it. Never
                     // install those files over the user's current attachments.
-                    let response = try await transfer.call(.init(op: "get", id: name))
+                    let response = try await selected.call(.init(op: "get", id: name))
                     guard response.version == base, let parts = response.parts else { throw RemoteFailure.changed }
                     var data: Data?
-                    if let first = parts.first { data = try await transfer.metadata(first) }
+                    if let first = parts.first { data = try await selected.metadata(first) }
                     if data != local?.data {
                         if let data {
-                            try await archiveRemote(data, attachments: parts.dropFirst(), key: key, name: name, version: base)
+                            try await archiveRemote(data, attachments: parts.dropFirst(), key: key, name: name, version: base, transfer: selected)
                             result.conflicts += 1
                         }
                         try Task.checkCancellation()
                         guard try library.read(key)?.fingerprint == fingerprint else { throw RemoteFailure.changed }
-                        let version = try await transfer.publish(local, key: name, base: base)
+                        let version = try await selected.publish(local, key: name, base: base, resetMemory: deleted[name] != nil)
                         next = SyncCheckpoint(version: version, fingerprint: fingerprint)
                     } else {
                         next = SyncCheckpoint(version: base, fingerprint: fingerprint)
                     }
                 case .fetch(let keep):
-                    let response = try await transfer.call(.init(op: "get", id: name))
+                    let response = try await selected.call(.init(op: "get", id: name))
                     guard let version = response.version, let parts = response.parts else { throw RemoteFailure.invalid }
                     var data: Data?
-                    if let first = parts.first { data = try await transfer.metadata(first) }
+                    if let first = parts.first { data = try await selected.metadata(first) }
                     let change = try library.prepare(key, data: data)
                     guard change.files.count == max(0, parts.count - 1) else { throw RemoteFailure.invalid }
                     for (hashes, target) in zip(parts.dropFirst(), change.files) {
-                        try await transfer.restore(hashes, to: target)
+                        try await selected.restore(hashes, to: target)
                     }
                     try Task.checkCancellation()
                     guard try library.read(key)?.fingerprint == fingerprint else { throw RemoteFailure.changed }
@@ -94,6 +116,7 @@ struct RemoteSync {
                     next = SyncCheckpoint(version: version, fingerprint: try library.read(key)?.fingerprint)
                 }
                 try save(next, for: name)
+                acknowledge(name)
             } catch RemoteFailure.expired {
                 throw RemoteFailure.expired
             } catch is URLError {
@@ -110,7 +133,7 @@ struct RemoteSync {
     }
 
     private func archiveRemote(_ data: Data, attachments: ArraySlice<[String]>, key: RemoteKey,
-                               name: String, version: Int) async throws {
+                               name: String, version: Int, transfer: RemoteTransfer) async throws {
         let files = try library.prepare(key, data: data).files
         guard files.count == attachments.count else { throw RemoteFailure.invalid }
         let folder = Self.root.appendingPathComponent("Conflicts", isDirectory: true)

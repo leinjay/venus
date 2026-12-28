@@ -1,0 +1,235 @@
+--- a/app/nginx/auth/mcp-access.mjs
++++ b/app/nginx/auth/mcp-access.mjs
+@@ -36,5 +36,5 @@
+     }
+     const pending = new Map();
+-    const active = db.prepare('SELECT subject,canEdit FROM task_mcp_grants WHERE digest=? AND expires>?');
++    const active = db.prepare('SELECT subject,canEdit,name FROM task_mcp_grants WHERE digest=? AND expires>?');
+     const manual = db.prepare('SELECT subject,canEdit FROM task_mcp_tokens WHERE digest=? AND expires>?');
+     function status(subject) {
+@@ -72,5 +72,5 @@
+             const row = active.get(hash, now) ?? manual.get(hash, now);
+             const actor = row && identity(row.subject);
+-            return actor && { ...actor, canEdit: !!row.canEdit };
++            return actor && { ...actor, canEdit: !!row.canEdit, clientName: row.name };
+         },
+         start(name, hash) {
+--- a/app/nginx/auth/gateway.mjs
++++ b/app/nginx/auth/gateway.mjs
+@@ -397,5 +397,5 @@
+             return handleTaskMcp(req, res, origin, () => {
+                 const actor = accounts.mcpTokens.authenticate(req.headers.authorization);
+-                if (actor && !mustBind(actor)) return { owner: actor.accountId, canEdit: actor.canEdit };
++                if (actor && !mustBind(actor)) return { owner: actor.accountId, canEdit: actor.canEdit, clientName: actor.clientName };
+             }, mcpLimit, () => venusSync ??= createVenusSync(join(folder, 'venus-sync.sqlite')));
+         }
+--- a/app/nginx/manager/venus-mcp.ts
++++ b/app/nginx/manager/venus-mcp.ts
+@@ -9,5 +9,5 @@
+ // Authorization is resolved after the body arrives and never inferred from a web session.
+ export async function handleTaskMcp(req: IncomingMessage, res: ServerResponse, origin: string,
+-    authenticate: () => { owner: string; canEdit: boolean } | undefined, limit: (owner: string, now: number) => number,
++    authenticate: () => { owner: string; canEdit: boolean; clientName?: string } | undefined, limit: (owner: string, now: number) => number,
+     sync: () => ReturnType<typeof createVenusSync>) {
+     const guide = '未认证。请在创建 mcp.json 的客户端设备上使用授权助手 ' + origin +
+@@ -70,9 +70,10 @@
+         return ok({ isError: true, content: [{ type: 'text', text: '当前客户端未获修改权限。请用户在 Venus → 设置 → MCP 已授权客户端中为该客户端开启“允许修改任务”。' }] });
+     }
+-    const run = params.name === 'add_task' ? addTask : params.name === 'query_tasks' ? queryTasks :
+-        params.name === 'update_task' ? updateTask : undefined;
++    const run = params.name === 'add_task' ? () => addTask(sync(), owner, params.arguments, access?.clientName) :
++        params.name === 'query_tasks' ? () => queryTasks(sync(), owner, params.arguments) :
++        params.name === 'update_task' ? () => updateTask(sync(), owner, params.arguments) : undefined;
+     if (!run) return fail(-32602, '只支持 add_task、query_tasks 和 update_task。');
+     try {
+-        const result = run(sync(), owner, params.arguments);
++        const result = run();
+         return ok({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: false });
+     } catch (error) {
+--- a/app/nginx/manager/venus-tasks.ts
++++ b/app/nginx/manager/venus-tasks.ts
+@@ -27,5 +27,4 @@
+ const addFields = {
+     title: { ...stringField(100, 1), description: '任务名称，不能为空。' },
+-    source: { type: 'string', minLength: 1, description: '任务来源，例如周会或客户邮件。缺失时先询问用户，禁止猜测或填占位词。' },
+     summary: { ...stringField(300), description: '概要' },
+     body: { ...stringField(20000), description: '具体内容' },
+@@ -74,6 +73,6 @@
+ export function taskTools(guide: string) {
+     return [
+-        { name: 'add_task', description: '添加一条庶务任务。示例 {"title":"准备周报","source":"周会","schedule":{"mode":"day","day":"2027-05-12"}}。' + guide,
+-            inputSchema: { type: 'object', properties: addFields, required: ['title', 'source'], additionalProperties: false },
++        { name: 'add_task', description: '添加一条庶务任务。来源由服务按授权客户端自动记录，无需询问或传入。示例 {"title":"准备周报","schedule":{"mode":"day","day":"2027-05-12"}}。' + guide,
++            inputSchema: { type: 'object', properties: addFields, required: ['title'], additionalProperties: false },
+             annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
+         { name: 'query_tasks', description: '传 {} 分页查询全部庶务任务（含已完成，不含回收站）。查询全部时将 nextOffset 作为下一页 offset，直到为 null。可按 id、name、content 组合筛选，按 id 读取完整正文。' + guide,
+@@ -144,8 +143,8 @@
+ }
+ 
+-function taskSource(source: unknown) {
+-    requireField(typeof source === 'string' && source.isWellFormed() && source.trim() && !source.includes('\0'),
+-        'source 为必填的任务来源，请向用户确认出处，不要猜测。');
+-    return source.trim();
++function taskSource(clientName?: string) {
++    const name = clientName?.trim();
++    if (!name) return 'MCP';
++    return name.toLowerCase() === 'workbuddy' ? 'WorkBuddy' : name;
+ }
+ function taskTags(tags: unknown) {
+@@ -171,10 +170,10 @@
+     return ids;
+ }
+-function newTask(args: unknown) {
++function newTask(args: unknown, clientName?: string) {
+     fields(args, addFields, 'arguments');
+     const title = text(args.title, addFields.title, 'title');
+     const { summary = '', body = '', priority = 0, tags = [], prerequisiteIDs = [] } = args;
+     const addedAt = swiftDate(Date.now());
+-    return { id: uuid(), displayID: 100, title, source: taskSource(args.source), summary: text(summary, addFields.summary, 'summary'),
++    return { id: uuid(), displayID: 100, title, source: taskSource(clientName), summary: text(summary, addFields.summary, 'summary'),
+         body: text(body, addFields.body, 'body'), priority: integer(priority, addFields.priority, 'priority'),
+         tags: taskTags(tags), prerequisiteIDs: prerequisites(prerequisiteIDs), addedAt, addedAtInferred: false, schedule: scheduleFor(args.schedule, addedAt),
+@@ -194,4 +193,5 @@
+         if (task?.id !== id || task.deletedAt != null || typeof task.title !== 'string' || typeof (task.source ?? '') !== 'string' ||
+             typeof (task.body ?? '') !== 'string' || typeof (task.summary ?? '') !== 'string') continue;
++        task.source = task.source?.trim() || '未记录';
+         yield { task, record, version };
+     }
+@@ -209,6 +209,6 @@
+         body: preview, bodyTruncated: preview.length < body.length };
+ }
+-export function addTask(store: Store, owner: string, args: unknown) {
+-    const task = newTask(args);
++export function addTask(store: Store, owner: string, args: unknown, clientName?: string) {
++    const task = newTask(args, clientName);
+     const used = new Set<number>();
+     const missing = new Set(task.prerequisiteIDs);
+@@ -221,5 +221,5 @@
+     const history = [{ id: uuid(), task, savedAt: task.addedAt, source: 'Venus MCP' }];
+     store.insertTask(owner, task.id, { task, history, executions: [] });
+-    return { id: task.id, displayID: task.displayID, title: task.title, version: 1 };
++    return { id: task.id, displayID: task.displayID, title: task.title, source: task.source, version: 1 };
+ }
+ function identifier(id: unknown) {
+@@ -322,5 +322,4 @@
+     const task = { ...old, fieldVersions: { ...old.fieldVersions } };
+     if ('title' in changes) task.title = text(changes.title, addFields.title, 'title');
+-    if ('source' in changes) task.source = taskSource(changes.source);
+     if ('summary' in changes) task.summary = text(changes.summary, addFields.summary, 'summary');
+     if ('body' in changes) task.body = text(changes.body, addFields.body, 'body');
+--- a/app/nginx/test/venus-tasks.test.mjs
++++ b/app/nginx/test/venus-tasks.test.mjs
+@@ -5,5 +5,5 @@
+ import { addTask, queryTasks, updateTask, TaskInputError } from '../manager/venus-tasks.ts';
+ 
+-const example = { title: '  整理 Report  ', source: ' 周会 ', summary: '上季度', body: '成本对比', priority: 2,
++const example = { title: '  整理 Report  ', summary: '上季度', body: '成本对比', priority: 2,
+     tags: [{ key: ' 类别 ', value: '工作' }], schedule: { mode: 'instant', instant: '2028-02-29T09:00:00+08:00',
+         recurrence: 'hourly', intervalHours: 3, timeZone: 'Asia/Shanghai' } };
+@@ -21,5 +21,6 @@
+     assert.equal(task.displayID, 100);
+     assert.equal(task.title, '整理 Report');
+-    assert.equal(task.source, '周会');
++    assert.equal(task.source, 'MCP');
++    assert.equal(first.source, task.source);
+     assert.equal(task.tags[0].key, '类别');
+     assert.equal(task.schedule.instant, (Date.parse(example.schedule.instant) - Date.UTC(2001, 0, 1)) / 1000);
+@@ -36,5 +37,5 @@
+     const db = fixture(t);
+     const instant = example.schedule;
+-    for (const changes of [{ title: ' ' }, { title: '字'.repeat(101) }, { source: undefined }, { source: ' ' },
++    for (const changes of [{ title: ' ' }, { title: '字'.repeat(101) }, { source: 'Venus' }, { source: ' ' },
+         { summary: '字'.repeat(301) }, { body: 'x'.repeat(20001) }, { body: null }, { tags: {} },
+         { tags: [{ key: ' x', value: 'a' }, { key: 'X', value: 'b' }] }, { tags: [{ key: 'a', value: '' }] },
+@@ -56,11 +57,12 @@
+ test('look up active records by UUID, display ID or normalized text with pagination', t => {
+     const db = fixture(t);
+-    const first = addTask(db, 'A', example);
++    const first = addTask(db, 'A', example, 'workbuddy');
++    assert.equal(first.source, 'WorkBuddy');
+     const { task } = JSON.parse([...db.taskRecords('A')][0].json);
+     const deleted = randomUUID().toUpperCase();
+     db.insertTask('A', deleted, { task: { ...task, id: deleted, deletedAt: 0 } });
+-    const second = addTask(db, 'A', { title: 'Report 2', source: '邮件', schedule: { mode: 'day', day: '2028-02-29' } });
++    const second = addTask(db, 'A', { title: 'Report 2', schedule: { mode: 'day', day: '2028-02-29' } });
+     for (const params of [{ id: first.id.toLowerCase() }, { id: 100 }, { name: '整理 ｒe' },
+-        { content: '季度' }, { content: '成本', name: 'PORT' }, { content: '周会' }]) {
++        { content: '季度' }, { content: '成本', name: 'PORT' }, { content: 'workbuddy' }]) {
+         const result = queryTasks(db, 'A', params);
+         assert.equal(result.total, 1);
+@@ -77,5 +79,5 @@
+ test('empty arguments enumerate all non-deleted tasks across pages including completed tasks', t => {
+     const db = fixture(t), ids = new Set();
+-    for (let i = 0; i < 25; i++) ids.add(addTask(db, 'A', { title: String(i), source: 'demo', body: 'x'.repeat(800) }).id);
++    for (let i = 0; i < 25; i++) ids.add(addTask(db, 'A', { title: String(i), body: 'x'.repeat(800) }).id);
+     addTask(db, 'B', example);
+     updateTask(db, 'A', { id: 100, changes: { isDone: true } });
+@@ -100,9 +102,10 @@
+     const { id } = addTask(db, 'A', example);
+     const old = JSON.parse([...db.taskRecords('A')][0].json);
+-    const changes = { title: '新标题', tags: [], priority: 0, source: '邮件', summary: '', addedAt: '2026-03-01T00:00:00Z' };
++    const changes = { title: '新标题', tags: [], priority: 0, summary: '', addedAt: '2026-03-01T00:00:00Z' };
+     const updated = updateTask(db, 'A', { id: '100', version: 1, changes });
+     assert.equal(updated.version, 2);
+     assert.equal(updated.body, example.body);
+     assert.equal(updated.priority, 0);
++    assert.equal(updated.source, old.task.source);
+     const saved = JSON.parse([...db.taskRecords('A')][0].json);
+     assert.deepEqual(saved.history[1], old.history[0]);
+@@ -125,5 +128,5 @@
+     const b = addTask(db, 'A', { ...example, prerequisiteIDs: [id] });
+     const c = addTask(db, 'A', { ...example, prerequisiteIDs: [b.id] });
+-    for (const changes of [null, {}, [], { title: ' ' }, { source: '' }, { revision: 5 }, { id }, { owner: 'B' },
++    for (const changes of [null, {}, [], { title: ' ' }, { source: 'WorkBuddy' }, { revision: 5 }, { id }, { owner: 'B' },
+         { priority: 5 }, { schedule: { mode: 'day', day: '2026-02-30' } }, { isDone: 1 }, { tags: [true] },
+         { body: 'updated', priority: -1 }, { addedAt: 'not-a-date' }, { mapLink: {} }, { prerequisiteIDs: [id] },
+--- a/app/nginx/test/mcp-gateway.mjs
++++ b/app/nginx/test/mcp-gateway.mjs
+@@ -19,5 +19,7 @@
+     const tools = JSON.parse((await rpc('tools/list')).text).result.tools;
+     assert.deepEqual(tools.map(t => t.name), ['add_task', 'query_tasks', 'update_task']);
+-    assert.deepEqual(tools[0].inputSchema.required, ['title', 'source']);
++    assert.deepEqual(tools[0].inputSchema.required, ['title']);
++    assert.ok(!('source' in tools[0].inputSchema.properties));
++    assert.ok(!('source' in tools[2].inputSchema.properties.changes.properties));
+     assert.equal((await call('/mcp', first)).status, 405);
+     const query = { name: 'query_tasks', arguments: { name: 'report' } };
+@@ -45,5 +47,5 @@
+     assert.equal((await rpc('tools/call', query, { ...headers, Origin: 'https://other.example.org' })).status, 403);
+     assert.equal((await rpc('tools/call', { name: 'add_task', arguments: { title: ' ' } }, headers, null)).status, 400);
+-    const add = { name: 'add_task', arguments: { title: 'Report', source: '测试', body: '隔离测试' } };
++    const add = { name: 'add_task', arguments: { title: 'Report', body: '隔离测试' } };
+     const invalid = await rpc('tools/call', { ...add, arguments: { ...add.arguments, priority: 4 } }, headers);
+     assert.ok(JSON.parse(invalid.text).result.isError);
+@@ -61,4 +63,5 @@
+     assert.equal(all.total, 1);
+     assert.equal(all.tasks[0].version, 1);
++    assert.equal(all.tasks[0].source, 'MCP');
+     const edit = { name: 'update_task', arguments: { id, version: 1, changes: { priority: 3 } } };
+     assert.ok(JSON.parse((await rpc('tools/call', edit, headers)).text).result.isError);
+@@ -114,5 +117,5 @@
+         }), /用户未授权/);
+         assert.ok(readFileSync(file, 'utf8') === original);
+-        await pair(file, 'Demo', send, s => output.push(s), async () => {
++        await pair(file, 'WorkBuddy', send, s => output.push(s), async () => {
+             await check();
+             assert.equal((await decide('approve', request.id)).status, 200);
+@@ -125,5 +128,11 @@
+         assert.equal(headers.Preserve, 'yes');
+         assert.ok(/^Bearer venus_mcp_/.test(headers.Authorization));
+-        const grant = JSON.parse((await call(access, first)).text).grants.find(g => g.name === 'Demo');
++        const create = { name: 'add_task', arguments: { title: '验证创建应用' } };
++        const added = JSON.parse((await rpc('tools/call', create, headers)).text).result.structuredContent;
++        assert.equal(added.source, 'WorkBuddy');
++        const lookup = { name: 'query_tasks', arguments: { id: added.id } };
++        const saved = JSON.parse((await rpc('tools/call', lookup, headers)).text).result.structuredContent.tasks[0];
++        assert.equal(saved.source, 'WorkBuddy');
++        const grant = JSON.parse((await call(access, first)).text).grants.find(g => g.name === 'WorkBuddy');
+         assert.ok(grant && !grant.digest && !grant.token);
+         const other = await post(access, admin, { action: 'revoke', id: grant.id, accountId: manager.accountId, csrf: manager.csrf });
+@@ -139,4 +148,5 @@
+         const modified = (await change()).structuredContent;
+         assert.equal(modified.priority, 3);
++        assert.equal(modified.source, 'MCP');
+         assert.equal(modified.version, 2);
+         assert.ok((await change()).isError);

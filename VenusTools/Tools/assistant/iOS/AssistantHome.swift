@@ -14,6 +14,8 @@ struct AssistantHome: View {
     @State private var follow = true
     @State private var contentHeight: CGFloat = 0
     @State private var viewportHeight: CGFloat = 0
+    @ObservedObject private var models = ModelRegistry.shared
+    @State private var historyVisible = false
     @State private var clearing = false
     @State private var picking = false
     @State private var camera = false
@@ -23,16 +25,26 @@ struct AssistantHome: View {
     var body: some View {
         VStack(spacing: 0) {
             TabHeader(tab: .assistant) {
-                if !session.turns.isEmpty {
-                    Button { clearing = true } label: { TabActionIcon(symbol: "square.and.pencil") }
-                        .disabled(session.busy)
-                        .accessibilityLabel("新对话")
-                        .confirmationDialog("要清空本次对话吗？", isPresented: $clearing, titleVisibility: .visible) {
-                            Button("开始新对话", role: .destructive) {
-                                session.clear()
-                                follow = true
-                            }
-                        } message: { Text("已保存的任务和录音会保留。") }
+                if models.managerAPI != nil {
+                    Button { historyVisible = true } label: { TabActionIcon(symbol: "clock.arrow.circlepath") }
+                        .accessibilityLabel("历史对话")
+                        .disabled(session.busy || session.loading)
+                }
+                Button {
+                    if models.managerAPI != nil { Task { await session.newChat() } }
+                    else { clearing = true }
+                    follow = true
+                } label: { TabActionIcon(symbol: "square.and.pencil") }
+                    .disabled(session.busy || session.loading)
+                    .accessibilityLabel("新对话")
+                    .confirmationDialog("清空本次离线对话？", isPresented: $clearing, titleVisibility: .visible) {
+                        Button("开始新对话", role: .destructive) { session.clear() }
+                    }
+            }
+            if session.loading { ProgressView().controlSize(.small) }
+            if let warning = session.warning {
+                Button { Task { await session.reload() } } label: {
+                    Label(warning, systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(AppTheme.terracotta)
                 }
             }
             if recordings.isRecording { recordingBanner }
@@ -41,6 +53,8 @@ struct AssistantHome: View {
             composer
         }
         .background(AppTheme.canvas.ignoresSafeArea())
+        .task(id: models.managerAPI?.cookie) { await session.bind() }
+        .sheet(isPresented: $historyVisible) { ChatLibrary(session: session) }
         .sheet(item: $guide) { item in
             NavigationStack {
                 ScrollView {
@@ -333,16 +347,95 @@ private final class AssistantSession: ObservableObject {
     @Published var input = ""
     @Published var image: Data?
     @Published private(set) var turns: [AssistantTurn] = []
+    @Published var chats: [MemoryReply.Chat] = []
+    @Published var current = AssistantConversation("")
+    @Published var loading = false
+    @Published var warning: String?
+    private var bound = false
     private var active: Task<Void, Never>?
+
+    func bind() async {
+        if bound && current.api?.cookie == ModelRegistry.shared.managerAPI?.cookie { return }
+        bound = true
+        clear()
+        chats = []
+        warning = nil
+        loading = false
+        current = AssistantConversation("")
+        if current.api != nil { await reload() }
+    }
+
+    func reload() async {
+        await manage {
+            chats = try await current.list()
+            let key = chats.first { $0.id == current.id }?.id ?? chats.first?.id
+            try await select(key)
+        }
+    }
+
+    private func manage(_ work: () async throws -> Void) async {
+        guard !busy && !loading else { return }
+        let owner = current.api?.cookie
+        loading = true
+        warning = nil
+        defer { if owner == current.api?.cookie { loading = false } }
+        do { try await work() }
+        catch {
+            if owner == ModelRegistry.shared.managerAPI?.cookie { warning = "对话同步失败，点此重试" }
+        }
+    }
+
+    private func select(_ key: String?) async throws {
+        let next = AssistantConversation(key ?? "")
+        let rows = key == nil ? [] : try await next.history()
+        try next.checkOwner()
+        clear()
+        current = next
+        turns = rows.map { row in
+            let run = ConversationRun(.dialogue, .assistant, memory: next)
+            run.finish(.complete)
+            return AssistantTurn(question: row.question, image: nil, hadImage: row.image, run: run, answer: row.answer)
+        }
+    }
+
+    func open(_ id: String) async { await manage { try await select(id) } }
+    func newChat() async {
+        await manage {
+            let next = try await current.create()
+            clear()
+            current = next
+            chats = try await next.list()
+        }
+    }
+    func rename(_ id: String, _ title: String) async {
+        await manage {
+            try await AssistantConversation(id).rename(title)
+            chats = try await current.list()
+        }
+    }
+    func remove(_ id: String) async {
+        await manage {
+            try await AssistantConversation(id).delete()
+            chats.removeAll { $0.id == id }
+            if id == current.id { clear(); current = AssistantConversation(""); try await select(chats.first?.id) }
+        }
+    }
     var busy: Bool { turns.last?.run.trace.active == true }
     var canSend: Bool {
-        !busy && input.count <= ChatInput.limit && (!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || image != nil)
+        !busy && !loading && current.api?.cookie == ModelRegistry.shared.managerAPI?.cookie && input.count <= ChatInput.limit && (!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || image != nil)
     }
 
     func send(tasks: TaskStore, recordings: RecordingStore, atlas: AtlasStore) {
         guard canSend else { return }
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let run = ConversationRun(.dialogue, .assistant)
+        if current.api != nil && current.id.isEmpty {
+            Task {
+                await manage { current = try await current.create() }
+                if !current.id.isEmpty && canSend { send(tasks: tasks, recordings: recordings, atlas: atlas) }
+            }
+            return
+        }
+        let run = ConversationRun(.dialogue, .assistant, memory: current)
         let turn = AssistantTurn(question: question.isEmpty ? "请分析这张图片。" : question,
                                  image: image, hadImage: image != nil, run: run)
         let history = turns.filter { $0.run.trace.state == .complete && $0.run.fingerprint == run.fingerprint }.suffix(4)
@@ -359,9 +452,12 @@ private final class AssistantSession: ObservableObject {
                                                   image: turn.image, workspace: workspace)
                 try Task.checkCancellation()
                 guard let self, self.turns.last?.id == turn.id, self.busy else { return }
+                try await run.remember(turn.question, answer, image: turn.hadImage)
+                guard self.turns.last?.id == turn.id, self.busy else { return }
                 self.turns[self.turns.count - 1].answer = answer
                 run.finish(.complete)
                 self.active = nil
+                if let list = try? await self.current.list() { self.chats = list }
             } catch {
                 guard let self, self.turns.last?.id == turn.id, self.busy else { return }
                 self.stop(error: error)
@@ -388,5 +484,71 @@ private final class AssistantSession: ObservableObject {
         turns = []
         input = ""
         image = nil
+    }
+}
+
+private struct ChatLibrary: View {
+    @ObservedObject var session: AssistantSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var title = ""
+    @State private var editing: MemoryReply.Chat?
+    @State private var removing: MemoryReply.Chat?
+    private var filtered: [MemoryReply.Chat] {
+        session.chats.filter { search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) }
+    }
+    private func chatRow(_ chat: MemoryReply.Chat) -> some View {
+        let date = Date(timeIntervalSince1970: chat.touched / 1000.0)
+        let stamp = date.formatted(date: .abbreviated, time: .shortened)
+        return HStack {
+            Button {
+                Task { await session.open(chat.id); if session.warning == nil { dismiss() } }
+            } label: {
+                HStack {
+                    Image(systemName: chat.id == session.current.id ? "bubble.left.fill" : "bubble.left")
+                        .foregroundStyle(AppTheme.pine)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(chat.label).lineLimit(1).foregroundStyle(AppTheme.ink)
+                        Text(stamp)
+                            .font(.caption).foregroundStyle(AppTheme.secondary)
+                    }
+                    Spacer()
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Menu {
+                Button("重命名", systemImage: "pencil") { editing = chat; title = chat.title }
+                Button("删除", systemImage: "trash", role: .destructive) { removing = chat }
+            } label: { Image(systemName: "ellipsis").frame(width: 36, height: 40) }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let warning = session.warning { Text(warning).foregroundStyle(AppTheme.terracotta) }
+                Button { Task { await session.newChat(); if session.warning == nil { dismiss() } } } label: {
+                    Label("新对话", systemImage: "square.and.pencil")
+                }
+                Section("我的对话") {
+                    ForEach(filtered) { chat in
+                        chatRow(chat)
+                    }
+                }
+            }
+            .disabled(session.loading)
+            .searchable(text: $search, prompt: "搜索对话标题")
+            .navigationTitle("历史对话")
+            .toolbar { Button("完成") { dismiss() } }
+            .refreshable { await session.reload() }
+            .alert("重命名对话", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), presenting: editing) { chat in
+                TextField("对话标题", text: $title)
+                Button("取消", role: .cancel) {}
+                Button("保存") { Task { await session.rename(chat.id, String(title.prefix(40))) } }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .confirmationDialog("删除对话和对应的场景记忆？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { chat in
+                Button("删除", role: .destructive) { Task { await session.remove(chat.id) } }
+            } message: { _ in Text("已归纳的长期偏好会保留。") }
+        }
     }
 }

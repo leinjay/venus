@@ -1,5 +1,6 @@
 import QuickLook
 import SwiftUI
+import CryptoKit
 
 struct RecordingDocumentsView: View {
     @ObservedObject var store: RecordingStore
@@ -324,7 +325,9 @@ struct RecordingDocumentsView: View {
                                          sourceDescription: "AI 会读取已勾选的\(content)。确认草稿后可导出 \(format.title)。",
                                          example: "写一份可以发给参会人的简明纪要，单列决定和后续行动。",
                                          applyTitle: "导出此版本 · \(format.title)",
-                                         modelConversation: .recordingDocument(recordingID), dialogue: $dialogue,
+                                         modelConversation: .recordingDocument(recordingID),
+                                         selectionKey: recordingID.uuidString + "-" + SHA256.hash(data: Data((content + selection.modelMaterials).utf8)).map { String(format: "%02x", $0) }.joined(),
+                                         dialogue: $dialogue,
                                          planningMaterial: {
                                              try validate(selection)
                                              return "\(selection.title)\n\(selection.modelMaterials)"

@@ -96,8 +96,8 @@ final class AtlasPlanner: ObservableObject {
     """
 
     let conversation = ModelConversation.atlasPlanner
+    private var planID = UUID()
     @Published var input = ""
-    @Published var webEnabled = false
     @Published private(set) var messages: [Message] = []
     @Published private(set) var agent: ConversationRun?
     private var request: Task<Void, Never>?
@@ -108,6 +108,8 @@ final class AtlasPlanner: ObservableObject {
 
     func reset() {
         stop()
+        SceneConversation("atlas", planID.uuidString).reset()
+        planID = UUID()
         messages = []
         input = ""
         nextPlaceNumber = 1
@@ -124,7 +126,7 @@ final class AtlasPlanner: ObservableObject {
         guard !isGenerating, !question.isEmpty, question.count <= ChatInput.limit else { return }
         let retry = messages.count >= 2 && messages.last?.state != .complete && messages[messages.count - 2].text == question
         if retry { messages.removeLast(2) }
-        let prior = zip(messages, messages.dropFirst())
+        let prior = ModelRegistry.shared.managerAPI != nil ? "" : zip(messages, messages.dropFirst())
             .filter { $0.0.isUser && !$0.1.isUser && $0.1.state == .complete }
             .suffix(4).flatMap { [$0.0, $0.1] }.map {
             "\($0.isUser ? "用户" : "助手")：\($0.text.prefix(650))"
@@ -133,7 +135,6 @@ final class AtlasPlanner: ObservableObject {
         let previousRoute = lastRoute.map { route in
             "\(route.mode.label)，" + route.stops.map(\.searchQuery).joined(separator: " → ")
         } ?? "无"
-        let research = webEnabled
         var recent = Array(messages.suffix(8).flatMap(\.places).suffix(12))
         var retainedIDs = Set<String>()
         recent = recent.filter { retainedIDs.insert($0.id).inserted }
@@ -149,7 +150,7 @@ final class AtlasPlanner: ObservableObject {
 
         questionInFlight = question
         input = ""
-        let run = ConversationRun(.routePlanning, conversation)
+        let run = ConversationRun(.routePlanning, conversation, memory: SceneConversation("atlas", planID.uuidString))
         agent = run
         messages.append(Message(isUser: true, text: question))
         let assistant = Message(isUser: false, text: "", state: .receiving)
@@ -160,7 +161,7 @@ final class AtlasPlanner: ObservableObject {
             do {
                 try await run.prepare(.atlas, question: question, history: prior,
                                       pageContext: lastRoute == nil ? "" : "上次实际站点 \(previousRoute)",
-                                      workspace: workspace, online: research)
+                                      workspace: workspace, online: false)
                 guard isCurrent(assistant.id), let index = messages.indices.last else { return }
                 messages[index].web = run.web
                 run.record("核对地图范围", context.current == nil ? "未附加设备定位" : "本轮已附加当前位置")
@@ -176,6 +177,9 @@ final class AtlasPlanner: ObservableObject {
                 }
                 try Task.checkCancellation()
                 guard isCurrent(assistant.id), let index = messages.indices.last else { return }
+                let stops = route?.stops.map(\.searchQuery).joined(separator: " → ") ?? ""
+                try await run.remember(question, text + "\n" + stops)
+                guard isCurrent(assistant.id) else { return }
                 messages[index].text = text
                 messages[index].route = route
                 let ids = proposal.placeIDs ?? (route == nil ? found : [])

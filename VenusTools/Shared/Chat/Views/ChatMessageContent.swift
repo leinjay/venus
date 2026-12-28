@@ -152,7 +152,7 @@ struct ChatMessageCard<Footer: View>: View {
 
     private var answer: some View {
         let reply = ChatMarkdownDocument.splitSources(message, searched:
-            !generating && trace?.steps.contains { $0.title == "联网搜索" && !$0.failed } == true)
+            trace?.state == .complete && trace?.steps.contains { $0.title == "联网搜索" && !$0.failed } == true)
         return VStack(alignment: .leading, spacing: 12) {
             assistantHeader
             if let trace {
@@ -170,10 +170,19 @@ struct ChatMessageCard<Footer: View>: View {
             }
             if !reply.sources.isEmpty {
                 DisclosureGroup("\(reply.sources.count) 条参考资料") {
-                    ForEach(reply.sources, id: \.self) { source in
-                        Text(verbatim: source).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 4)
+                    ForEach(reply.sources, id: \.url) { source in
+                        Link(destination: source.url) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verbatim: source.title).foregroundStyle(AppTheme.ink)
+                                    Text(verbatim: source.url.host ?? source.url.absoluteString)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
                     }
                 }
                 .font(.footnote).foregroundStyle(AppTheme.secondary)
@@ -509,7 +518,6 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
     let purpose: ModelPurpose
     let conversation: ModelConversation
     @Binding var draftText: String
-    var online: Binding<Bool>?
     var didImport: () -> Void = {}
     var onModelChanged: () -> Void = {}
     private var inputCount: Int { draftText.count }
@@ -547,10 +555,6 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("对话选项")
                 .disabled(optionsDisabled)
-                if let online {
-                    ChatWebSearchButton(enabled: online, purpose: purpose, conversation: conversation)
-                        .disabled(generating || optionsDisabled)
-                }
                 input()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if showsSend {
@@ -577,87 +581,6 @@ struct ChatComposer<Header: View, Actions: View, Input: View>: View {
         .padding(.vertical, 3)
         .background(AppTheme.canvas)
         .chatFileImporter(isPresented: $choosingFile, input: $draftText, limit: ChatInput.limit, didImport: didImport)
-    }
-}
-
-struct ChatWebSearchButton: View {
-    @Binding var enabled: Bool
-    let purpose: ModelPurpose
-    let conversation: ModelConversation
-    @ObservedObject private var registry = ModelRegistry.shared
-    @State private var showingSettings = false
-    @State private var enableAfterSetup = false
-
-    private var provider: ModelWebSearchProvider? {
-        registry.webSearchProvider(for: registry.selected(purpose, conversation: conversation))
-    }
-
-    private func serviceName(for provider: ModelWebSearchProvider?) -> String? {
-        switch provider {
-        case .aliyun: return "阿里云百炼"
-        case .tavily: return "Tavily"
-        case nil: return nil
-        }
-    }
-
-    private var searchHint: String {
-        switch provider {
-        case .aliyun: return "由当前百炼模型检索本轮问题"
-        case .tavily: return "开启后将本轮检索文字发给 Tavily"
-        case nil: return "打开联网搜索设置"
-        }
-    }
-
-    var body: some View {
-        Button {
-            if enabled { enabled = false }
-            else if provider != nil { enableSearch() }
-            else {
-                enableAfterSetup = true
-                showingSettings = true
-            }
-        } label: {
-            Image(systemName: "globe")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(enabled ? .white : AppTheme.pine)
-                .frame(width: 34, height: 34)
-                .background(enabled ? AppTheme.pine : AppTheme.sage, in: Circle())
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("联网搜索")
-        .accessibilityValue(enabled ? "已开启" : "已关闭")
-        .accessibilityHint(searchHint)
-        .contextMenu {
-            Section(serviceName(for: provider).map { "检索服务 · \($0)" } ?? "检索服务待配置") {
-                Button("联网搜索设置", systemImage: "gearshape") { showingSettings = true }
-            }
-        }
-        .onChange(of: provider) { old, new in
-            if new == nil || serviceName(for: old) != serviceName(for: new) {
-                enabled = false
-            }
-        }
-        .sheet(isPresented: $showingSettings, onDismiss: {
-            if enableAfterSetup { enableSearch() }
-            enableAfterSetup = false
-        }) { WebSearchSettingsSheet() }
-    }
-
-    private func enableSearch() {
-        enabled = provider != nil
-    }
-}
-
-private struct WebSearchSettingsSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            WebSearchSettingsView()
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-        }
     }
 }
 

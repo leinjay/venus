@@ -17,6 +17,29 @@ struct ModelWebReply {
     let text: String
     let citations: [Citation]
 
+    static func managerReply(_ data: Data) throws -> Self {
+        struct Payload: Decodable {
+            struct Source: Decodable { let title: String; let url: String }
+            let text: String
+            let sources: [Source]
+        }
+        guard data.count <= 96_000, let result = try? JSONDecoder().decode(Payload.self, from: data),
+              !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              result.text.count <= 5000, (1...6).contains(result.sources.count) else {
+            throw ModelFailure("联网搜索未取得可核实的资料。")
+        }
+        var seen = Set<URL>()
+        let citations = try result.sources.map { source in
+            guard let url = ModelWire.webURL(source.url), seen.insert(url).inserted else {
+                throw ModelFailure("联网搜索返回的来源无效，无法核实最新信息。")
+            }
+            let title = source.title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return Citation(title: title.isEmpty ? (url.host ?? "网页") : String(title.prefix(120)),
+                            url: url, endIndex: result.text.unicodeScalars.count)
+        }
+        return Self(text: result.text, citations: citations)
+    }
+
     var promptContext: String {
         let references = citations.enumerated().map { index, citation in
             ["id": String(index + 1), "title": citation.title, "url": citation.url.absoluteString]
@@ -115,7 +138,7 @@ enum ModelWire {
 
     static func request(_ config: ModelConfiguration, key: String?, system: String, prompt: String,
                         imageJPEGs: [Data] = [], deadline: TimeInterval = 60, webSearch: Bool = false,
-                        managerGPT: Bool = false) throws -> URLRequest {
+                        managerGPT: Bool = false, managerDomestic: Bool = false) throws -> URLRequest {
         try ModelValidation.validate(config, among: [])
         let aliyunWebSearch = webSearch && supportsAliyunWebSearch(config)
         if webSearch, !aliyunWebSearch, !supportsWebSearch(config) { throw ModelFailure("请选择支持联网搜索的模型") }
@@ -123,7 +146,9 @@ enum ModelWire {
         guard imageJPEGs.isEmpty || config.adapter == .openAI else { throw ModelFailure("此接口不支持图片消息") }
         try ModelValidation.validateKey(key ?? "")
         guard !managerGPT || (config.id == GPTModel.id && key == nil) else { throw ModelFailure("Manager 仅代调内置 GPT") }
-        if config.requiresKey, !managerGPT, key?.isEmpty != false {
+        guard !managerDomestic || (!managerGPT && key == nil && config.adapter == .openAI &&
+            AliyunModels.compatibleURL(config.baseURL) != nil) else { throw ModelFailure("Manager 仅代调百炼文字模型") }
+        if config.requiresKey, !managerGPT, !managerDomestic, key?.isEmpty != false {
             throw ModelFailure(config.id == GPTModel.id ? "请在设置 → GPT 中填写 OpenAI API Key" : "此配置缺少密钥，请在设置中填写")
         }
         let root = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -260,6 +285,18 @@ enum ModelWire {
         guard config.id == GPTModel.id, config.adapter == .openAI, !config.modelID.hasPrefix("ft:") else { return false }
         let parts = config.modelID.split(separator: "-")
         return !parts.contains("chat") && !parts.contains("codex")
+    }
+
+    static func managerSearchModel(_ config: ModelConfiguration, managerGPT: Bool) throws -> String {
+        if managerGPT, config.id == GPTModel.id, GPTModel.permitsManagedModel(config.modelID),
+           !config.modelID.localizedCaseInsensitiveContains("astra") {
+            return config.modelID
+        }
+        guard let model = AliyunModels.model(config.id), model.code == config.modelID,
+              config.execution == .thirdParty, AliyunModels.compatibleURL(config.baseURL) != nil else {
+            throw ModelFailure("当前模型无法联网搜索。请切换到 Manager 托管的 GPT 或百炼模型。", retryable: false)
+        }
+        return model.code
     }
 
     static func supportsAliyunWebSearch(_ config: ModelConfiguration) -> Bool {

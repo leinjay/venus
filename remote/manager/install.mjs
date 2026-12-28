@@ -10,6 +10,7 @@ const root = resolve(process.argv[2]);
 const gateway = join(root, 'app/nginx/auth/gateway.mjs');
 const config = join(root, 'config/nginx/auth_local.conf');
 const modulePath = join(root, 'app/nginx/manager/venus-sync.ts');
+const policyPath = join(root, 'config/nginx-manager/venus-sync.json');
 const accountPath = join(root, 'app/nginx/manager/venus-account-keys.ts');
 const keysPath = join(root, 'app/nginx/manager/venus-model-keys.ts');
 const gptPath = join(root, 'app/nginx/manager/venus-gpt.ts');
@@ -61,7 +62,7 @@ source = inject(source, "        if (path === '/oauth2/reset') return",
     "            if (!user) return res.writeHead(401).end();\n" +
     "            if (req.headers.origin !== origin || req.url !== path) return res.writeHead(403).end();\n" +
     "            res.setHeader('X-Venus-Account-Id', user.actor.accountId);\n" +
-    "            venusSync ??= createVenusSync(join(folder, 'venus-sync.sqlite'));\n" +
+    "            venusSync ??= createVenusSync(join(folder, 'venus-sync.sqlite'), undefined, join(configFolder, 'venus-sync.json'));\n" +
     "            return venusSync.handle(req, res, user.actor.accountId, () => currentUser(id, origin)?.session === user.session);\n" +
     "        }\n");
 source = inject(source, 'notices.close(); monitor.close(); accounts.close();', 'venusSync?.close(); ');
@@ -81,7 +82,8 @@ nginx = inject(nginx, 'location ^~ /oauth2/ {', `location ^~ /oauth2/venus-gpt/ 
 }
 
 `);
-changes.push([modulePath, read(new URL('venus-sync.ts', import.meta.url))],
+changes.push([policyPath, read(new URL('../../config/nginx-manager/venus-sync.json', import.meta.url))],
+    [modulePath, read(new URL('venus-sync.ts', import.meta.url))],
     [gptPath, read(new URL('venus-gpt.ts', import.meta.url))],
     [keysPath, read(new URL('venus-model-keys.ts', import.meta.url))], [config, nginx]);
 }
@@ -106,7 +108,7 @@ changes.push(...directAssistantChanges(join(root, 'app/nginx/manager')), [gatewa
 for (const [file, next] of changes) {
     if (existsSync(file) && read(file) === next) continue;
     const temp = file + '.' + randomUUID() + '.tmp';
-    writeFileSync(temp, next, { flag: 'wx' });
+    writeFileSync(temp, next, { flag: 'wx', mode: file === policyPath ? 0o600 : 0o666 });
     renameSync(temp, file);
     console.log('Updated', file);
 }

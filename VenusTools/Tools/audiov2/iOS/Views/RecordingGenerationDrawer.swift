@@ -31,6 +31,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
     let example: String
     let applyTitle: String
     let modelConversation: ModelConversation
+    var selectionKey: String? = nil
     @Binding var dialogue: RecordingGenerationDialogue<Draft>
     let planningMaterial: () throws -> String
     let generate: (RecordingGenerationGuidance<Draft>, ConversationRun) async throws -> RecordingGenerationReply<Draft>
@@ -47,7 +48,6 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
     @State private var follow = true
     @State private var interruption: Pending?
     @State private var applying = false
-    @State private var webSearchEnabled = false
     @State private var error: String?
 
     private struct Pending {
@@ -159,7 +159,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                 .disabled(applying)
             }
             ChatComposer(purpose: .dialogue, conversation: modelConversation, draftText: $dialogue.input,
-                         online: $webSearchEnabled, generating: pending != nil,
+                         generating: pending != nil,
                          canSend: !applying && (pending != nil || (!input.isEmpty && dialogue.input.count <= ChatInput.limit)),
                          optionsDisabled: pending != nil || applying, onSend: sendOrStop) {
                 EmptyView()
@@ -175,12 +175,12 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
         if pending != nil { stop(); return }
         let instruction = dialogue.input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !applying, !instruction.isEmpty, instruction.count <= ChatInput.limit else { return }
-        let agent = ConversationRun(.dialogue, modelConversation)
+        let memory = selectionKey.map { SceneConversation("document", $0) }
+        let agent = ConversationRun(.dialogue, modelConversation, memory: memory)
         let run = Pending(instruction: instruction, run: agent)
         let guidance = RecordingGenerationGuidance(instruction: instruction,
-                                                   previousInstructions: dialogue.turns.suffix(6).map(\.instruction),
+                                                   previousInstructions: agent.usesMemory ? [] : dialogue.turns.suffix(6).map(\.instruction),
                                                    previousDraft: dialogue.turns.last?.reply.draft)
-        let searchWeb = webSearchEnabled
         focused = false
         dialogue.input = ""
         error = nil
@@ -192,8 +192,10 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                 let scope: AssistantScope
                 if case .meeting = modelConversation { scope = .meeting } else { scope = .document }
                 try await agent.prepare(scope, question: instruction, history: guidance.previousInstructions.joined(separator: "\n"),
-                                        pageContext: planningMaterial(), workspace: workspace, online: searchWeb)
+                                        pageContext: planningMaterial(), workspace: workspace, online: false)
                 let reply = try await generate(guidance, agent)
+                let draftText = (try? JSONEncoder().encode(reply.draft)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+                try await agent.remember(instruction, reply.message + "\n" + draftText)
                 try Task.checkCancellation()
                 guard pending?.id == run.id else { return }
                 let message = agent.web?.appendingSources(to: reply.message) ?? reply.message

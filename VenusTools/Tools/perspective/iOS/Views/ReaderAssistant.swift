@@ -9,7 +9,6 @@ struct ReaderAssistant: View {
     @State private var model = ""
     @State private var effort = ""
     @State private var fast = false
-    @State private var search = false
     @State private var include = true
     @State private var settings = false
     @State private var preview = false
@@ -146,10 +145,10 @@ struct ReaderAssistant: View {
 
     private var options: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LabeledContent("首选模型") {
-                Picker("首选模型", selection: $model) {
+            LabeledContent("模型") {
+                Picker("模型", selection: $model) {
                     ForEach(thread?.models ?? []) { Text($0.id).tag($0.id) }
-                }.labelsHidden().onChange(of: model) { _, _ in effort = ""; search = false; fast = false }
+                }.labelsHidden().onChange(of: model) { _, _ in effort = ""; fast = false }
             }
             if let selected {
                 LabeledContent("推理程度") {
@@ -165,10 +164,6 @@ struct ReaderAssistant: View {
                         GPTFastButton(enabled: fast) { fast.toggle() }
                     }
                 }
-                Toggle("联网搜索", isOn: $search).disabled(!selected.search)
-            }
-            if let fallback = thread?.fallbackModel {
-                Text("首选模型不可用时，本次问题和所附上下文将交给阿里云 " + fallback + " 回答。").font(.footnote)
             }
         }.padding().font(.subheadline).background(ReaderTheme.surface).disabled(busy)
     }
@@ -182,7 +177,7 @@ struct ReaderAssistant: View {
                 Button("预览") { preview.toggle() }.fixedSize()
             }
             Spacer()
-            Button(model.isEmpty ? "模型设置" : model + (search ? " · 联网" : "")) { settings.toggle() }
+            Button(model.isEmpty ? "模型设置" : model) { settings.toggle() }
                 .lineLimit(1).foregroundStyle(ReaderTheme.muted)
         }.font(.system(size: 13)).disabled(busy)
         if preview { ScrollView { Text(excerpt).font(.footnote).textSelection(.enabled) }.frame(maxHeight: 110) }
@@ -204,7 +199,7 @@ struct ReaderAssistant: View {
                     if !model.isEmpty { payload["model"] = model }
                     if !effort.isEmpty { payload["effort"] = effort }
                     if selected?.fast == true { payload["fast"] = fast }
-                    payload["search"] = search
+                    payload["search"] = false
                     payload["title"] = include ? ReaderText.limited(ReaderText.redacted(context.title), to: 300) : ""
                     payload["pageText"] = include ? excerpt : ""
                 }

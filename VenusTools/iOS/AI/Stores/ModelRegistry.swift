@@ -186,11 +186,12 @@ final class ModelRegistry: ObservableObject {
         data.managedTranscriptionModels ?? [AliyunRecordingTranscription.shortModel, AliyunRecordingTranscription.model]
     }
     var configurations: [ModelConfiguration] {
-        availableDomesticModels.map { AliyunModels.configuration(for: $0, options: aliyunRequestOptions, account: data.aliyunAccount) } +
+        availableDomesticModels.map { AliyunModels.configuration(for: $0, options: aliyunRequestOptions,
+            account: managedDomesticOwner == nil ? data.aliyunAccount : nil) } +
             data.configurations.filter { $0.id != GPTModel.id && !AliyunModels.contains($0.id) && $0.enabled }
     }
     var hasAliyunWebSearch: Bool {
-        hasAliyunKey && configurations.contains(where: ModelWire.supportsAliyunWebSearch)
+        configurations.contains { ModelWire.supportsAliyunWebSearch($0) && (hasAliyunKey || usesManagerDomestic($0)) }
     }
 
     private init() {
@@ -263,7 +264,8 @@ final class ModelRegistry: ObservableObject {
                                     options: AliyunRequestOptions? = nil) -> ModelConfiguration {
         let model = availableDomesticModels.first ?? AliyunModels.defaultModel
         let supportedEffort = effort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
-        return AliyunModels.configuration(for: model, options: options ?? aliyunRequestOptions, effort: supportedEffort, account: data.aliyunAccount)
+        return AliyunModels.configuration(for: model, options: options ?? aliyunRequestOptions,
+            effort: supportedEffort, account: managedDomesticOwner == nil ? data.aliyunAccount : nil)
     }
 
     func savedModel(for conversation: ModelConversation?) -> ConversationModelSelection? {
@@ -328,11 +330,12 @@ final class ModelRegistry: ObservableObject {
             return data.configurations.first { $0.id == selection.providerID && $0.enabled && $0.textCapable }
         }
         let effort = selection.reasoningEffort.flatMap { model.reasoningEfforts.contains($0) ? $0 : nil }
-        return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: effort, account: data.aliyunAccount)
+        return AliyunModels.configuration(for: model, options: aliyunRequestOptions, effort: effort,
+            account: managedDomesticOwner == nil ? data.aliyunAccount : nil)
     }
 
     func webSearchProvider(for selected: ModelConfiguration?) -> ModelWebSearchProvider? {
-        if let selected, ModelWire.supportsAliyunWebSearch(selected), hasAliyunKey { return .aliyun(selected) }
+        if let selected, ModelWire.supportsAliyunWebSearch(selected), hasAliyunKey || usesManagerDomestic(selected) { return .aliyun(selected) }
         return hasWebSearchKey ? .tavily : nil
     }
 
@@ -427,11 +430,20 @@ final class ModelRegistry: ObservableObject {
     @Published private(set) var managerAPI: RemoteAPI?
     private var sessionOwner: String?
     var usesManagerGPT: Bool { data.managedGPT != nil }
+    private var managedDomesticOwner: String? {
+        guard data.managedDomesticModels != nil else { return nil }
+        return data.managedDomesticOwner ?? data.managedGPT?.owner
+    }
+    func usesManagerDomestic(_ config: ModelConfiguration) -> Bool {
+        guard managedDomesticOwner != nil, data.managedDomesticModels?.contains(config.modelID) == true,
+              config.adapter == .openAI, config.baseURL == AliyunModels.defaultBaseURL else { return false }
+        return availableDomesticModels.contains { $0.id == config.id && $0.code == config.modelID }
+    }
 
     func setRemoteSession(_ api: RemoteAPI?, owner: String?) {
         sessionOwner = owner
         managerAPI = api
-        if usesManagerGPT { callEpoch += 1 }
+        if usesManagerGPT || managedDomesticOwner != nil { callEpoch += 1 }
     }
 
     func managerGPTRequest(_ original: URLRequest) throws -> URLRequest {
@@ -439,6 +451,13 @@ final class ModelRegistry: ObservableObject {
             throw ModelFailure("请登录配置 GPT 的 Venus Remotes 账号")
         }
         return try managerAPI.gptRequest(original)
+    }
+
+    func managerDomesticRequest(_ original: URLRequest) throws -> URLRequest {
+        guard let owner = managedDomesticOwner, sessionOwner == owner, let managerAPI else {
+            throw ModelFailure("请登录配置国内模型的 Venus Remotes 账号")
+        }
+        return try managerAPI.domesticRequest(original)
     }
 
     func installRemoteModels(_ setup: RemoteAPI.ModelSetup, owner: String) throws {
@@ -452,6 +471,7 @@ final class ModelRegistry: ObservableObject {
         var next = data
         next.managedGPT = ManagedGPT(owner: owner, models: setup.models, defaultModel: setup.defaultModel, options: setup.gptOptions)
         next.managedDomesticModels = setup.domesticModels
+        next.managedDomesticOwner = owner
         next.managedTranscriptionModels = setup.transcriptionModels
         let previous = data.aliyunAccount
         if try ModelKeychain.read(previous?.keychainReference)?.key != key {
@@ -649,10 +669,11 @@ final class ModelRegistry: ObservableObject {
                                                timeoutSeconds: configuration.timeoutSeconds)
             let expected = AliyunModels.configuration(for: model, options: options,
                                                        effort: configuration.generation.reasoningEffort,
-                                                       account: data.aliyunAccount)
+                                                       account: managedDomesticOwner == nil ? data.aliyunAccount : nil)
             guard expected.fingerprint == configuration.fingerprint else {
                 throw ModelFailure("阿里云模型配置不匹配，请重新选择模型")
             }
+            if usesManagerDomestic(configuration) { return nil }
             return try ModelCredential(key: aliyunCredentials().key)
         }
         if configuration.credentialRef?.hasPrefix("aliyun.") == true {
@@ -667,6 +688,10 @@ final class ModelRegistry: ObservableObject {
         }
         if !config.enabled { return config.execution == .onDevice && !config.textCapable ? "尚未接入运行能力" : "已禁用" }
         if config.execution == .onDevice { return "本机模型已停用" }
+        if usesManagerDomestic(config) {
+            return managerAPI == nil || sessionOwner != managedDomesticOwner ?
+                "请登录 Venus Remotes 后使用国内模型" : "通过 Venus Remotes Manager 调用"
+        }
         if availableDomesticModels.contains(where: { $0.id == config.id }) { return hasAliyunKey ? "阿里云 API Key 已保存" : "请登录 Venus Remotes 获取 API Key" }
         if config.requiresKey, (try? credential(config))?.key.isEmpty != false { return "请填写或导入密钥" }
         guard let test = config.validTest else { return "未测试" }

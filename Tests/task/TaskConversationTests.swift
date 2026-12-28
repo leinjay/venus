@@ -161,8 +161,13 @@ final class TaskConversationTests: XCTestCase {
         XCTAssertEqual(restored.messages.map(\.text), first.messages.map(\.text))
         XCTAssertEqual(restored.messages.last?.state, .stopped)
         XCTAssertEqual(try archive.load("2026-11-24")?.messages.first?.text, "新一天的安排")
+        XCTAssertEqual(try archive.list().map(\.day), ["2026-11-24", "2026-11-23"])
+        XCTAssertNotNil(restored.messages.first?.date)
         XCTAssertFalse(TaskConversationMemory.context(restored.messages).contains("已经收到的部分"))
         XCTAssertThrowsError(try archive.load("../2026-11-23"))
+        try archive.remove("2026-11-23")
+        XCTAssertNil(try archive.load("2026-11-23"))
+        XCTAssertEqual(try archive.list().map(\.day), ["2026-11-24"])
     }
 
     func testDailyConversationDoesNotOverwriteCorruptOrWrongDayHistory() throws {

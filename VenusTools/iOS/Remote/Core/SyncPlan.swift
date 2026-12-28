@@ -10,10 +10,13 @@ enum SyncPlan: Equatable {
     case unchanged, publish(base: Int), archiveAndPublish(base: Int), fetch(keepLocalCopy: Bool)
 
     // A missing local record means deletion only after this installation saw a live version.
-    static func decide(previous: SyncCheckpoint?, local: String?, remote: Int?) -> Self {
+    static func decide(previous: SyncCheckpoint?, local: String?, remote: Int?, explicitlyDeleted: Bool = false) -> Self {
+        // An object can acquire Manager memory before its first library upload.
+        if explicitlyDeleted && local == nil && remote == nil { return .publish(base: 0) }
         guard let remote else {
             return local == nil ? .unchanged : .publish(base: 0)
         }
+        if explicitlyDeleted && local == nil { return .publish(base: remote) }
         let changed = local != previous?.fingerprint
         if previous?.version == remote {
             return changed ? .publish(base: remote) : .unchanged
@@ -70,6 +73,39 @@ enum SyncedPreference: String, CaseIterable {
         default:
             guard let enabled = Bool(value) else { throw Failure.invalid }
             defaults.set(enabled, forKey: rawValue)
+        }
+    }
+}
+
+// Snapshot tokens prevent a delayed upload from acknowledging a newer deletion.
+struct SyncDeletions {
+    private static let lock = NSLock()
+    private let key: String
+    private let defaults: UserDefaults
+
+    init(owner: String, defaults: UserDefaults = .standard) {
+        key = "venus.pendingDeletions." + owner
+        self.defaults = defaults
+    }
+
+    func pending() -> [String: String] {
+        defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+
+    func add(_ record: String) {
+        Self.lock.withLock {
+            var items = pending()
+            items[record] = UUID().uuidString
+            defaults.set(items, forKey: key)
+        }
+    }
+
+    func acknowledge(_ record: String, token: String) {
+        Self.lock.withLock {
+            var items = pending()
+            guard items[record] == token else { return }
+            items.removeValue(forKey: record)
+            defaults.set(items, forKey: key)
         }
     }
 }

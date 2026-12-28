@@ -306,7 +306,7 @@ struct AliyunSettingsView: View {
             } header: {
                 Text("阿里云百炼 API Key")
             } footer: {
-                Text("请使用百炼北京地域的 API Key。密钥保存在本机钥匙串，供对话、联网搜索和语音转写共用。")
+                Text("请使用百炼北京地域的 API Key。密钥保存在本机钥匙串，供对话和语音转写共用。AI 助手联网搜索由 Venus Remotes 提供。")
             }
             .disabled(testTask != nil)
             .onChange(of: keyInput) { _, _ in keyError = nil; result = nil }
@@ -346,7 +346,7 @@ struct AliyunSettingsView: View {
         .confirmationDialog("移除阿里云 API Key？", isPresented: $removingKey, titleVisibility: .visible) {
             Button("移除", role: .destructive) { updateKey(remove: true) }
         } message: {
-            Text("重新配置前，百炼对话、联网搜索和语音转写将不可用。")
+            Text("重新配置前，百炼对话和语音转写将不可用。")
         }
         .onChange(of: draft) { _, _ in result = nil; error = nil }
         .onChange(of: defaultModel.fingerprint) { _, _ in testTask?.cancel(); result = nil }

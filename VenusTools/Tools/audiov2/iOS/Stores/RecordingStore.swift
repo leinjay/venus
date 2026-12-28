@@ -1248,6 +1248,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             errorMessage = error.localizedDescription
             return
         }
+        RemoteSync.rememberDeletion("audio/" + item.id.uuidString)
         if analysisHistory != archives {
             do { try persistAnalysisHistory() } catch { errorMessage = error.localizedDescription }
         }

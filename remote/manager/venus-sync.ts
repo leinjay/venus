@@ -1,18 +1,68 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 
-const blockSize = 512 * 1024;
 const hash = /^[a-f0-9]{64}$/;
 const uuid = '[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}';
-const record = new RegExp('^(?:(?:task|chat|audio|analysis|meeting)/' + uuid +
-    '|document/' + uuid + '/' + uuid + '|daily/[0-9]{4}-[0-9]{2}-[0-9]{2})$');
-
-const preferences = new Set([
-    'venus.appearance.skin', 'tasks.grid', 'tasks.calendarTimeline', 'tasks.sort', 'tasks.sortExplicit',
-    'recordings.highQuality', 'atlas.navigation.city', 'atlas.navigation.3d', 'atlas.navigation.weatherSkin',
-    'atlas.navigation.festivals',
-].map(key => 'preference/' + key));
+const recordIds: Record<string, string> = {
+    preference: 'preference/{key}',
+    task: 'task/{uuid}', chat: 'chat/{uuid}', daily: 'daily/{yyyy-mm-dd}',
+    audio: 'audio/{uuid}', analysis: 'analysis/{uuid}', meeting: 'meeting/{uuid}',
+    document: 'document/{uuid}/{uuid}',
+};
+export function loadSyncPolicy(path: string) {
+    const source = JSON.parse(readFileSync(path, 'utf8'));
+    const archive = !!source && Object.hasOwn(source,'conversationSync');
+    const policy = archive ? source.conversationSync : source;
+    const types = archive ? {chat:source.scenes?.task?.archive,daily:source.scenes?.daily?.archive} : policy?.recordTypes;
+    const deletion = policy?.deletion;
+    const expected = archive ? ['chat', 'daily'] : ['preference', 'task', 'audio', 'analysis', 'meeting', 'document'];
+    const allowedKeys = types?.preference?.allowedKeys ?? [];
+    if (policy?.version !== 1 || policy.endpoint !== (archive ? '/oauth2/venus-gpt/conversation-sync' : '/oauth2/venus-sync/v1') ||
+        (archive && policy.recordTypes !== undefined) ||
+        policy.transfer?.metadata !== 'json' || policy.transfer?.attachments !== 'sha256-base64-blocks' ||
+        policy.transfer?.blockBytes !== 512 * 1024 || policy.transfer?.conflict !== 'server-version-wins' ||
+        policy.transfer?.businessSchemaOwner !== 'venus-client' ||
+        !types || typeof types !== 'object' || Array.isArray(types) ||
+        !Array.isArray(allowedKeys) || (!archive && !allowedKeys.length) ||
+        allowedKeys.some((key: unknown) => typeof key !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(key)) ||
+        new Set(allowedKeys).size !== allowedKeys.length ||
+        Object.keys(types).length !== expected.length ||
+        expected.some(kind => !Object.hasOwn(types, kind)) ||
+        Object.entries(types).some(([kind, entry]) => {
+            const item = entry as {id?: string; content?: unknown};
+            return recordIds[kind] !== item?.id ||
+                !Array.isArray(item?.content) || !item.content.length ||
+                item.content.some((part: unknown) => {
+                    const value = part as Record<string, unknown>;
+                    return !value || typeof value !== 'object' ||
+                        ['name','path','form','detail'].some(field => typeof value[field] !== 'string' || !value[field]);
+                });
+        }) ||
+        !deletion || !Array.isArray(deletion.permanentMarker) || deletion.permanentMarker.length ||
+        deletion.deletedRecordRetentionDays !== null ||
+        !Array.isArray(deletion.immediateContentDeletionFor) ||
+        (archive ? deletion.immediateContentDeletionFor.length !== 2 ||
+            !['chat', 'daily'].every(kind => deletion.immediateContentDeletionFor.includes(kind)) :
+            deletion.immediateContentDeletionFor.length !== 0) ||
+        !Number.isSafeInteger(deletion.unreferencedBlockRetentionDays) ||
+        deletion.unreferencedBlockRetentionDays < 1 || deletion.unreferencedBlockRetentionDays > 3650 ||
+        !Number.isSafeInteger(deletion.collectionBatchSize) ||
+        deletion.collectionBatchSize < 1 || deletion.collectionBatchSize > 1024) {
+        throw new Error('Invalid Venus sync policy: ' + path);
+    }
+    const ids = Object.keys(types).filter(kind => kind !== 'preference').map(kind => recordIds[kind].replaceAll('{uuid}', uuid)
+        .replace('{yyyy-mm-dd}', '[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        .replace('{key}', '[A-Za-z0-9._-]{1,80}'));
+    return { blockSize: policy.transfer.blockBytes as number,
+        record: new RegExp('^(?:' + ids.join('|') + ')$'),
+        preferences: new Set<string>(allowedKeys.map((key: string) => 'preference/' + key)),
+        immediateContentDeletionFor: new Set<string>(deletion.immediateContentDeletionFor),
+        blockRetentionMs: deletion.unreferencedBlockRetentionDays * 86400000 as number,
+        collectionBatchSize: deletion.collectionBatchSize as number };
+}
 
 class InvalidRequest extends Error {}
 function check(value: unknown): asserts value {
@@ -25,9 +75,12 @@ function validateHashes(value: unknown): asserts value is string[] {
 }
 
 // Every operation, including block lookup, is scoped to the gateway's verified identity.
-export function createVenusSync(path: string) {
+export function createVenusSync(path: string, memory?: {
+    sourceChanged(owner:string, kind:'task'|'audio'|'chat'|'daily', id:string, deleted:boolean|null, chat?:string):void;
+}, policyPath = join(process.cwd(), 'config/nginx-manager/venus-sync.json'), taskExists?: (owner:string,id:string)=>boolean) {
+    const { blockSize, record, preferences, immediateContentDeletionFor, blockRetentionMs, collectionBatchSize } = loadSyncPolicy(policyPath);
     const db = new DatabaseSync(path, { timeout: 3000 });
-    db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;' +
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;' +
         'CREATE TABLE IF NOT EXISTS records (owner TEXT, id TEXT, version INTEGER NOT NULL, parts TEXT NOT NULL, PRIMARY KEY(owner,id));' +
         'CREATE TABLE IF NOT EXISTS blocks (owner TEXT, digest TEXT, bytes BLOB NOT NULL, touched INTEGER, PRIMARY KEY(owner,digest));' +
         'CREATE TABLE IF NOT EXISTS refs (owner TEXT, id TEXT, digest TEXT, PRIMARY KEY(owner,id,digest));' +
@@ -39,21 +92,80 @@ export function createVenusSync(path: string) {
     const lookup = db.prepare('SELECT 1 FROM blocks WHERE owner=? AND digest=?');
     const download = db.prepare('SELECT bytes FROM blocks WHERE owner=? AND digest=?');
     const put = db.prepare('INSERT OR IGNORE INTO blocks VALUES(?,?,?,?)');
+    const markRemoved = db.prepare('UPDATE blocks SET touched=? WHERE owner=? AND digest IN ' +
+        '(SELECT digest FROM refs WHERE owner=? AND id=?)');
+    const eraseRemoved = db.prepare('DELETE FROM blocks WHERE owner=? AND digest IN ' +
+        '(SELECT digest FROM refs WHERE owner=? AND id=?) AND NOT EXISTS ' +
+        '(SELECT 1 FROM refs r WHERE r.owner=blocks.owner AND r.digest=blocks.digest AND r.id<>?)');
     const clear = db.prepare('DELETE FROM refs WHERE owner=? AND id=?');
     const link = db.prepare('INSERT INTO refs VALUES(?,?,?)');
     const collect = db.prepare('DELETE FROM blocks WHERE rowid IN (SELECT b.rowid FROM blocks b WHERE b.touched < ? ' +
-        'AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.owner=b.owner AND r.digest=b.digest) LIMIT 32)');
+        'AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.owner=b.owner AND r.digest=b.digest) LIMIT ' + collectionBatchSize + ')');
     let nextCollection = 0;
 
+    // Keep pending events in the same commit as the sync manifest. The memory
+    // database is separate, so replay them before accepting further sync writes.
+    db.exec('CREATE TABLE IF NOT EXISTS memory_events (seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, deleted INTEGER, chat TEXT)');
+    const enqueue = db.prepare('INSERT INTO memory_events(owner,kind,source,deleted,chat) VALUES(?,?,?,?,?)');
+    const first = db.prepare('SELECT * FROM memory_events ORDER BY seq LIMIT 1');
+    const ack = db.prepare('DELETE FROM memory_events WHERE seq=?');
+    let pending = true;
+    function flush() {
+        if (!memory || !pending) return;
+        for (let row; (row = first.get());) {
+            memory.sourceChanged(String(row.owner),row.kind as 'task'|'audio'|'chat'|'daily',String(row.source),
+                row.deleted===null ? null : !!row.deleted,row.chat ? String(row.chat) : undefined);
+            ack.run(row.seq);
+        }
+        pending = false;
+    }
+    function metadata(owner:string, encoded:string) {
+        const [hashes] = JSON.parse(encoded);
+        if (!hashes) return;
+        const bytes = Buffer.concat(hashes.map((digest:string) => download.get(owner,digest)?.bytes as Uint8Array));
+        try { return JSON.parse(bytes.toString('utf8')); } catch { return; }
+    }
+    const chatKey = new RegExp('^'+uuid+'$');
+    function track(owner:string, key:string, encoded:string, before:string|undefined, reset:boolean) {
+        if (!memory) return;
+        const [type,id] = key.split('/');
+        if (type!=='task' && type!=='audio' && type!=='chat' && type!=='daily') return;
+        let deleted:number|null = encoded==='[]' ? 1 : 0;
+        let chat:string|undefined;
+        let validChat=type!=='chat' || !!deleted;
+        if (type==='task' && !deleted) {
+            const task = metadata(owner,encoded)?.task;
+            if (task?.id!==id) return;
+            deleted = Number(typeof task.deletedAt==='number');
+        }
+        if (type==='chat' || (type==='task' && (deleted || reset))) {
+            // A chat can disappear before its task in an alphabetically sorted sync.
+            const parts = type==='chat' ? (deleted ? before : encoded) : get.get(owner,'chat/'+id)?.parts;
+            if (parts && parts!=='[]') {
+                const value = metadata(owner,String(parts));
+                if (value?.taskID===id && typeof value.id==='string' && chatKey.test(value.id)) {
+                    validChat=value.id===id || !(taskExists?.(owner,value.id) ?? get.get(owner,'task/'+value.id));
+                    if (validChat && value.id!==id) chat=value.id;
+                }
+            }
+            if (!validChat) return;
+        }
+        // Delete and restore may be coalesced into one live task upload while offline.
+        if (reset && deleted===0) enqueue.run(owner,type,id,1,chat??null);
+        enqueue.run(owner,type,id,deleted,chat??null);
+        pending = true;
+    }
+    flush();
+
     function execute(owner: string, data: Record<string, unknown>) {
+        flush();
         check(data && typeof data === 'object');
         const { op, id, digest, bytes, parts, base } = data;
         if (op === 'index') {
             if (Date.now() > nextCollection) {
-                collect.run(Date.now() - 7 * 86400000);
+                collect.run(Date.now() - blockRetentionMs);
                 nextCollection = Date.now() + 60000;
             }
-            // Older clients only understand the original task and audio record types.
             const enabled = data.preferences === true;
             const versions = Object.fromEntries(list.all(owner)
                 .filter(row => enabled || !preferences.has(String(row.id)))
@@ -101,13 +213,19 @@ export function createVenusSync(path: string) {
             const version = Number(row?.version ?? 0);
             if (row?.parts === encoded) return { version }; // retry after a lost reply
             if (base !== version) return { conflict: true, version };
+            for (const value of new Set<string>(parts.flat())) check(lookup.get(owner, value));
+            track(owner,id,encoded,row?.parts as string|undefined,data.resetMemory===true);
+            // Retention starts when the old manifest stops referring to a block.
+            const immediate = encoded === '[]' && immediateContentDeletionFor.has(id.split('/')[0]);
+            if (immediate) eraseRemoved.run(owner, owner, id, id);
+            else markRemoved.run(Date.now(), owner, owner, id);
             clear.run(owner, id);
             for (const value of new Set<string>(parts.flat())) {
-                check(lookup.get(owner, value));
                 link.run(owner, id, value);
             }
             save.run(owner, id, version + 1, encoded);
             db.exec('COMMIT');
+            flush();
             return { version: version + 1 };
         } finally {
             if (db.isTransaction) db.exec('ROLLBACK');
@@ -137,5 +255,110 @@ export function createVenusSync(path: string) {
             throw error;
         }
     }
-    return { handle, close: () => db.close() };
+    // Read only the JSON part of live task records. Never traverse other record
+    // types or attachments, even when a client supplies a malformed manifest.
+    const tasks = db.prepare("SELECT id,version,parts FROM records WHERE owner=? AND id GLOB 'task/*' AND parts!='[]' ORDER BY id");
+    const oneTask = db.prepare("SELECT id,version,parts FROM records WHERE owner=? AND id=? AND parts!='[]'");
+    function* taskRecords(owner: string, taskId?: string) {
+        const rows = taskId ? oneTask.iterate(owner, 'task/' + taskId) : tasks.iterate(owner);
+        for (const row of rows) {
+            const [hashes] = JSON.parse(String(row.parts));
+            const chunks: Uint8Array[] = [];
+            for (const digest of hashes) {
+                const block = download.get(owner, digest);
+                check(block);
+                chunks.push(block.bytes as Uint8Array);
+            }
+            const bytes = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+            yield { id: String(row.id).slice(5), version: Number(row.version), json: new TextDecoder().decode(bytes) };
+        }
+    }
+    function saveTask(owner: string, uuid: string, value: object, base: number) {
+        const id = 'task/' + uuid;
+        check(record.test(id));
+        const previous = get.get(owner, id);
+        if (Number(previous?.version ?? 0) !== base || previous?.parts === '[]') return;
+        const attachments = previous ? JSON.parse(String(previous.parts)).slice(1) : [];
+        const bytes = Buffer.from(JSON.stringify(value));
+        check(bytes.length <= blockSize * 128);
+        const hashes = [];
+        for (let i = 0; i < bytes.length; i += blockSize) {
+            const block = bytes.subarray(i, i + blockSize);
+            const digest = createHash('sha256').update(block).digest('hex');
+            put.run(owner, digest, block, Date.now());
+            hashes.push(digest);
+        }
+        const result = execute(owner, { op: 'put', id, base, parts: [hashes, ...attachments] });
+        if ('version' in result && !result.conflict) return Number(result.version);
+    }
+    function insertTask(owner: string, uuid: string, value: object) {
+        check(saveTask(owner, uuid, value, 0) === 1);
+    }
+    return { handle, taskRecords, insertTask, saveTask,
+        hasTask:(owner:string,id:string)=>!!get.get(owner,'task/'+id), close: () => db.close() };
+}
+
+// Upgrade existing installations before either sync index is served. Copy first,
+// then remove the legacy manifest; rerunning after an interruption is safe.
+export function migrateConversationRecords(syncPath:string, memoryPath:string, memory?:{
+    sourceChanged(owner:string,kind:'chat'|'daily',id:string,deleted:boolean,chat?:string):void;
+}) {
+    const source=new DatabaseSync(syncPath,{timeout:3000});
+    const target=new DatabaseSync(memoryPath,{timeout:3000});
+    try {
+        source.exec('PRAGMA secure_delete=ON');
+        target.exec('PRAGMA secure_delete=ON');
+        const rows=source.prepare("SELECT owner,id,version,parts FROM records WHERE id GLOB 'chat/*' OR id GLOB 'daily/*'");
+        const sourceBlock=source.prepare('SELECT bytes,touched FROM blocks WHERE owner=? AND digest=?');
+        const destination=target.prepare('SELECT version,parts FROM records WHERE owner=? AND id=?');
+        const addRecord=target.prepare('INSERT INTO records(owner,id,version,parts) VALUES(?,?,?,?)');
+        const addBlock=target.prepare('INSERT OR IGNORE INTO blocks(owner,digest,bytes,touched) VALUES(?,?,?,?)');
+        const addRef=target.prepare('INSERT OR IGNORE INTO refs(owner,id,digest) VALUES(?,?,?)');
+        const removeRef=source.prepare('DELETE FROM refs WHERE owner=? AND id=?');
+        const removeRecord=source.prepare('DELETE FROM records WHERE owner=? AND id=?');
+        const removeBlock=source.prepare('DELETE FROM blocks WHERE owner=? AND digest=? AND NOT EXISTS (SELECT 1 FROM refs WHERE owner=? AND digest=?)');
+        for (const row of rows.all()) {
+            const owner=String(row.owner),id=String(row.id);
+            const [kind,sourceId]=id.split('/') as ['chat'|'daily',string];
+            const existing=destination.get(owner,id);
+            const parts=JSON.parse(String(row.parts)) as string[][];
+            if (!existing) {
+                const digests=[...new Set<string>(parts.flat())];
+                target.exec('BEGIN IMMEDIATE');
+                try {
+                    for (const digest of digests) {
+                        const block=sourceBlock.get(owner,digest);
+                        if (!block) throw Error('Missing legacy conversation block');
+                        addBlock.run(owner,digest,block.bytes,block.touched);
+                        addRef.run(owner,id,digest);
+                    }
+                    addRecord.run(owner,id,row.version,row.parts);
+                    target.exec('COMMIT');
+                } catch(error) { target.exec('ROLLBACK'); throw error; }
+            }
+            if (!existing || (Number(existing.version)===Number(row.version) && String(existing.parts)===String(row.parts))) {
+                let chat:string|undefined;
+                let validSource=kind!=='chat' || parts.length===0;
+                if (kind==='chat' && parts.length) {
+                    const bytes=Buffer.concat(parts[0].map(digest=>sourceBlock.get(owner,digest)?.bytes as Uint8Array));
+                    const value=JSON.parse(bytes.toString('utf8'));
+                    if (value?.taskID===sourceId && typeof value.id==='string' &&
+                        new RegExp('^'+uuid+'$').test(value.id)) {
+                        validSource=value.id===sourceId ||
+                            !source.prepare('SELECT 1 FROM records WHERE owner=? AND id=?').get(owner,'task/'+value.id);
+                        if (validSource && value.id!==sourceId) chat=value.id;
+                    }
+                }
+                if (validSource) memory?.sourceChanged(owner,kind,sourceId,parts.length===0,chat);
+            }
+            source.exec('BEGIN IMMEDIATE');
+            try {
+                const hashes=source.prepare('SELECT digest FROM refs WHERE owner=? AND id=?').all(owner,id);
+                removeRef.run(owner,id);
+                removeRecord.run(owner,id);
+                for (const item of hashes) removeBlock.run(owner,item.digest,owner,item.digest);
+                source.exec('COMMIT');
+            } catch(error) { source.exec('ROLLBACK'); throw error; }
+        }
+    } finally { source.close(); target.close(); }
 }

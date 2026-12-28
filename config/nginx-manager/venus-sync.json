@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "endpoint": "/oauth2/venus-sync/v1",
+  "transfer": {
+    "metadata": "json",
+    "attachments": "sha256-base64-blocks",
+    "blockBytes": 524288,
+    "conflict": "server-version-wins",
+    "businessSchemaOwner": "venus-client"
+  },
+  "deletion": {
+    "permanentMarker": [],
+    "deletedRecordRetentionDays": null,
+    "immediateContentDeletionFor": [],
+    "unreferencedBlockRetentionDays": 7,
+    "collectionBatchSize": 32
+  },
+  "excluded": [
+    "临时编辑草稿",
+    "Watch 通信回执",
+    "转写队列",
+    "处理日志",
+    "设备凭据"
+  ],
+  "clientCache": {
+    "perspective": "从受保护的期刊接口按账号缓存列表、已打开的详情和站内封面；不写入 Manager 同步库"
+  },
+  "recordTypes": {
+    "preference": {
+      "id": "preference/{key}",
+      "allowedKeys": [
+        "venus.appearance.skin",
+        "tasks.grid",
+        "tasks.calendarTimeline",
+        "tasks.sort",
+        "tasks.sortExplicit",
+        "recordings.highQuality",
+        "atlas.navigation.city",
+        "atlas.navigation.3d",
+        "atlas.navigation.weatherSkin",
+        "atlas.navigation.festivals"
+      ],
+      "clientShape": {
+        "fields": {
+          "value": "string"
+        },
+        "identity": "record key",
+        "attachments": "none"
+      },
+      "content": [
+        {
+          "name": "已保存的偏好",
+          "path": "value",
+          "form": "JSON string",
+          "detail": "外观、任务排列、录音质量与地图选项；客户端只枚举明确允许的设置"
+        }
+      ]
+    },
+    "task": {
+      "id": "task/{uuid}",
+      "clientShape": {
+        "fields": {
+          "task": "object",
+          "history": "array",
+          "executions": "array"
+        },
+        "identity": "task.id",
+        "attachments": "none"
+      },
+      "content": [
+        {
+          "name": "任务",
+          "path": "task",
+          "form": "JSON object",
+          "detail": "标题、概要、正文、来源、日程、标签、优先级、完成状态和修订号"
+        },
+        {
+          "name": "回收站状态",
+          "path": "task.deletedAt",
+          "form": "Apple-reference date number or null",
+          "detail": "有删除时间表示进入回收站；永久删除使用空清单"
+        },
+        {
+          "name": "历史版本",
+          "path": "history",
+          "form": "JSON array of TaskVersion",
+          "detail": "每版保存时间、来源与当时的任务快照"
+        },
+        {
+          "name": "执行记录",
+          "path": "executions",
+          "form": "JSON array of TaskExecutionRecord",
+          "detail": "完成、重开和改期事件及发生时间"
+        }
+      ]
+    },
+    "audio": {
+      "id": "audio/{uuid}",
+      "clientShape": {
+        "fields": {
+          "id": "string",
+          "title": "string",
+          "createdAt": "number",
+          "audioFileName": "string",
+          "transcript": "string",
+          "supplementalSegments": "array"
+        },
+        "identity": "id",
+        "attachments": "recording-audio"
+      },
+      "content": [
+        {
+          "name": "录音原件",
+          "path": "audioFileName",
+          "form": "WAV or M4A file blocks",
+          "detail": "一个主音频文件，保留录制时间、时长和来源元数据"
+        },
+        {
+          "name": "补录音轨",
+          "path": "supplementalSegments",
+          "form": "JSON array plus audio file blocks",
+          "detail": "每个补录片段记录文件名和转写，文件按数组顺序附后"
+        },
+        {
+          "name": "标题与笔记",
+          "path": "title,note",
+          "form": "JSON strings",
+          "detail": "用户给录音添加的名称和文字笔记"
+        },
+        {
+          "name": "转写",
+          "path": "transcript,transcriptLines",
+          "form": "JSON string and timed line array",
+          "detail": "原文、分行时间轴及可选的说话人版本"
+        },
+        {
+          "name": "说话人",
+          "path": "speakerProfiles,speakerCount",
+          "form": "JSON array and number",
+          "detail": "说话人标记、数量及关联的转写信息"
+        }
+      ]
+    },
+    "analysis": {
+      "id": "analysis/{uuid}",
+      "clientShape": {
+        "fields": {
+          "id": "string",
+          "recordingID": "string",
+          "title": "string",
+          "transcript": "string",
+          "messages": "array"
+        },
+        "identity": "id",
+        "attachments": "none"
+      },
+      "content": [
+        {
+          "name": "分析归档",
+          "path": "messages",
+          "form": "JSON array of RecordingAnalysisMessage",
+          "detail": "录音关联、转写快照和带时间的问答记录"
+        }
+      ]
+    },
+    "meeting": {
+      "id": "meeting/{uuid}",
+      "clientShape": {
+        "fields": {
+          "sourceDigest": "string",
+          "steps": "array",
+          "edges": "array",
+          "suggestions": "array"
+        },
+        "identity": null,
+        "attachments": "none"
+      },
+      "content": [
+        {
+          "name": "会议成果",
+          "path": "steps,edges,suggestions",
+          "form": "JSON arrays",
+          "detail": "依据录音转写生成的要点、关系和行动建议，包含可选时间位置"
+        }
+      ]
+    },
+    "document": {
+      "id": "document/{uuid}/{uuid}",
+      "clientShape": {
+        "fields": {
+          "id": "string",
+          "title": "string",
+          "createdAt": "number",
+          "parts": "array",
+          "fileName": "string"
+        },
+        "identity": "id",
+        "attachments": "document-file"
+      },
+      "content": [
+        {
+          "name": "生成文档",
+          "path": "parts,fileName",
+          "form": "JSON structure plus PDF or DOCX file blocks",
+          "detail": "文档章节结构、文件名、格式和生成时间；第二个 UUID 是文档 ID"
+        }
+      ]
+    }
+  }
+}

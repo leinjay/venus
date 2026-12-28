@@ -2,6 +2,33 @@ import XCTest
 @testable import VenusModelCore
 
 final class GPTModelTests: XCTestCase {
+    func testOnlyBailianAndManagedGPTCanRequestManagerSearch() throws {
+        for model in AliyunModels.models {
+            let config = AliyunModels.configuration(for: model)
+            XCTAssertEqual(try ModelWire.managerSearchModel(config, managerGPT: false), model.code)
+        }
+        XCTAssertEqual(try ModelWire.managerSearchModel(GPTModel.configuration, managerGPT: true), GPTModel.configuration.modelID)
+        var blocked = GPTModel.configuration
+        blocked.modelID = "gpt-6.3-astra"
+        XCTAssertThrowsError(try ModelWire.managerSearchModel(blocked, managerGPT: true))
+        XCTAssertThrowsError(try ModelWire.managerSearchModel(GPTModel.configuration, managerGPT: false))
+        var custom = ModelConfiguration()
+        custom.modelID = "qwen4-max"
+        XCTAssertThrowsError(try ModelWire.managerSearchModel(custom, managerGPT: false))
+    }
+
+    func testManagerWebReplyRequiresBoundedEvidenceAndValidatedLinks() throws {
+        let json = #"{"text":"检索摘要","sources":[{"title":"官方\n文档","url":"https://example.org/a(1)"}]}"#
+        let result = try ModelWebReply.managerReply(Data(json.utf8))
+        XCTAssertEqual(result.citations.first?.title, "官方 文档")
+        XCTAssertTrue(result.appendingSources(to: "答案").contains("[官方 文档](https://example.org/a%281%29)"))
+        for invalid in [#"{"text":"摘要","sources":[]}"#, json.replacingOccurrences(of: "检索摘要", with: " "),
+                        json.replacingOccurrences(of: "https://", with: "file://"),
+                        json.replacingOccurrences(of: "https://", with: "https://user@")] {
+            XCTAssertThrowsError(try ModelWebReply.managerReply(Data(invalid.utf8)))
+        }
+    }
+
     func testManagedCatalogAndBillingErrors() throws {
         for id in ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol",
                    "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"] {

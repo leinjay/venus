@@ -86,7 +86,6 @@ struct TaskEditorView: View {
     @State private var tagValue = ""
     @GestureState private var voicePressed = false
     @State private var voiceMode = false
-    @State private var webSearchEnabled = false
     @State private var voiceHold = TaskVoiceHold()
     @State private var voiceGestureConsumed = false
     @State private var voiceHoldShowsAction = false
@@ -360,7 +359,7 @@ struct TaskEditorView: View {
                         }
                         if draft.messages.isEmpty {
                             ChatIntroduction(title: "从一件想做的事开始") {
-                                Text("说说你想做的事和任务来源，也可以切到属性表单调整。离开后会自动保留草稿。")
+                                Text("说说你想做的事，也可以切到属性表单调整。离开后会自动保留草稿。")
                                     .font(.subheadline).foregroundStyle(AppTheme.secondary)
                             }
                         }
@@ -479,7 +478,7 @@ struct TaskEditorView: View {
     private var composer: some View {
         let hasContent = !draft.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.images.isEmpty
         let canSend = !voiceHold.isActive && (processing || (hasContent && !isRecording && !transcribing))
-        return ChatComposer(purpose: .dialogue, conversation: modelConversation, draftText: $draft.input, online: $webSearchEnabled,
+        return ChatComposer(purpose: .dialogue, conversation: modelConversation, draftText: $draft.input,
                             didImport: { voiceMode = false; voiceReviewOriginal = nil }, onModelChanged: { persistDraft() },
                             generating: processing, canSend: canSend,
                             optionsDisabled: voiceHold.isActive,
@@ -769,10 +768,7 @@ struct TaskEditorView: View {
             }
             Section("任务") {
                 TextField("标题（必填）", text: $draft.task.title, axis: .vertical).taskEditorSwipeExcluded()
-                LabeledContent("来源") {
-                    TextField("必填，例如邮件、周会", text: $draft.task.source)
-                        .multilineTextAlignment(.trailing)
-                }.taskEditorSwipeExcluded()
+                LabeledContent("创建应用", value: draft.base?.source ?? ReminderItem.localSource)
                 TextField("概要", text: $draft.task.summary, axis: .vertical).taskEditorSwipeExcluded()
                 Picker("重要程度", selection: $draft.task.priority) { ForEach(TaskPriority.allCases) { Text($0.title).tag($0) } }.taskEditorSwipeExcluded()
                 Toggle("已完成", isOn: $draft.task.isDone).taskEditorSwipeExcluded()
@@ -854,7 +850,8 @@ struct TaskEditorView: View {
                 if draft.task.prerequisiteIDs.contains(task.id) { draft.task.prerequisiteIDs.removeAll { $0 == task.id } }
                 else {
                     var candidate = draft.task; candidate.prerequisiteIDs.append(task.id)
-                    do { try TaskRules.validate(candidate, among: dependencyCandidates, isDraft: true); draft.task.prerequisiteIDs.append(task.id) } catch { self.error = error.localizedDescription }
+                    if candidate.title.isEmpty { candidate.title = "待补充" }
+                    do { try TaskRules.validate(candidate, among: dependencyCandidates); draft.task.prerequisiteIDs.append(task.id) } catch { self.error = error.localizedDescription }
                 }
             } label: { HStack { Text(task.title); Spacer(); if draft.task.prerequisiteIDs.contains(task.id) { Image(systemName: "checkmark") } } }
         }.navigationTitle("选择前置任务").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showDependencies = false } } } }
@@ -1113,7 +1110,6 @@ struct TaskEditorView: View {
         completedResponseID = nil; appliedFields = []
         let originalDraft = draft
         let conversation = modelConversation
-        let searchWeb = webSearchEnabled && !input.isEmpty
         let token = requestID, base = draft.task, revisions = draft.fieldRevisions, dialogue = draft.messages
         let batch = draft.supportsTaskList ? draft.tasks : nil
         let user = TaskMessage(isUser: true, text: input, state: .complete, images: images.isEmpty ? nil : images)
@@ -1126,7 +1122,8 @@ struct TaskEditorView: View {
             processing = false; assistantID = nil; sentMessage = nil
             return
         }
-        let run = ConversationRun(.dialogue, conversation)
+        // A saved model can be bound to an older chat ID. Task memory follows the business UUID.
+        let run = ConversationRun(.dialogue, conversation, memory: SceneConversation("task", base.id.uuidString))
         agent = run
         analysis = Task {
             do {
@@ -1136,9 +1133,9 @@ struct TaskEditorView: View {
                     if Date().timeIntervalSince(lastProgressSaved) >= 0.5 { lastProgressSaved = Date(); persistDraft() }
                 }
                 try await run.prepare(.taskDraft(batch: batch != nil), question: input,
-                                      history: run.managerGPT ? "" : TaskConversationMemory.context(dialogue),
+                                      history: run.usesMemory ? "" : TaskConversationMemory.context(dialogue),
                                       pageContext: [base.title, base.summary].joined(separator: "\n"),
-                                      workspace: workspace, online: searchWeb, images: imageJPEGs)
+                                      workspace: workspace, online: false, images: imageJPEGs)
                 run.record("读取任务草稿", "本轮有 \(batch?.count ?? 1) 条草稿、\(images.count) 张图片")
                 let message: String
                 if let batch {
@@ -1173,6 +1170,8 @@ struct TaskEditorView: View {
                 } else {
                     run.record("核对任务属性", "已更新 \(appliedFields.count) 项草稿属性，\(conflicts.count) 项冲突", localOnly: true)
                 }
+                try await run.remember(input, message, image: !imageJPEGs.isEmpty)
+                guard token == requestID else { return }
                 completedResponseID = assistant.id
                 if let index = draft.messages.firstIndex(where: { $0.id == assistant.id }) {
                     draft.messages[index].text = run.web?.appendingSources(to: message) ?? message
@@ -1217,7 +1216,6 @@ struct TaskEditorView: View {
             openDraftTask(failure.taskID)
             error = failure.localizedDescription
         } catch {
-            if draft.task.trimmedSource.isEmpty { openDraftTask(draft.task.id) }
             self.error = error.localizedDescription
         }
     }

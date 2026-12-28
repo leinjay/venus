@@ -215,6 +215,7 @@ struct ModelSettingsData: Codable {
     var gptProxy: GPTProxySettings?
     var managedGPT: ManagedGPT?
     var managedDomesticModels: [String]?
+    var managedDomesticOwner: String?
     var managedTranscriptionModels: [String]?
     var aliyunAccount: AliyunModels.Account?
     var aliyunRequestOptions: AliyunRequestOptions?

@@ -7,7 +7,6 @@ struct TaskTodayView: View {
     @State private var now = Date()
     @State private var messages: [TaskMessage] = []
     @State private var input = ""
-    @State private var webSearchEnabled = false
     @State private var generating = false
     @State private var agent: ConversationRun?
     @Environment(\.assistantWorkspace) private var workspace
@@ -23,6 +22,7 @@ struct TaskTodayView: View {
     @State private var conversationWritable = true
     @State private var memoryError: String?
     @State private var lastProgressSaved = Date.distantPast
+    @State private var showingHistory = false
     @FocusState private var focused: Bool
     var onManageModels: (() -> Void)? = nil
     var onOpen: (UUID) -> Void
@@ -41,10 +41,8 @@ struct TaskTodayView: View {
                             Text(overview.headline).font(.subheadline.weight(.medium)).foregroundStyle(AppTheme.pine)
                             if let memoryError { Text(memoryError).font(.caption).foregroundStyle(AppTheme.terracotta) }
                             ForEach(messages) { message in
-                                ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
-                                                trace: message.state == .receiving ? agent?.trace : AssistantTrace.restore(message.analysisData)) {
-                                    EmptyView()
-                                }
+                                DailyMessageRow(message: message,
+                                                trace: message.state == .receiving ? agent?.trace : AssistantTrace.restore(message.analysisData))
                                 .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: message.state)
                                 .id(message.id)
                             }
@@ -100,7 +98,7 @@ struct TaskTodayView: View {
                         }
                     }
                 }
-                ChatComposer(purpose: .summary, conversation: modelConversation, draftText: $input, online: $webSearchEnabled,
+                ChatComposer(purpose: .summary, conversation: modelConversation, draftText: $input,
                              generating: generating, canSend: generating || (input.count <= ChatInput.limit && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
                              optionsDisabled: generating, onSend: {
                     if generating { cancel() } else { generate(question: input) }
@@ -116,8 +114,12 @@ struct TaskTodayView: View {
             .navigationTitle("今日任务概览").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("刷新") { generate() }.disabled(generating) }
+                ToolbarItem(placement: .topBarTrailing) { Button("历史") { showingHistory = true } }
                 ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
             }
+        }
+        .sheet(isPresented: $showingHistory) {
+            DailyConversationHistoryView(store: store, onDelete: deleteConversation)
         }
         .task { restoreConversation(); if messages.isEmpty { generate() } }
         .onChange(of: input) { _, _ in persistConversation() }
@@ -180,6 +182,15 @@ struct TaskTodayView: View {
         } catch { memoryError = "对话暂未保存，请保留此页后重试。" }
     }
 
+    private func deleteConversation(_ day: String) throws {
+        if day == conversationDay { cancel() }
+        try store.deleteDailyConversation(day)
+        if day == conversationDay {
+            messages = []; input = ""; conversationDay = ""; conversationWritable = false
+            failureReason = nil; failedQuestion = nil; memoryError = nil
+        }
+    }
+
     private func generate(question: String = "", appendUserMessage: Bool = true) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard question.count <= ChatInput.limit else { return }
@@ -188,8 +199,7 @@ struct TaskTodayView: View {
         failureReason = nil; failedQuestion = nil
         let snapshot = overview, current = token, revision = store.revision
         let conversation = modelConversation
-        let searchWeb = webSearchEnabled && !question.isEmpty
-        let selectedManagerGPT = ModelRegistry.shared.selected(.summary, conversation: conversation)?.id == GPTModel.id && ModelRegistry.shared.usesManagerGPT
+        let selectedManagerGPT = ModelRegistry.shared.managerAPI != nil
         let context = selectedManagerGPT ? "" : TaskConversationMemory.context(messages)
         if !question.isEmpty && appendUserMessage { messages.append(TaskMessage(isUser: true, text: question, state: .complete)) }
         if !question.isEmpty && input.trimmingCharacters(in: .whitespacesAndNewlines) == question { input = "" }
@@ -201,7 +211,7 @@ struct TaskTodayView: View {
         request = Task {
             do {
                 try await run.prepare(.daily, question: question, history: context, pageContext: snapshot.context,
-                                      workspace: workspace, online: searchWeb)
+                                      workspace: workspace, online: false)
                 run.record("汇总今日任务", "待办 \(snapshot.pending.count) 项，逾期 \(snapshot.overdue.count) 项，已完成 \(snapshot.completed.count) 项")
                 let message = try await run.respond(
                     system: TaskOverviewReply.instructions + "\n前文是今天这段对话的记忆，请承接用户明确说过的偏好与问题；本轮最新任务统计优先于历史回答，不重复执行旧请求。",
@@ -214,12 +224,14 @@ struct TaskTodayView: View {
                     },
                     decode: ModelReplyPreview.finishedSummary(in:)
                 )
+                try await run.remember(question, message)
                 try Task.checkCancellation()
                 guard current == token, revision == store.revision,
                       let index = messages.firstIndex(where: { $0.id == assistant.id }) else { return }
                 let concise = String(message.prefix(1900))
                 messages[index].text = run.web?.appendingSources(to: concise) ?? concise
                 messages[index].state = .complete; generating = false
+                messages[index].date = Date()
                 messages[index].analysisData = run.finish(.complete).archived
                 persistConversation()
             } catch {
@@ -238,6 +250,7 @@ struct TaskTodayView: View {
                 }
                 messages[index].analysisData = run.finish(fallback ? .local : .failed).archived
                 messages[index].state = fallback ? .complete : .failed
+                messages[index].date = Date()
                 generating = false
                 if !question.isEmpty {
                     failedQuestion = question
@@ -245,6 +258,98 @@ struct TaskTodayView: View {
                 }
                 persistConversation()
             }
+        }
+    }
+}
+
+private struct DailyMessageRow: View {
+    let message: TaskMessage
+    let trace: AssistantTrace?
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state, trace: trace) {
+                EmptyView()
+            }
+            if let date = message.date {
+                Text(date, format: .dateTime.year().month().day().hour().minute())
+                    .font(.caption2).foregroundStyle(AppTheme.secondary)
+                    .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+            } else {
+                Text("旧记录未保存时间").font(.caption2).foregroundStyle(AppTheme.secondary)
+                    .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
+            }
+        }
+    }
+}
+
+private struct DailyConversationHistoryView: View {
+    let store: TaskStore
+    let onDelete: (String) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var conversations: [TaskDailyConversation] = []
+    @State private var path: [String] = []
+    @State private var pendingDelete: String?
+    @State private var failure: String?
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                if let failure { Text(failure).foregroundStyle(AppTheme.terracotta) }
+                ForEach(conversations, id: \.day) { conversation in
+                    NavigationLink(value: conversation.day) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(conversation.day).font(.headline)
+                            Text("最后更新：\(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption).foregroundStyle(AppTheme.secondary)
+                        }
+                    }
+                    .swipeActions {
+                        Button("删除", role: .destructive) { pendingDelete = conversation.day }
+                    }
+                }
+            }
+            .overlay {
+                if conversations.isEmpty && failure == nil { ContentUnavailableView("暂无历史对话", systemImage: "clock") }
+            }
+            .navigationTitle("每日对话历史")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
+            .navigationDestination(for: String.self) { day in
+                if let conversation = conversations.first(where: { $0.day == day }) {
+                    ScrollView {
+                        LazyVStack(spacing: 14) {
+                            ForEach(conversation.messages) { message in
+                                DailyMessageRow(message: message, trace: AssistantTrace.restore(message.analysisData))
+                            }
+                        }.padding()
+                    }
+                    .navigationTitle(day)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("删除", role: .destructive) { pendingDelete = day }
+                        }
+                    }
+                }
+            }
+            .confirmationDialog("删除这一天的对话？", isPresented: Binding(
+                get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
+            ), titleVisibility: .visible) {
+                Button("删除对话", role: .destructive) {
+                    guard let day = pendingDelete else { return }
+                    do {
+                        try onDelete(day)
+                        conversations.removeAll { $0.day == day }
+                        path = []
+                    } catch { failure = error.localizedDescription }
+                    pendingDelete = nil
+                }
+            } message: {
+                Text("此对话将从本机删除，并在下次同步时从 Manager 删除。")
+            }
+        }
+        .task {
+            do { conversations = try store.dailyConversations() }
+            catch { failure = "历史对话读取失败：\(error.localizedDescription)" }
         }
     }
 }

@@ -331,10 +331,23 @@ final class AliyunModelsTests: XCTestCase {
         XCTAssertEqual(settings.selection(for: conversation), gpt)
 
         settings.managedDomesticModels = ["custom-domestic-model"]
+        settings.managedDomesticOwner = "U000001"
         let domestic = ConversationModelSelection(AliyunModels.managedID("custom-domestic-model"))
         settings.select(domestic, for: conversation)
         let restored = try JSONDecoder().decode(ModelSettingsData.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(restored.selection(for: conversation), domestic)
+        XCTAssertEqual(restored.managedDomesticOwner, "U000001")
+    }
+
+    func testManagedDomesticTextBuildsKeylessProviderBody() throws {
+        let config = AliyunModels.configuration(for: AliyunModels.defaultModel)
+        let request = try ModelWire.request(config, key: nil, system: "规则", prompt: "问题", managerDomestic: true)
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(request.url?.absoluteString, AliyunModels.defaultBaseURL + "/chat/completions")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, AliyunModels.defaultModel.code)
+        XCTAssertThrowsError(try ModelWire.request(config, key: "private", system: "", prompt: "", managerDomestic: true))
+        XCTAssertThrowsError(try ModelWire.request(GPTModel.configuration, key: nil, system: "", prompt: "", managerDomestic: true))
     }
 
     func testBuiltinKeyRejectsChangedDestinationAndModelBeforeReadingCredential() {

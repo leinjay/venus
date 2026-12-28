@@ -35,15 +35,19 @@ final class AssistantTools {
     private let tasks: TaskStore
     private let recordings: RecordingStore
     private let atlas: AtlasStore
+    private let searchWeb: (String) async throws -> ModelWebReply
+    private(set) var web: ModelWebReply?
     private var taskRefs: [String: ReminderItem] = [:]
     private var audioRefs: [String: UUID] = [:]
     private var places: [String: AtlasPlace] = [:]
     private(set) var links: [AssistantDestination] = []
 
-    init(tasks: TaskStore, recordings: RecordingStore, atlas: AtlasStore) {
+    init(tasks: TaskStore, recordings: RecordingStore, atlas: AtlasStore,
+         searchWeb: @escaping (String) async throws -> ModelWebReply) {
         self.tasks = tasks
         self.recordings = recordings
         self.atlas = atlas
+        self.searchWeb = searchWeb
     }
 
     func confirmation(_ request: AssistantRequest) -> String {
@@ -55,7 +59,7 @@ final class AssistantTools {
             return "范围：\(status) \(filter)\n将匹配数量及前 15 项的标题、概要、时间、状态、优先级、前置任务数和关联地点发给所选模型。"
         case .create:
             let place = places[request["place"]]?.name
-            return [request["title"], "来源：\(request.taskSource)", request.arguments["time"] ?? "不设提醒", place, request.arguments["notes"]]
+            return [request["title"], request.arguments["time"] ?? "不设提醒", place, request.arguments["notes"]]
                 .compactMap { $0 }.joined(separator: "\n")
         case .complete, .reschedule:
             guard let item = taskRefs[request["id"]] else { return "未找到对应的任务，此操作无法执行。" }
@@ -76,6 +80,9 @@ final class AssistantTools {
             return "将四隅中匹配「\(query.isEmpty ? "全部" : query)」的收藏地点、地址和路线摘要发给所选模型。"
         case .search:
             return "向 Apple 地图搜索「\(query)」，将候选地点的名称和地址发给所选模型。"
+        case .memory: return "仅查阅本账号的相关记忆。"
+        case .web:
+            return "通过 Manager 检索公开关键词，并把参考资料交给本轮模型。"
         case .route:
             let start = places[request["from"]]?.name ?? "未知起点"
             let end = places[request["to"]]?.name ?? "未知终点"
@@ -88,12 +95,18 @@ final class AssistantTools {
         try Task.checkCancellation()
         links = []
         switch request.action {
+        case .memory: throw AssistantError.invalidDecision
         case .tasks: return findTasks(request)
         case .create, .complete, .reschedule: return try saveTask(request)
         case .recordings: return findRecordings(request)
         case .transcript: return try readTranscript(request)
         case .record, .stop: return try await capture(request.action)
         case .saved: return savedPlaces(request["query"])
+        case .web:
+            let reply = try await searchWeb(request["query"])
+            try Task.checkCancellation()
+            web = reply
+            return .init(summary: "\(reply.citations.count) 条参考资料", evidence: reply.promptContext)
         case .search:
             let matches = try await AtlasMaps.search(request["query"])
             try Task.checkCancellation()
@@ -145,7 +158,6 @@ final class AssistantTools {
         var draft = TaskDraft()
         if request.action == .create {
             draft.task.title = request["title"]
-            draft.task.source = request.taskSource
             draft.task.body = request["notes"]
             if let key = request.arguments["place"] {
                 guard let place = places[key] else { throw AssistantError.unavailable("关联地点无效，未保存任务。") }

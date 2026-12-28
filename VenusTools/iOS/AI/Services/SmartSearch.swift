@@ -199,6 +199,9 @@ final class SmartSearchConversation: ObservableObject {
     @Published private(set) var agent: ConversationRun?
     @Published private var conversationID: UUID
     private let conversationKey: String
+    private var memory: SceneConversation {
+        SceneConversation(conversationKey.hasSuffix(".tasks") ? "taskSearch" : "recordingSearch", conversationID.uuidString)
+    }
     private var request: Task<Void, Never>?
     private var latestFilters: SmartSearchFilters?
     private var questionInFlight = ""
@@ -226,6 +229,7 @@ final class SmartSearchConversation: ObservableObject {
         messages = []
         input = ""
         latestFilters = nil
+        memory.reset()
         try? ModelRegistry.shared.saveModel(nil, for: modelConversation)
         conversationID = UUID()
         UserDefaults.standard.set(conversationID.uuidString, forKey: conversationKey)
@@ -253,7 +257,7 @@ final class SmartSearchConversation: ObservableObject {
         let retry = messages.count >= 2 && messages.last?.state != .complete && messages[messages.count - 2].text == question
         if retry { messages.removeLast() }
         let prior = retry ? messages.dropLast() : messages[...]
-        let history = zip(prior, prior.dropFirst())
+        let history = ModelRegistry.shared.managerAPI != nil ? "" : zip(prior, prior.dropFirst())
             .filter { $0.0.isUser && !$0.1.isUser && $0.1.state == .complete && !$0.1.searchedWeb }
             .suffix(4).flatMap { [$0.0, $0.1] }
             .map { "\($0.isUser ? "用户" : "查找结果")：\($0.text.prefix(1000))" }.joined(separator: "\n")
@@ -271,7 +275,7 @@ final class SmartSearchConversation: ObservableObject {
         questionInFlight = question
         input = ""
         messages.append(assistant)
-        let run = ConversationRun(.search, modelConversation)
+        let run = ConversationRun(.search, modelConversation, memory: memory)
         agent = run
         request = Task { [weak self] in
             guard let self else { return }
@@ -283,6 +287,8 @@ final class SmartSearchConversation: ObservableObject {
                         prompt: question, structured: false, decode: { $0 })
                     try Task.checkCancellation()
                     guard let index = self.messages.indices.last, self.messages[index].id == assistant.id else { return }
+                    try await run.remember(question, output)
+                    guard self.messages.last?.id == assistant.id else { return }
                     self.messages[index].text = run.web?.appendingSources(to: output) ?? output
                     self.messages[index].trace = run.finish(.complete)
                     self.messages[index].state = .complete
@@ -312,6 +318,8 @@ final class SmartSearchConversation: ObservableObject {
                     self.messages[index].text = "\(count)\n\n\(filters.description(for: scope))"
                     self.messages[index].results = results
                 }
+                try await run.remember(question, self.messages[index].text)
+                guard self.messages.last?.id == assistant.id else { return }
                 self.messages[index].trace = run.finish(.complete)
                 self.messages[index].state = .complete
             } catch {

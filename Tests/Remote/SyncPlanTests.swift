@@ -12,6 +12,34 @@ final class SyncPlanTests: XCTestCase {
         XCTAssertEqual(SyncPlan.decide(previous: old, local: "b", remote: 4), .archiveAndPublish(base: 4))
     }
 
+    func testDeletionQueueUsesAccountRecordAndAcknowledgementToken() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let a = SyncDeletions(owner: "A", defaults: defaults)
+        let b = SyncDeletions(owner: "B", defaults: defaults)
+        a.add("task/1")
+        a.add("audio/1")
+        let token = try XCTUnwrap(a.pending()["task/1"])
+        a.add("task/1")
+        a.acknowledge("task/1", token: token)
+        XCTAssertEqual(a.pending().count, 2)
+        XCTAssertTrue(b.pending().isEmpty)
+        a.acknowledge("task/1", token: try XCTUnwrap(a.pending()["task/1"]))
+        XCTAssertEqual(Array(a.pending().keys), ["audio/1"])
+    }
+
+    func testExplicitDeletionBeforeFirstSync() {
+        XCTAssertEqual(SyncPlan.decide(previous: nil, local: nil, remote: nil), .unchanged)
+        XCTAssertEqual(SyncPlan.decide(previous: nil, local: nil, remote: nil, explicitlyDeleted: true), .publish(base: 0))
+        XCTAssertEqual(SyncPlan.decide(previous: nil, local: "restored", remote: nil, explicitlyDeleted: true), .publish(base: 0))
+        XCTAssertEqual(SyncPlan.decide(previous: nil, local: nil, remote: 2, explicitlyDeleted: true), .publish(base: 2))
+        XCTAssertEqual(SyncPlan.decide(previous: SyncCheckpoint(version: 1, fingerprint: "old"),
+                                       local: nil, remote: 3, explicitlyDeleted: true), .publish(base: 3))
+        let first = SyncCheckpoint(version: 0, fingerprint: nil)
+        XCTAssertEqual(SyncPlan.decide(previous: first, local: nil, remote: nil, explicitlyDeleted: true), .publish(base: 0))
+    }
+
     func testDeletionDoesNotResurrectAfterRetry() {
         let old = SyncCheckpoint(version: 3, fingerprint: "a")
         XCTAssertEqual(SyncPlan.decide(previous: old, local: nil, remote: 3), .publish(base: 3))

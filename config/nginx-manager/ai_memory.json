@@ -1,0 +1,200 @@
+{
+  "desc": "Manager 按登录账号、场景和对象保存 AI 记忆。Venus 按轮次 ID 发送消息列表，每条含角色、正文、毫秒时间和轮内顺序；Manager 不规定各场景的业务内容。已有问答仍可读取，场景摘要从用户消息和助手最终消息提取。",
+  "contextChars": 32000,
+  "sceneSummary": {
+    "desc": "每个对象按所在场景的 turns 轮分批。每满一批时，保留最近 keepRecentBatches 个整批和未满的一批原文，将更早的批次按顺序合并到旧摘要。请求携带上次成功的摘要和其后的原文，超长时按 contextChars 和 compaction 处理。摘要不删除原文，清除场景时一并清除摘要。失败后按 retrySeconds 重试，平时不轮询。 例如 turns 为 80、keepRecentBatches 为 1 时，第 160 轮概括 1～80，第 200 轮仍带 81～200 的原文，第 240 轮把 81～160 合并到旧摘要。",
+    "enabled": true,
+    "source": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "fast": false,
+    "keepRecentBatches": 1,
+    "retrySeconds": 60,
+    "maxInputChars": 96000,
+    "maxChars": 2000,
+    "maxObjectsPerRun": 4
+  },
+  "compaction": {
+    "desc": "场景历史较长时，由当前对话模型决定是否压缩。仅向 Codex 临时线程提供同一场景的较早问答，读出短摘要供本轮使用，原始记录不变。",
+    "enabled": true,
+    "source": "codex",
+    "endpoint": "/responses/compact",
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "decisionChars": 16000,
+    "keepRecentTurns": 4,
+    "maxInputChars": 96000,
+    "summaryChars": 2400,
+    "fast": false
+  },
+  "scenes": {
+    "assistant": {
+      "desc": "首页 AI 助手按对话分别记忆，historyTurns 控制历史列表返回轮数，不限制模型上下文。可只读检索本人其他场景。",
+      "scope": "conversation",
+      "turns": 80,
+      "historyTurns": 24
+    },
+    "task": {
+      "desc": "庶务按任务或草稿 UUID 分开记忆。任务移入回收站或永久删除并同步后，清除该任务记忆。",
+      "scope": "task",
+      "turns": 64,
+      "archive": {
+        "id": "chat/{uuid}",
+        "clientShape": {
+          "fields": {
+            "id": "string",
+            "taskID": "string",
+            "messages": "array",
+            "updatedAt": "number"
+          },
+          "identity": "taskID",
+          "attachments": "message-images"
+        },
+        "content": [
+          {
+            "name": "任务对话",
+            "path": "messages",
+            "form": "JSON array of TaskMessage",
+            "detail": "每条保存角色、文字、消息时间、状态和可选的分析数据"
+          },
+          {
+            "name": "引用图片",
+            "path": "messages[].images[]",
+            "form": "JPEG file blocks",
+            "detail": "按消息中的图片引用顺序保存图片文件"
+          }
+        ]
+      }
+    },
+    "daily": {
+      "desc": "今日总结，按设备本地日历日期分别记忆。",
+      "scope": "date",
+      "turns": 48,
+      "archive": {
+        "id": "daily/{yyyy-mm-dd}",
+        "clientShape": {
+          "fields": {
+            "day": "string",
+            "messages": "array",
+            "input": "string",
+            "updatedAt": "number"
+          },
+          "identity": "day",
+          "attachments": "message-images"
+        },
+        "content": [
+          {
+            "name": "每日对话",
+            "path": "messages",
+            "form": "JSON array of TaskMessage",
+            "detail": "每条保存角色、文字和消息时间；旧记录可能没有消息时间"
+          },
+          {
+            "name": "未发送输入",
+            "path": "input",
+            "form": "JSON string",
+            "detail": "本机编辑中的输入草稿"
+          },
+          {
+            "name": "最后更新时间",
+            "path": "updatedAt",
+            "form": "Apple-reference date number",
+            "detail": "每日对话文件最后保存的时间"
+          },
+          {
+            "name": "引用图片",
+            "path": "messages[].images[]",
+            "form": "JPEG file blocks",
+            "detail": "按消息中的图片引用顺序保存图片文件"
+          }
+        ]
+      }
+    },
+    "taskSearch": {
+      "desc": "庶务智能查找，保留近期查找要求，重置后另起。",
+      "scope": "search",
+      "turns": 16
+    },
+    "recordingSearch": {
+      "desc": "拾音智能查找，与庶务搜索分开，重置后另起。",
+      "scope": "search",
+      "turns": 16
+    },
+    "recording": {
+      "desc": "录音分析按录音 UUID 保存问答，录音删除并同步后清除。",
+      "scope": "recording",
+      "turns": 48
+    },
+    "meeting": {
+      "desc": "会议成果按录音 UUID 独立保存，录音删除并同步后清除。",
+      "scope": "recording",
+      "turns": 32
+    },
+    "document": {
+      "desc": "录音文档按录音 UUID 和选材摘要分别记忆，录音删除并同步后清除全部选材的记忆。",
+      "scope": "recordingSelection",
+      "turns": 32
+    },
+    "atlas": {
+      "desc": "四隅路线规划，重置规划后另起。",
+      "scope": "plan",
+      "turns": 24
+    },
+    "reader": {
+      "desc": "视角阅读助手，按页面和北京时间自然周独立记忆。",
+      "scope": "pageWeek",
+      "turns": 48,
+      "period": "weekly",
+      "timeZone": "Asia/Shanghai"
+    }
+  },
+  "longTerm": {
+    "desc": "只从用户问题归纳稳定习惯和明确偏好。每日增量提取，每周重新概括。",
+    "enabled": true,
+    "intervalHours": 24,
+    "compactDays": 7,
+    "maxChars": 600,
+    "maxItems": 10,
+    "batchSize": 48
+  },
+  "jobs": {
+    "daguRecommendations": {
+      "desc": "定时筛选科技、阅读和英语听力素材，与用户记忆分开保存。",
+      "scope": "purpose",
+      "splitByModel": false,
+      "period": "weekly",
+      "timeZone": "Asia/Shanghai",
+      "historyTurns": 2
+    },
+    "daguTranslation": {
+      "desc": "定时准备英语听力材料的中文译文，与用户记忆分开保存。",
+      "scope": "purpose",
+      "splitByModel": false,
+      "period": "weekly",
+      "timeZone": "Asia/Shanghai",
+      "historyTurns": 2
+    }
+  },
+  "conversationSync": {
+    "version": 1,
+    "endpoint": "/oauth2/venus-gpt/conversation-sync",
+    "transfer": {
+      "metadata": "json",
+      "attachments": "sha256-base64-blocks",
+      "blockBytes": 524288,
+      "conflict": "server-version-wins",
+      "businessSchemaOwner": "venus-client"
+    },
+    "deletion": {
+      "permanentMarker": [],
+      "deletedRecordRetentionDays": null,
+      "immediateContentDeletionFor": [
+        "chat",
+        "daily"
+      ],
+      "unreferencedBlockRetentionDays": 7,
+      "collectionBatchSize": 32
+    },
+    "desc": "远端任务对话与每日对话只保存在 ai_memory 的 SQLite。每条消息保留时间、状态、分析与图片引用；删除立即清除原文和无共享引用的图片块。"
+  }
+}

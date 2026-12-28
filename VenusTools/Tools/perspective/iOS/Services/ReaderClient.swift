@@ -165,26 +165,6 @@ final class ReaderClient {
             try await Task.sleep(for: .seconds(2))
             return try await send(req, retry: false)
         }
-        // Only the manager may request an on-device fallback for these two actions.
-        if code == 424, req.url?.path == "/venus_perspective/assistant",
-           let body = req.httpBody, var input = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-           let action = input["action"] as? String, ["appAsk", "appListen"].contains(action),
-           input["deviceOutput"] == nil, let json = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-           let device = json["device"] as? [String: Any] {
-            let result = try await PerspectiveDomestic.send("assistant", device, api: api, owner: owner)
-            guard let output = try JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any] else { throw ReaderFailure.invalid }
-            if action == "appListen" {
-                let items = output["output"] as? [[String: Any]] ?? []
-                let texts = items.flatMap { $0["content"] as? [[String: Any]] ?? [] }
-                let answer = texts.filter { $0["type"] as? String == "output_text" }.compactMap { $0["text"] as? String }.joined(separator: "\n")
-                guard !answer.isEmpty else { throw ReaderFailure.invalid }
-                return try JSONSerialization.data(withJSONObject: ["answer": answer])
-            }
-            input["deviceOutput"] = output
-            var save = req
-            save.httpBody = try JSONSerialization.data(withJSONObject: input, options: [.sortedKeys])
-            return try await send(save, retry: false)
-        }
         try await check(response, errorData: bytes)
         return bytes
     }
@@ -245,9 +225,7 @@ final class ReaderClient {
 
     func speech(text: String, voice: String, lang: String, book: [String: Any]? = nil, rate: Double = 1) async throws -> Data {
         if voice.hasPrefix("aliyun:") {
-            let reply = try await PerspectiveDomestic.send("speech", ["text": text, "voice": voice, "rate": rate], api: api, owner: owner)
-            guard let bytes = Data(base64Encoded: reply) else { throw ReaderFailure.invalid }
-            return bytes
+            return try await PerspectiveDomestic.speech(text: text, voice: voice, rate: rate, api: api, owner: owner)
         }
         if var book {
             book["voice"] = voice

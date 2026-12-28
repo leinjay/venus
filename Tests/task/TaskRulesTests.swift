@@ -135,12 +135,9 @@ final class TaskRulesTests: XCTestCase {
     }
 
     func testDeepDependencyChainCanBeValidatedAndLaidOutWithACyclicFallback() throws {
-        var firstTask = ReminderItem(title: "第一项", dueAt: .now)
-        firstTask.source = "例会"
-        var tasks = [firstTask]
+        var tasks = [ReminderItem(title: "第一项", dueAt: .now)]
         for index in 1...4_000 {
             var task = ReminderItem(title: "任务 \(index)", dueAt: .now)
-            task.source = "例会"
             task.prerequisiteIDs = [try XCTUnwrap(tasks.last).id]
             tasks.append(task)
         }
@@ -242,52 +239,48 @@ final class TaskRulesTests: XCTestCase {
         let task = try JSONDecoder().decode(ReminderItem.self, from: Data(legacy.utf8))
         XCTAssertEqual(task.id, id); XCTAssertEqual(task.schedule.mode, .instant)
         XCTAssertEqual(task.source, "未记录")
-        XCTAssertNoThrow(try TaskRules.validate(task, among: []))
         XCTAssertTrue(task.isDone); XCTAssertTrue(task.addedAtInferred); XCTAssertNil(task.completedAt)
         XCTAssertEqual(try JSONDecoder().decode(ReminderItem.self, from: JSONEncoder().encode(task)), task)
     }
-    func testTaskSourceRequiredOnSaveButDraftCanBeIncomplete() throws {
+    func testNewTaskAutomaticallyUsesVenusAndSourceIsReadOnly() throws {
         var draft = TaskDraft()
-        draft.task.title = "提交报告"
-        let restored = try JSONDecoder().decode(TaskDraft.self, from: JSONEncoder().encode(draft))
-        XCTAssertTrue(restored.task.source.isEmpty)
-        XCTAssertNoThrow(try TaskRules.validate(restored.task, among: [], isDraft: true))
-        XCTAssertThrowsError(try TaskRules.validate(restored.task, among: [])) { error in
-            XCTAssertEqual(error.localizedDescription, "请填写任务来源")
-        }
-        draft.task.source = "  周会  \n"
-        XCTAssertEqual(draft.task.trimmedSource, "周会")
+        XCTAssertTrue(draft.task.isBlankDraftTask)
+        XCTAssertEqual(draft.task.source, "Venus")
+        XCTAssertNil(TaskField(rawValue: "source"))
+        draft.task.title = "跟进报价"
         XCTAssertNoThrow(try TaskRules.validate(draft.task, among: []))
-        var edited = draft.task
-        edited.source = " \n\t"
-        XCTAssertThrowsError(try TaskRules.validate(edited, among: [], previous: draft.task))
+        draft.task.source = "  \n"
+        XCTAssertThrowsError(try TaskRules.validate(draft.task, among: []))
     }
 
-    func testSourcePersistsAndParticipatesInMergeAndLookup() throws {
-        var base = ReminderItem()
-        base.source = "客户邮件"
-        XCTAssertFalse(base.isBlankDraftTask)
-        base.title = "跟进报价"
-        var draft = base
-        draft.source = "项目周会"
-        var latest = base
-        latest.priority = .high
-        let (merged, conflicts) = TaskRules.merge(base: base, draft: draft, latest: latest)
+    func testCreationAppSurvivesEditingRestoringAndSync() throws {
+        let json = #"{"id":"\#(UUID())","title":"跟进报价","source":" workbuddy "}"#
+        let remote = try JSONDecoder().decode(ReminderItem.self, from: Data(json.utf8))
+        XCTAssertEqual(remote.source, "WorkBuddy")
+        var restored = remote
+        restored.source = "Venus"
+        restored.title = "核对报价"
+        let (merged, conflicts) = TaskRules.merge(base: remote, draft: restored, latest: remote)
         XCTAssertTrue(conflicts.isEmpty)
-        XCTAssertEqual(merged.source, draft.source)
-        XCTAssertEqual(merged.priority, .high)
-        latest.source = "电话"
-        XCTAssertEqual(TaskRules.merge(base: base, draft: draft, latest: latest).1, [.source])
-
+        XCTAssertEqual(merged.source, "WorkBuddy")
+        XCTAssertEqual(merged.title, "核对报价")
         let data = try JSONEncoder().encode(TaskDatabase(tasks: [merged]))
         let saved = try JSONDecoder().decode(TaskDatabase.self, from: data)
-        XCTAssertEqual(saved.tasks.first?.source, "项目周会")
-        let page = try TaskLookup(keyword: "项目周会").run(in: saved.tasks, now: .now)
-        XCTAssertEqual(page.tasks.first?.source, "项目周会")
+        let page = try TaskLookup(keyword: "workbuddy").run(in: saved.tasks, now: .now)
+        XCTAssertEqual(page.tasks.first?.source, "WorkBuddy")
+        XCTAssertEqual(TaskRules.watchSnapshot(saved.tasks, revision: 1).tasks.first?.source, "WorkBuddy")
+    }
+
+    func testLegacyVenusEntryPointsAndOtherClients() throws {
+        for (value, expected) in [("助手", "Venus"), ("四隅", "Venus"), ("会议录音", "Venus"),
+                                  ("  ", "未记录"), ("venus", "Venus"), ("Other App", "Other App")] {
+            let json = #"{"id":"\#(UUID())","title":"任务","source":"\#(value)"}"#
+            XCTAssertEqual(try JSONDecoder().decode(ReminderItem.self, from: Data(json.utf8)).source, expected)
+        }
     }
 
     func testDependencyCycleAndDeletedReferenceRejected() throws {
-        var a = ReminderItem(); a.title = "A"; a.source = "例会"
+        var a = ReminderItem(); a.title = "A"
         var b = ReminderItem(); b.title = "B"; b.prerequisiteIDs = [a.id]
         a.prerequisiteIDs = [b.id]
         XCTAssertThrowsError(try TaskRules.validate(a, among: [a, b]))
@@ -374,7 +367,6 @@ final class TaskRulesTests: XCTestCase {
     }
     func testLegacyOversizeAttributesArePreservedUntilEdited() throws {
         var legacy = ReminderItem(); legacy.title = String(repeating: "旧", count: 110)
-        legacy.source = "未记录"
         var edited = legacy; edited.isDone = true
         XCTAssertNoThrow(try TaskRules.validate(edited, among: [legacy], previous: legacy))
         edited.title += "新"

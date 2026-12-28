@@ -103,6 +103,9 @@ struct MeetingExtraction: Codable, Equatable {
         }
         let draft = Self(sourceDigest: sourceDigest, topic: topic.flatMap { $0.isEmpty ? nil : String($0.prefix(48)) },
                          steps: steps, edges: edges, suggestions: suggestions, savedAt: .now)
+        if suppliedRun == nil {
+            try await run.remember("生成会议成果", String(decoding: try JSONEncoder().encode(draft), as: UTF8.self))
+        }
         let message = reply.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return RecordingGenerationReply(draft: draft, message: message.isEmpty ? "会议成果草稿已生成。" : String(message.prefix(500)))
     }

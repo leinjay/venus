@@ -15,15 +15,24 @@
 | 偏好 | 皮肤、任务清单与日历的时间线开关、任务排序、录音品质、地图的 3D 显示、城市建筑、天气和节日装饰 |
 | 视角 | 使用 SwiftUI 展示网关数据。书架、收藏、反馈和助手沿用服务端账号，英语学习记录按账号保存在本机。最近打开的期刊正文另存为离线副本 |
 
-偏好只同步已明确保存的白名单项，每项独立处理。需要将本仓库更新后的 `remote/manager/venus-sync.ts` 安装到 Manager 并重启服务。旧客户端不会收到偏好，连接旧服务端时仍可正常同步任务和录音。
+偏好只同步已明确保存的白名单项，每项独立处理。普通资料的记录形式、传输和删除规则仍在 `config/nginx-manager/venus-sync.json` 的 `recordTypes`；记忆场景的范围、轮数和摘要规则在 `config/nginx-manager/ai_memory.json` 的 `scenes`。其中 `scenes.task.archive` 和 `scenes.daily.archive` 只描述归入记忆库的任务对话和每日对话，共用传输与删除规则在 `conversationSync`。对话及图片实际保存在 `venus-gpt-conversations.sqlite`。业务 JSON 仍由 Venus 编码和解码。安装迁移使用 `node remote/manager/install-conversation-memory.mjs /data/software/venus-remotes`。
 
 临时编辑草稿、Watch 通信回执、转写队列、处理日志和设备凭据不参与资料同步。
 
 ## 登录自动配置与直连
 
-高德与百炼分别使用部署目录下的 `config/nginx-manager/alimap.json` 和 `config/nginx-manager/alicloud.json` 的 `apiKey`。登录或恢复会话时，手机分别通过 `POST /oauth2/account/atlas-key` 和 `POST /oauth2/account/aliyun-key` 领取加密配置。每个接口只返回对应的密钥。登录期间同步时检查配置，距上次成功满六小时才重新领取，失败后三分钟内不重复请求，旧值仍可用。两项均存入设备钥匙串，退出账号不会清除，禁用账号后要在服务商处轮换密钥才能撤回使用权。所有领取同一把密钥的设备共享服务商额度。
+高德与百炼分别使用部署目录下的 `config/nginx-manager/alimap.json` 和 `config/nginx-manager/alicloud.json` 的 `apiKey`。登录或恢复会话时，手机分别通过 `POST /oauth2/account/atlas-key` 和 `POST /oauth2/account/aliyun-key` 领取加密配置。百炼设备密钥供转写和云朗读等设备直连功能使用；国内文字模型由 Manager 按登录账号代调，不从手机直连。登录期间同步时检查配置，距上次成功满六小时才重新领取，失败后三分钟内不重复请求，旧值仍可用。两项均存入设备钥匙串，退出账号不会清除，禁用账号后要在服务商处轮换密钥才能撤回使用权。所有领取同一把密钥的设备共享服务商额度。
 
-四隅路线和路况直连高德，离线街道包仍由 Venus 托管。百炼请求由手机发送，个人百炼密钥优先。视角的云朗读和精听的百炼备用模型由 iOS 直接调用，密钥保留在本机。阅读助手使用 Remote 登录和 Manager 托管的 GPT 会话。独立浏览器继续使用原有服务端流程。退出后可继续使用本机服务，视角在线账号和托管 GPT 仍需登录。
+四隅路线和路况直连高德，离线街道包仍由 Venus 托管。Remote 下发的百炼文字模型通过 `POST /oauth2/venus-domestic/v1/chat/completions` 或 `/responses` 由 Manager 代调，模型列表、账号、速率和并发都在 Manager 校验；问答仍使用 `ai_memory.json` 的场景记忆接口。转写保持 iOS 直连百炼，不写场景记忆。个人保存的百炼密钥仍用于转写。视角的百炼云朗读由 iOS 直接调用，密钥保留在本机。精听讲解由 Manager 按 `listen` 用途调用 Codex，失败时直接返回错误。阅读助手使用 Remote 登录和 Manager 托管的 GPT 会话。独立浏览器继续使用原有服务端流程。退出后可继续使用本机服务，视角在线账号和托管模型仍需登录。
+
+首页 AI 助手按需搜索。两种请求的 JSON 都仅含 `model` 和 `query`。网关校验 HTTPS、同源 Origin 和登录会话，共用每账号每分钟 12 次的搜索限额。Manager 使用服务端凭据调用百炼 Qwen4-Max，检索超时 20 秒，最多返回 6 个去重来源。`venusDomesticChat` 必须已启用并允许 `qwen4-max`。
+
+- 百炼模型通过 `POST /oauth2/venus-search/v1` 查询，当前模型也必须在 `venusDomesticChat` 允许列表中。
+- 托管 GPT 通过 `POST /oauth2/venus-gpt/v1/web-search` 查询，须匹配 `venusGPTChat` 的 Codex 配置和允许列表，整次请求超时 65 秒。Manager 启动一次性只读会话，保持 `isolatedDynamicTools: true`、空环境及内置搜索禁用，只提供无参数的 `venus_public_search`。工具绑定本轮已校验的关键词及线程、轮次，每轮限一次。该会话不载入对话历史、记忆或图片。Codex 仅返回来源编号，链接取自百炼搜索结果。没有成功检索和有效来源时不生成实时答复。
+
+macOS 增量安装使用 `node remote/manager/install-search.mjs /data/software/venus-remotes`，再从部署目录执行 `bash macos/remote.sh restart manager`。安装程序更新搜索模块、认证入口和 Codex 工具调用处理，保留现有记忆、MCP 与同步实现。可在仓库运行 `node --test remote/manager/venus-search.test.mjs` 验证。
+
+国内文字模型代调的增量安装使用 `node remote/manager/install-domestic.mjs /data/software/venus-remotes`。安装器更新 Manager 模块、认证路由、Nginx 限额和部署目录的 `ai_model.json` 访问策略，不改转写的 `device` 路径。安装后重启 Manager、重载 Nginx。旧版 iPhone 仍会带原有百炼密钥直连；更新后的客户端才会使用 Manager 代调。
 
 在已安装模型配置接口的 Manager 上执行 `node remote/manager/install.mjs D:/software/venus-remotes --direct-only`，再重启 NginxManager。后续更换 JSON 的密钥无需重启。配置文件仅存放于部署目录，不进入仓库和应用包。
 
@@ -31,23 +40,26 @@
 
 登录后自动获取 Manager 配置的 GPT-6、国内对话和语音转文字模型；每六小时刷新。对话选模列表不区分供应商，GPT 排在前面并默认选中。设置首页只保留“添加新模型”。
 
-- 阿里云百炼使用 `config/nginx-manager/alicloud.json` 中的 `apiKey`。所有已登录账号都可通过 `POST /oauth2/account/model-keys` 领取 Manager 允许的对话、转写模型和密钥。Manager 校验登录会话、来源、账号和 CSRF 令牌，使用设备本次请求生成的公钥加密下发配置。Venus 将阿里云密钥写入设备钥匙串，直连百炼完成对话和转写。停用账号无法撤回已下发的密钥，需要撤销时请在百炼轮换。
-- GPT 由 Mac 上的 Manager 通过 Codex 代调，使用 `ai.json` 的 `venusGPTChat` 用途和 `sources.codex` 模型源。手机请求模型配置时发送 `catalog=2`，获取除 GPT-6.2 Astra 以外已开放的 GPT-6 型号。默认使用 GPT-6.2 Sol。普通对话经 `/oauth2/venus-gpt/v1/chat/completions` 或 `/oauth2/venus-gpt/v1/responses` 发送，最多 16 MiB。阅读助手使用 `appLoad`、`appAsk`、`appClear`。两者共用同一账号当周会话，北京时间周一零点开始新会话。模型没有 Mac 文件、命令、MCP 或联网搜索工具。退出登录后需重新登录才能使用代调。
+- 阿里云百炼使用 `config/nginx-manager/alicloud.json` 中的 `apiKey`。所有已登录账号都可通过 `POST /oauth2/account/model-keys` 领取 Manager 允许的文字及转写模型列表和设备直连用密钥。Manager 校验登录会话、来源、账号和 CSRF 令牌，使用设备本次请求生成的公钥加密下发配置。Venus 将设备密钥写入钥匙串，直连百炼转写及云朗读；文字请求由 Manager 使用服务端密钥转发。停用账号无法撤回已下发的设备密钥，需要撤销时请在百炼轮换。
+- GPT 由 Mac 上的 Manager 通过 Codex 代调，使用 `ai_model.json` 的 `venusGPTChat` 用途和 `sources.codex` 模型源。手机请求模型配置时发送 `catalog=2`，获取已开放的 GPT-6 型号，所有 Astra 型号均不开放。默认使用 GPT-6.2 Sol。普通对话经 `/oauth2/venus-gpt/v1/chat/completions` 或 `/oauth2/venus-gpt/v1/responses` 发送，最多 16 MiB。阅读助手使用 `appLoad`、`appAsk`、`appClear`。Manager 按 `ai_memory.json` 将记忆分账号、分场景保存在本地 SQLite。首页 AI 助手按对话隔离，可只读检索本人其他场景的记忆。阅读助手按页面隔离，北京时间周一零点开始新会话。Codex 每次使用临时线程。普通对话没有 Mac 文件、命令、MCP 或内置联网搜索权限。首页公开检索使用上文的独立接口。退出登录后需重新登录才能使用代调。
+- 场景记忆写入使用通用消息列表。Venus 给每轮提供稳定的 `turn` ID，并给每条消息提供 `role`、`text`、毫秒时间 `at` 和轮内 `index`；Manager 不按场景限定消息正文。历史读取保留这些字段，供上下文使用；旧版的问答写入和已存记忆仍可读取。长期偏好与场景摘要继续从用户消息和助手最终消息提取。
 - 选择支持加速的 GPT 后，点击闪电按钮切换标准和加速，推理程度可独立选择。加速默认关闭，开启后可能使用更多额度。普通对话保存当前选择，切换型号后恢复标准速度。阅读助手可在对话设置中切换速度。
 
 ## 一致性与恢复
 
-同步依据本机内容摘要和服务器版本，不依赖手机时钟。每条记录独立提交，音频、图片和文档按 512 KiB 分块。服务端按账号去重，客户端只补传缺失的块。下载时校验块摘要，文件完整后才写入资料库。下载过程中若发现本机内容已变更，会推迟该条记录至下一轮。
+同步依据本机内容摘要和服务器版本，不依赖手机时钟。每条记录独立提交，音频、图片和文档按 512 KiB 分块。服务端按账号去重，客户端只补传缺失的块。对话记录使用 `/oauth2/venus-gpt/conversation-sync`，其余资料使用 `/oauth2/venus-sync/v1`。安装迁移会把旧同步库中的对话正文及图片搬入记忆库。下载时校验块摘要，文件完整后才写入资料库。下载过程中若发现本机内容已变更，会推迟该条记录至下一轮。
 
 离线期间的变更按最终保存结果同步。新建后删除且从未上传的记录不产生远程数据。已同步记录在本机永久删除后，重连时提交删除标记。首次上传前会保存临时检查点，防止上传成功但回执丢失后，离线删除的记录再次出现。
 
-已有检查点的记录在两端都被修改时，先备份服务器版本，再按版本号提交本机修改或删除。如果服务器又有新版本，留到下一轮重新核对。首次同步遇到同名记录时保留本机副本并采用服务器版本。可在「设置 → Venus Remotes → 冲突副本」导出未采用的版本和附件。回收站操作按普通编辑处理。服务器用空清单保留删除版本，未引用的旧块在七天后分批清理。
+已有检查点的记录在两端都被修改时，先备份服务器版本，再按版本号提交本机修改或删除。如果服务器又有新版本，留到下一轮重新核对。用户明确删除的记录优先向当前服务器版本提交删除标记，不会因本机缺少旧检查点而重新下载。首次同步遇到同名记录时保留本机副本并采用服务器版本。可在「设置 → Venus Remotes → 冲突副本」导出未采用的版本和附件。回收站操作按普通编辑处理。服务器用空清单保留删除版本；任务对话和每日对话删除时清除对应的 AI 记忆和不再共享的当前内容块，其他未引用旧块七天后分批清理。
+
+每日对话按日期保存在 Venus 本机，消息携带时间。今日任务概览的「历史」可查看各天对话及每条消息的时间；删除后本机立即移除，离线时保留删除队列，重连后向 Manager 提交空清单。JSON 正文由 Venus 客户端编码和解码，Manager 负责账号隔离、版本比较、摘要分块与删除标记，不重复维护业务字段规则。
 
 ## 部署与验证
 
-Windows 部署目录为 `D:\software\venus-remotes`。现有 Nginx Manager 在 `app/nginx/manager`，认证入口在 `app/nginx/auth/gateway.mjs`。同步路由为 `POST /oauth2/venus-sync/v1`。请求使用现有网关会话、同源 Origin 和 JSON。Manager 校验账号后才读写本机 `data/nginx-manager/venus-sync.sqlite`，首次有效请求时建库。迁移或备份时保留同一份账号库和同步库，采用 SQLite 一致性备份或在服务停止时复制数据库及其 WAL 文件。
+Windows 部署目录为 `D:\software\venus-remotes`。现有 Nginx Manager 在 `app/nginx/manager`，认证入口在 `app/nginx/auth/gateway.mjs`。请求使用现有网关会话、同源 Origin 和 JSON。Manager 校验账号后才读写本机数据库：对话与记忆使用 `data/nginx-manager/venus-gpt-conversations.sqlite`，其余同步记录使用 `data/nginx-manager/venus-sync.sqlite`。备份时同时保留账号库和这两个数据库，采用 SQLite 一致性备份或停服复制数据库及其 WAL 文件。
 
-从 Venus 仓库根目录执行以下命令可验证模块，或将它安装到兼容的 Venus Remotes 目录。安装器会检查插入位置，重复运行不会重复插入。它不重启服务。
+从 Venus 仓库根目录执行以下命令可验证模块，或将它安装到兼容的 Venus Remotes 目录。安装器会检查插入位置，复制同步配置，重复运行不会重复插入。它不重启服务。`--direct-only` 模式只安装直连配置相关模块，不更新同步配置。
 
 ```powershell
 node --test remote/manager/*.test.mjs
@@ -69,6 +81,6 @@ node remote/manager/install.mjs D:\software\venus-remotes
 
 登录后，从「设置 → Venus Remotes → 扫一扫」或「账户设置 → 扫一扫」扫描 Agent 展示的授权二维码。同一台 iPhone 可点链接中的「在此 iPhone 上打开 Venus」，也可以从扫码页面粘贴链接。确认客户端名称与 6 位核对码，选择授权或拒绝。仅接受 Venus 固定域名的配对地址和专用的 App 链接，扫码不会打开其他网址。
 
-「MCP 已授权客户端」展示授权时间、到期时间和撤销入口。授权范围为本账号的庶务任务查询与新增，有效期 90 天。手动生成的网页 Token 单独列出。改密或停用账号会撤销全部授权。
+「MCP 已授权客户端」展示授权时间、到期时间和撤销入口。授权有效期 90 天。可查询本账号所有已同步的非回收站任务、添加任务，并通过“允许修改任务”单独开启修改权限。旧授权默认保留查询与新增权限，开启或关闭修改权限无需重新扫码。手动生成的网页 Token 单独列出。改密或停用账号会撤销全部授权。
 
 Agent 在创建 mcp.json 的设备上按 Manager 的初始化说明启动 venus-pair.mjs。助手仅提交随机密钥的摘要，授权链接有效期 5 分钟。手机通过现有网关会话和 CSRF 校验批准请求，授权后助手把 Bearer 请求头写入 venus-remote 配置项。手机不接收客户端密钥。助手与授权接口由 Venus Remotes 的 Manager 提供，更新部署请保留该版本的任务同步扩展和扫码授权模块。

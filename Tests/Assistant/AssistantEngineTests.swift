@@ -181,6 +181,45 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertTrue(h.prompts.last?.contains("上轮回复") == true)
     }
 
+    @MainActor func testWebSearchIsTerminalAndIsNotReplayedOnAnswerRetry() async throws {
+        let h = Harness([#"{"tool":"web_search","arguments":{"query":"上海 天气"}}"#, write])
+        h.answerFailures = 1
+        _ = try await h.engine.run(question: "上海今天的天气怎么样", history: "历史")
+        XCTAssertEqual(h.operations.map(\.action), [.web])
+        XCTAssertEqual(h.answerCalls, 2)
+        XCTAssertEqual(h.responses, [write])
+        XCTAssertTrue(h.prompts.last?.contains("web_search 的真实结果") == true)
+        for scope in [AssistantScope.taskDraft(batch: false), .daily, .recording, .document, .meeting, .atlas, .lookup] {
+            XCTAssertFalse(scope.tools.contains(.web))
+        }
+        var trace = AssistantTrace(model: "model")
+        trace.move(to: .working, activity: AssistantAction.web.title)
+        XCTAssertTrue(trace.summary(at: .now).hasPrefix("正在联网搜索"))
+    }
+
+    @MainActor func testFailedSearchDoesNotGenerateAnUnverifiedAnswer() async {
+        let h = Harness([#"{"tool":"web_search","arguments":{"query":"天气"}}"#, finish])
+        h.failTools = true
+        do {
+            _ = try await h.run()
+            XCTFail("Search failed")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "没有有效的转写")
+            XCTAssertEqual(h.answerCalls, 0)
+            XCTAssertEqual(h.operations.count, 1)
+            XCTAssertEqual(h.responses, [finish])
+        }
+    }
+
+    func testSearchTermsOnlyComeFromCurrentPublicQuestion() throws {
+        XCTAssertEqual(try AssistantWebQuery.keywords(" 上海  天气 ", question: "查询上海最新天气"), "上海 天气")
+        for word in ["138 1234 5678", "api-key 123", "https://example.com", "姓名@example.com", "sk-test", "我的任务", " "] {
+            XCTAssertThrowsError(try AssistantWebQuery.keywords(word, question: "请联网查 \(word)"))
+        }
+        XCTAssertThrowsError(try AssistantWebQuery.keywords("项目代号", question: "查今天的天气"))
+        XCTAssertThrowsError(try AssistantWebQuery.keywords("天气", question: "不要联网查天气"))
+    }
+
     @MainActor func testRejectStopsFurtherActions() async throws {
         let h = Harness([write, #"{"tool":"start_recording"}"#])
         h.permits = false
@@ -257,10 +296,8 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertTrue(h.prompts.last?.contains("plan_route 的真实结果") == true)
     }
 
-    func testTaskSourceUsesExplicitValueOrAssistantDefault() throws {
-        XCTAssertEqual(try AssistantRequest(.create, ["title": "提交"]).taskSource, "助手")
-        XCTAssertEqual(try AssistantRequest(.create, ["title": "提交", "source": " 周会 "]).taskSource, "周会")
-        XCTAssertThrowsError(try AssistantRequest(.create, ["title": "提交", "source": "  "]))
+    func testAssistantCannotSetCreationSource() {
+        XCTAssertThrowsError(try AssistantRequest(.create, ["title": "提交", "source": "WorkBuddy"]))
     }
 
     func testValidationAndHiddenReasoning() throws {

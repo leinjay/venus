@@ -53,6 +53,8 @@ struct MCPAccessView: View {
     @State private var preview: MCPAccessReply?
     @State private var grants: [MCPGrant]?
     @State private var revoke: MCPGrant?
+    @State private var editing: MCPGrant?
+    @State private var allowEdit = true
     @State private var message = ""
     @State private var busy = false
 
@@ -88,11 +90,12 @@ struct MCPAccessView: View {
                         Section {
                             Label("查询任务，包括已完成任务和正文", systemImage: "magnifyingglass")
                             Label("添加任务，包括设置提醒", systemImage: "plus.circle")
+                            Toggle("允许修改已有任务，包括完成状态", isOn: $allowEdit)
                             Text("授权有效期 90 天，可随时撤销。仅在你发起了本次连接，且核对码和 Agent 显示的一致时授权。")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         Section {
-                            Button("授权") { Task { await perform("approve", id: link.id) } }.bold()
+                            Button("授权") { Task { await perform(allowEdit ? "approveEdit" : "approve", id: link.id) } }.bold()
                             Button("拒绝", role: .destructive) { Task { await perform("deny", id: link.id) } }
                         }
                     } else if !busy {
@@ -106,10 +109,13 @@ struct MCPAccessView: View {
                             ForEach(grants) { grant in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(grant.name).font(.headline)
-                                    Text("可查询和添加庶务任务")
+                                    Text(grant.canEdit == true ? "可查询、添加和修改庶务任务" : "可查询和添加庶务任务")
                                     Text("授权于 " + grant.created.formatted(date: .abbreviated, time: .standard))
                                     Text("有效至 " + grant.expires.formatted(date: .abbreviated, time: .shortened))
-                                    Button("撤销授权", role: .destructive) { revoke = grant }.buttonStyle(.borderless)
+                                    HStack(spacing: 20) {
+                                        Button(grant.canEdit == true ? "关闭修改权限" : "允许修改任务") { editing = grant }
+                                        Button("撤销授权", role: .destructive) { revoke = grant }
+                                    }.buttonStyle(.borderless)
                                 }.font(.subheadline)
                             }
                         }
@@ -121,6 +127,14 @@ struct MCPAccessView: View {
             .navigationTitle(scanning ? "扫一扫" : link == nil ? "MCP 授权" : "连接 Venus 庶务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() }.disabled(busy) }
+            .confirmationDialog(editing?.canEdit == true ? "关闭后仍可查询和添加任务。" : "允许此客户端修改已有任务，包括正文、提醒和完成状态？", isPresented: Binding(
+                get: { editing != nil }, set: { if !$0 { editing = nil } }
+            ), titleVisibility: .visible, presenting: editing) { grant in
+                Button(grant.canEdit == true ? "关闭修改权限" : "允许修改任务") {
+                    Task { await perform(grant.canEdit == true ? "disableEdit" : "enableEdit", id: grant.id) }
+                }
+                Button("取消", role: .cancel) {}
+            }
             .confirmationDialog("撤销后，该客户端将不能再访问任务。", isPresented: Binding(
                 get: { revoke != nil }, set: { if !$0 { revoke = nil } }
             ), titleVisibility: .visible, presenting: revoke) { grant in
@@ -173,8 +187,10 @@ struct MCPAccessView: View {
             grants = reply.grants
             preview = nil
             link = nil
-            if action == "approve" { message = "已授权。请返回 Agent，等待客户端完成连接。" }
+            if action == "approve" || action == "approveEdit" { message = "已授权。请返回 Agent，等待客户端完成连接。" }
             if action == "deny" { message = "已拒绝连接。" }
+            if action == "enableEdit" { message = "已允许此客户端修改任务。" }
+            if action == "disableEdit" { message = "已关闭此客户端的修改权限。" }
             if action == "revoke" { message = "已撤销授权。" }
         } catch RemoteFailure.changed {
             preview = nil

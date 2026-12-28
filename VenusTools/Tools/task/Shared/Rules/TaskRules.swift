@@ -220,10 +220,10 @@ enum TaskRules {
         return result
     }
 
-    static func validate(_ task: ReminderItem, among tasks: [ReminderItem], previous: ReminderItem? = nil, isDraft: Bool = false) throws {
+    static func validate(_ task: ReminderItem, among tasks: [ReminderItem], previous: ReminderItem? = nil) throws {
         let title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard previous?.title == task.title || ((isDraft || !title.isEmpty) && title.count <= 100) else { throw TaskFailure("标题需要 1～100 个字符") }
-        guard isDraft || !task.trimmedSource.isEmpty else { throw TaskFailure("请填写任务来源") }
+        guard previous?.title == task.title || (!title.isEmpty && title.count <= 100) else { throw TaskFailure("标题需要 1～100 个字符") }
+        guard !task.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TaskFailure("缺少任务创建应用") }
         guard previous?.summary == task.summary || task.summary.count <= 300 else { throw TaskFailure("概要最多 300 个字符") }
         guard previous?.body == task.body || task.body.count <= 20_000 else { throw TaskFailure("具体内容最多 20,000 个字符") }
         guard task.tags.count <= 20, task.tags.allSatisfy({ (1...20).contains($0.key.count) && (1...50).contains($0.value.count) }) else {

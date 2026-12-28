@@ -49,24 +49,30 @@ struct ChatMarkdownDocument {
     let text: AttributedString
     var plainText: String { String(text.characters) }
 
+    struct Source: Equatable {
+        let title: String
+        let url: URL
+    }
+
     /// ModelWebReply appends this numbered list to saved messages. Keep the original
     /// text intact and split only a complete list from a confirmed search.
-    static func splitSources(_ text: String, searched: Bool) -> (body: String, sources: [String]) {
+    static func splitSources(_ text: String, searched: Bool) -> (body: String, sources: [Source]) {
         guard searched, let marker = text.range(of: "\n\n**网页来源**\n\n", options: .backwards) else {
             return (text, [])
         }
         let lines = text[marker.upperBound...].split(separator: "\n")
         guard (1...6).contains(lines.count) else { return (text, []) }
-        var sources: [String] = []
+        var sources: [Source] = []
         for (index, line) in lines.enumerated() {
             let prefix = "\(index + 1). ["
             guard line.hasPrefix(prefix), line.hasSuffix(")"), let split = line.range(of: "]("),
                   let url = URL(string: String(line[split.upperBound...].dropLast())),
-                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+                  url.host?.isEmpty == false, url.user == nil, url.password == nil else {
                 return (text, [])
             }
             let title = line[..<split.lowerBound].dropFirst(prefix.count)
-            sources.append("[\(index + 1)] \(title)\n\(url.absoluteString)")
+            sources.append(Source(title: "[\(index + 1)] \(title)", url: url))
         }
         return (String(text[..<marker.lowerBound]), sources)
     }

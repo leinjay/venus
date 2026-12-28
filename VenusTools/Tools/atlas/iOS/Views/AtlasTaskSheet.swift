@@ -102,7 +102,6 @@ struct AtlasTaskSheet: View {
             draft.task = existing
         } else {
             draft.task.title = taskTitle
-            draft.task.source = "四隅"
             draft.task.summary = target.route.map { route in
                 String(route.stops.map(\.name).joined(separator: " → ").prefix(300))
             } ?? String("到访\(target.place.name)".prefix(300))

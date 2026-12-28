@@ -137,6 +137,27 @@ struct RemoteAPI {
         return try AES.GCM.open(AES.GCM.SealedBox(combined: envelope.box), using: key, authenticating: info)
     }
 
+    func webSearch(keywords: String, model: String, managerGPT: Bool) async throws -> ModelWebReply {
+        var req = request(managerGPT ? "oauth2/venus-gpt/v1/web-search" : "oauth2/venus-search/v1")
+        if managerGPT { req.timeoutInterval = 75 }
+        req.httpMethod = "POST"
+        req.setValue(Self.origin, forHTTPHeaderField: "Origin")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(["model": model, "query": keywords])
+        do {
+            let data = try await send(req, canRetry: false)
+            try Task.checkCancellation()
+            return try ModelWebReply.managerReply(data)
+        } catch RemoteFailure.expired {
+            throw ModelFailure("联网搜索登录已过期，请重新登录 Venus Remotes。")
+        } catch let error as ModelFailure {
+            throw error
+        } catch {
+            try Task.checkCancellation()
+            throw ModelFailure("Manager 联网搜索暂不可用，无法核实最新信息，请稍后重试。")
+        }
+    }
+
     func gptRequest(_ original: URLRequest) throws -> URLRequest {
         guard let path = ["chat/completions", "responses"].first(where: {
             original.url?.absoluteString == GPTModel.baseURL + "/" + $0
@@ -145,6 +166,22 @@ struct RemoteAPI {
             throw ModelFailure("GPT 请求超过 16 MB，请减少图片或缩短内容")
         }
         var req = request("oauth2/venus-gpt/v1/" + path)
+        req.httpMethod = "POST"
+        req.setValue(Self.origin, forHTTPHeaderField: "Origin")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = original.timeoutInterval
+        req.httpBody = body
+        return req
+    }
+
+    func domesticRequest(_ original: URLRequest) throws -> URLRequest {
+        guard let path = ["chat/completions", "responses"].first(where: {
+            original.url?.absoluteString == AliyunModels.defaultBaseURL + "/" + $0
+        }) else { throw ModelFailure("不支持的国内模型接口") }
+        guard let body = original.httpBody, body.count <= 16 * 1024 * 1024 else {
+            throw ModelFailure("国内模型请求超过 16 MB，请减少图片或缩短内容")
+        }
+        var req = request("oauth2/venus-domestic/v1/" + path)
         req.httpMethod = "POST"
         req.setValue(Self.origin, forHTTPHeaderField: "Origin")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -170,6 +207,7 @@ struct RemoteAPI {
         var bytes: Data?
         var accountId: String?
         var preferences: Bool?
+        var resetMemory: Bool?
     }
 
     struct Response: Decodable {
@@ -182,8 +220,8 @@ struct RemoteAPI {
         let bytes: Data?
     }
 
-    func perform(_ command: Command, owner: String) async throws -> Response {
-        var req = request("oauth2/venus-sync/v1")
+    func perform(_ command: Command, owner: String, conversation: Bool = false) async throws -> Response {
+        var req = request(conversation ? "oauth2/venus-gpt/conversation-sync" : "oauth2/venus-sync/v1")
         req.httpMethod = "POST"
         req.setValue(Self.origin, forHTTPHeaderField: "Origin")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -210,18 +248,20 @@ extension Data {
 struct RemoteTransfer {
     let api: RemoteAPI
     let owner: String
+    let conversation: Bool
     private let blockSize = 512 * 1024
 
-    init(api: RemoteAPI, owner: String) {
+    init(api: RemoteAPI, owner: String, conversation: Bool = false) {
         self.api = api
         self.owner = owner
+        self.conversation = conversation
     }
 
     func call(_ command: RemoteAPI.Command) async throws -> RemoteAPI.Response {
-        try await api.perform(command, owner: owner)
+        try await api.perform(command, owner: owner, conversation: conversation)
     }
 
-    func publish(_ local: RemoteRecord?, key: String, base: Int) async throws -> Int {
+    func publish(_ local: RemoteRecord?, key: String, base: Int, resetMemory: Bool = false) async throws -> Int {
         var parts: [[String]] = []
         if let local {
             parts.append(try await upload(data: local.data, file: nil))
@@ -229,7 +269,7 @@ struct RemoteTransfer {
                 parts.append(try await upload(data: nil, file: file))
             }
         }
-        let result = try await call(.init(op: "put", id: key, base: base, parts: parts))
+        let result = try await call(.init(op: "put", id: key, base: base, parts: parts, resetMemory: resetMemory ? true : nil))
         guard result.conflict != true else { throw RemoteFailure.changed }
         guard let version = result.version else { throw RemoteFailure.invalid }
         return version
@@ -317,6 +357,76 @@ struct RemoteTransfer {
             try Task.checkCancellation()
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.moveItem(at: partial, to: target)
+        }
+    }
+}
+
+struct MemoryMessage: Codable {
+    let role: String
+    let text: String
+    let at: Int64
+    let index: Int
+}
+
+struct MemoryReply: Decodable {
+    struct Review: Decodable {
+        let revision: String
+        let instructions: String
+        let prompt: String
+    }
+    var review: Review?
+    var compacted: Bool?
+    struct Chat: Decodable, Identifiable {
+        let id: String
+        let title: String
+        let touched: Double
+        var label: String { title.isEmpty ? "新对话" : title }
+    }
+    struct Turn: Decodable {
+        let question: String
+        let answer: String
+        let image: Bool
+        let turn: String?
+        let created: Double?
+        let messages: [MemoryMessage]?
+    }
+    struct Match: Decodable {
+        let scene: String
+        let question: String
+        let answer: String
+        let created: Double
+    }
+    var id: String?
+    var context: String?
+    var turns: [Turn]?
+    var chats: [Chat]?
+    var preferences: String?
+    var matches: [Match]?
+}
+
+extension RemoteAPI {
+    func memory(_ action: String, _ fields: [String: String] = [:], image: Bool = false,
+                messages: [MemoryMessage]? = nil) async throws -> MemoryReply {
+        var req = request("oauth2/venus-gpt/memory")
+        if action == "compact" { req.timeoutInterval = 75 }
+        req.httpMethod = "POST"
+        req.setValue(Self.origin, forHTTPHeaderField: "Origin")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = fields
+        body["action"] = action
+        if image { body["image"] = true }
+        if let messages {
+            body["messages"] = messages.map { ["role": $0.role, "text": $0.text,
+                                             "at": $0.at, "index": $0.index] as [String: Any] }
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        do {
+            let data = try await send(req)
+            try Task.checkCancellation()
+            return try JSONDecoder().decode(MemoryReply.self, from: data)
+        } catch {
+            try Task.checkCancellation()
+            throw ModelFailure("无法同步 Manager 记忆，请检查登录和网络后重试。")
         }
     }
 }

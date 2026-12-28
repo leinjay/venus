@@ -42,11 +42,9 @@
 - Open-Meteo 默认提供所选地点的天气、四日预报、地面及海平面气压和地形海拔。接口不可用时改用挪威气象研究所提供的天气、四日最高和最低温度、海平面气压和地形海拔。界面标明实际来源、时间基准和可用指标，请求使用所选点的经纬度。Open-Meteo 免费接口用于非商业使用。 [Open-Meteo 预报接口](https://open-meteo.com/en/docs) [挪威气象研究所预报接口](https://docs.api.met.no/doc/locationforecast/HowTO)
 - 天气云图通过 NASA GIBS 瓦片叠加在 Apple 地图上。Himawari 与 GOES 覆盖区使用最新可取到的影像，其他地区使用 NOAA-20 日合成图。图层展示实际观测日期或时间。 [NASA GIBS 接口](https://nasa-gibs.github.io/gibs-api-docs/access-basics/) [Himawari 红外产品](https://worldview.earthdata.nasa.gov/?l=Himawari_AHI_Band13_Clean_Infrared)
 
-## AI 联网
+## 地点搜索
 
-四隅地图助手、任务对话、今日总结、录音分析、录音成果生成和智能查找都有默认关闭的联网开关。选择支持原生联网的百炼模型且百炼检索可用时，优先由当前模型检索。其他情况优先使用已配置的 Tavily，其次使用可联网的 GPT。网页检索服务接收本轮搜索文字，当前对话模型根据网页摘要和来源回答。 [百炼联网搜索](https://help.aliyun.com/zh/model-studio/web-search) [Tavily 检索接口](https://docs.tavily.com/documentation/api-reference/endpoint/search) [OpenAI 联网搜索](https://developers.openai.com/api/docs/guides/tools-web-search)
-
-四隅的地点搜索使用 Apple 地图。智能查找的默认模式会查询设备内的任务和录音，开启联网时查网页。
+四隅的地点搜索使用 Apple 地图。地图助手保留位置选项和路线规划，对话中不提供网页搜索开关。
 
 ### 城市 3D 与模拟驾驶
 

@@ -52,4 +52,18 @@ struct TaskDailyConversationArchive {
         #endif
         try JSONEncoder().encode(snapshot).write(to: url, options: options)
     }
+    func list() throws -> [TaskDailyConversation] {
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let days = files.compactMap { url -> String? in
+            let name = url.lastPathComponent
+            guard name.hasPrefix("daily-conversation-"), name.hasSuffix(".json") else { return nil }
+            let day = String(name.dropFirst("daily-conversation-".count).dropLast(5))
+            return day.range(of: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", options: .regularExpression) == nil ? nil : day
+        }
+        return try days.compactMap { try load($0) }.sorted { $0.day > $1.day }
+    }
+    func remove(_ day: String) throws {
+        let url = try file(day)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
 }

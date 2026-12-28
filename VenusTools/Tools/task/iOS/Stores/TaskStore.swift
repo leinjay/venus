@@ -82,7 +82,10 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
                 try clean.advanceRevision()
             }
             try write(clean); database = clean
-            for id in expiredIDs { try? removeConversation(id) }
+            for id in expiredIDs {
+                RemoteSync.rememberDeletion("task/" + id.uuidString)
+                do { try removeConversation(id); RemoteSync.rememberDeletion("chat/" + id.uuidString) } catch {}
+            }
             clearExpiredDrafts()
         } catch {
             writable = false
@@ -167,7 +170,8 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         } else if next.tasks.contains(where: { $0.id == task.id }) { throw TaskFailure("任务已保存，请重新打开") }
         task.displayID = old?.displayID
         task.title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        task.source = task.trimmedSource
+        // New drafts (including drafts from older versions) always originate in this app.
+        task.source = old?.source ?? ReminderItem.localSource
         task.tags = TaskRules.normalizedTags(task.tags)
         try TaskRules.validate(task, among: candidates, previous: old)
         let completesCycle = task.isDone && old?.isDone != true && task.schedule.recurrence != .once
@@ -224,7 +228,9 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
             }
             // Deleted tasks never reconnect their former prerequisites on restore.
             if let index = next.tasks.firstIndex(where: { $0.id == task.id }) { next.tasks[index].prerequisiteIDs = [] }
-            try commit(next); try? discardDraft(task.id.uuidString)
+            try commit(next)
+            RemoteSync.rememberDeletion("task/" + task.id.uuidString)
+            try? discardDraft(task.id.uuidString)
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -245,7 +251,10 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
             try next.advanceRevision()
             next.tasks.removeAll { $0.id == task.id }; next.history.removeValue(forKey: task.id.uuidString)
             next.executionHistory.removeValue(forKey: task.id.uuidString)
-            try commit(next); try? discardDraft(task.id.uuidString); try? removeConversation(task.id)
+            try commit(next)
+            RemoteSync.rememberDeletion("task/" + task.id.uuidString)
+            try? discardDraft(task.id.uuidString)
+            do { try removeConversation(task.id); RemoteSync.rememberDeletion("chat/" + task.id.uuidString) } catch {}
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -284,6 +293,15 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
     }
     func saveDailyConversation(_ value: TaskDailyConversation) throws {
         try TaskDailyConversationArchive(directory: directory).save(value)
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
+    }
+    func dailyConversations() throws -> [TaskDailyConversation] {
+        try TaskDailyConversationArchive(directory: directory).list()
+    }
+    func deleteDailyConversation(_ day: String) throws {
+        try TaskDailyConversationArchive(directory: directory).remove(day)
+        RemoteSync.rememberDeletion("daily/" + day)
+        clearExpiredDrafts()
         NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
     private func saveConversation(_ draft: TaskDraft, for taskID: UUID) throws {

@@ -19,6 +19,7 @@ struct MCPLink: Identifiable, Equatable {
 struct MCPGrant: Decodable, Identifiable {
     let id: String
     let name: String
+    let canEdit: Bool?
     let created: Date
     let expires: Date
 }
