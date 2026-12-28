@@ -229,6 +229,12 @@ enum ModelWire {
             case 401, 403: throw ModelFailure("鉴权失败（\(status)），请检查密钥和模型权限")
             case 402: throw ModelFailure("服务余额不足（402），请检查服务商账户")
             case 429:
+                if code == "gpt_balance_exhausted" {
+                    throw ModelFailure("Manager 的 OpenAI API 余额已用完，请切换到国内模型或联系管理员充值。", retryable: false)
+                }
+                if code == "gpt_quota_exceeded" {
+                    throw ModelFailure("Manager 的 OpenAI API 额度不足，请切换到国内模型或联系管理员检查额度。", retryable: false)
+                }
                 if code.contains("quota") || code.contains("balance") { throw ModelFailure("服务额度或余额不足（429），请检查服务商账户") }
                 throw ModelFailure("服务限流（429），请稍后重试并检查额度")
             case 404: throw ModelFailure("模型或接口不存在（404），请检查模型 ID 和 API 根路径")

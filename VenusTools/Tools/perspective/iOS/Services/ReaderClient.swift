@@ -112,7 +112,11 @@ final class ReaderClient {
         var request = api.request("venus_perspective")
         request.url = url
         request.timeoutInterval = route == "assistant" ? 315 : (route.hasPrefix("books/") ? 600 : 65)
-        if let body {
+        if var body {
+            if route == "assistant", let action = body["action"] as? String {
+                if action == "load" { body["action"] = "appLoad" }
+                if action == "clear" { body["action"] = "appClear" }
+            }
             request.httpMethod = "POST"
             request.setValue(RemoteAPI.origin, forHTTPHeaderField: "Origin")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

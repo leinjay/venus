@@ -70,6 +70,19 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertEqual(Set(h.prompts.suffix(5)).count, 1)
     }
 
+    @MainActor func testPermanentFailureStopsAfterFirstAttempt() async {
+        let retry = AssistantRetry(shouldRetry: { _ in false }, sleep: { _ in XCTFail("unexpected retry") })
+        var attempts = 0
+        do {
+            try await retry.run { _ -> Void in
+                attempts += 1
+                throw URLError(.userAuthenticationRequired)
+            }
+            XCTFail("expected error")
+        } catch { XCTAssertEqual((error as? URLError)?.code, .userAuthenticationRequired) }
+        XCTAssertEqual(attempts, 1)
+    }
+
     @MainActor func testFifthFailureReportsLastErrorAndStops() async {
         let h = Harness([finish])
         h.answerFailures = 6

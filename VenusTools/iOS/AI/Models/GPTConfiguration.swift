@@ -24,6 +24,11 @@ enum GPTModel {
         available.contains(testModelID) ? testModelID : available.first
     }
 
+    static func permitsManagedModel(_ id: String) -> Bool {
+        id.range(of: #"\Agpt-6(?:[.-][a-zA-Z0-9._:-]+)?\z"#, options: .regularExpression) != nil
+            && id.count <= 128 && !id.lowercased().hasPrefix("gpt-6.2-astra")
+    }
+
     static func conversationModels(from data: Data, now: Date = .now) throws -> [String] {
         struct ModelList: Decodable {
             struct Entry: Decodable {
@@ -43,7 +48,8 @@ enum GPTModel {
 
     private static func permitsConversation(_ model: String) -> Bool {
         let base = baseModelID(model)
-        guard model.count <= 200, model.range(of: "^[A-Za-z0-9._:-]+$", options: .regularExpression) != nil,
+        guard !base.lowercased().hasPrefix("gpt-6.2-astra"),
+              model.count <= 200, model.range(of: "^[A-Za-z0-9._:-]+$", options: .regularExpression) != nil,
               base.range(of: #"^gpt-[0-9]+(?:\.[0-9]+)*(?:-[A-Za-z0-9._-]+)?$"#, options: .regularExpression) != nil,
               let major = Int(base.dropFirst("gpt-".count).prefix(while: { $0.isNumber })), major >= 6 else {
             return false
@@ -70,7 +76,7 @@ enum GPTModel {
         if model.contains("-chat-") { return [] }
         if model.hasPrefix("gpt-6") || model.hasPrefix("gpt-5.6") {
             let choices = extended + [.max]
-            if ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol"]
+            if ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol"]
                 .contains(where: { model.hasPrefix($0) }) { return choices }
             return [.none] + choices
         }

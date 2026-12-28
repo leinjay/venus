@@ -23,7 +23,7 @@
 
 高德与百炼分别使用部署目录下的 `config/nginx-manager/alimap.json` 和 `config/nginx-manager/alicloud.json` 的 `apiKey`。登录或恢复会话时，手机分别通过 `POST /oauth2/account/atlas-key` 和 `POST /oauth2/account/aliyun-key` 领取加密配置。每个接口只返回对应的密钥。登录期间同步时检查配置，距上次成功满六小时才重新领取，失败后三分钟内不重复请求，旧值仍可用。两项均存入设备钥匙串，退出账号不会清除，禁用账号后要在服务商处轮换密钥才能撤回使用权。所有领取同一把密钥的设备共享服务商额度。
 
-四隅路线和路况直连高德，离线街道包仍由 Venus 托管。百炼请求由手机发送，个人百炼密钥优先。视角的云朗读、助手和精听的百炼备用模型由 iOS 直接调用，密钥保留在本机。助手仍使用 Remote 登录、首选 GPT 和会话存储，百炼回答完成后将显示内容同步到对应会话。独立浏览器继续使用原有服务端流程。退出后可继续使用本机服务，视角在线账号和托管 GPT 仍需登录。
+四隅路线和路况直连高德，离线街道包仍由 Venus 托管。百炼请求由手机发送，个人百炼密钥优先。视角的云朗读和精听的百炼备用模型由 iOS 直接调用，密钥保留在本机。阅读助手使用 Remote 登录和 Manager 托管的 GPT 会话。独立浏览器继续使用原有服务端流程。退出后可继续使用本机服务，视角在线账号和托管 GPT 仍需登录。
 
 在已安装模型配置接口的 Manager 上执行 `node remote/manager/install.mjs D:/software/venus-remotes --direct-only`，再重启 NginxManager。后续更换 JSON 的密钥无需重启。配置文件仅存放于部署目录，不进入仓库和应用包。
 
@@ -32,8 +32,8 @@
 登录后自动获取 Manager 配置的 GPT-6、国内对话和语音转文字模型；每六小时刷新。对话选模列表不区分供应商，GPT 排在前面并默认选中。设置首页只保留“添加新模型”。
 
 - 阿里云百炼使用 `config/nginx-manager/alicloud.json` 中的 `apiKey`。所有已登录账号都可通过 `POST /oauth2/account/model-keys` 领取 Manager 允许的对话、转写模型和密钥。Manager 校验登录会话、来源、账号和 CSRF 令牌，使用设备本次请求生成的公钥加密下发配置。Venus 将阿里云密钥写入设备钥匙串，直连百炼完成对话和转写。停用账号无法撤回已下发的密钥，需要撤销时请在百炼轮换。
-- GPT 使用 `config/nginx-manager/openai.json` 中的服务端密钥及 `ai.json` 中的模型配置。设备接收模型、默认型号及各型号的 `efforts` 和 `fast` 选项。对话经 `/oauth2/venus-gpt/v1/chat/completions` 或 `/oauth2/venus-gpt/v1/responses` 交给 Manager。请求体最大 16 MiB。Manager 按账号和北京时间自然周保存会话，新周不继承历史。退出登录后需重新登录才能使用代调。
-- 选择支持加速的 GPT 后，点击闪电按钮切换标准和加速，推理程度可独立选择。加速默认关闭，开启后可能产生更高的 API 费用。普通对话保存当前选择，切换型号后恢复标准速度。阅读助手可在对话设置中切换速度。
+- GPT 由 Mac 上的 Manager 通过 Codex 代调，使用 `ai.json` 的 `venusGPTChat` 用途和 `sources.codex` 模型源。手机请求模型配置时发送 `catalog=2`，获取除 GPT-6.2 Astra 以外已开放的 GPT-6 型号。默认使用 GPT-6.2 Sol。普通对话经 `/oauth2/venus-gpt/v1/chat/completions` 或 `/oauth2/venus-gpt/v1/responses` 发送，最多 16 MiB。阅读助手使用 `appLoad`、`appAsk`、`appClear`。两者共用同一账号当周会话，北京时间周一零点开始新会话。模型没有 Mac 文件、命令、MCP 或联网搜索工具。退出登录后需重新登录才能使用代调。
+- 选择支持加速的 GPT 后，点击闪电按钮切换标准和加速，推理程度可独立选择。加速默认关闭，开启后可能使用更多额度。普通对话保存当前选择，切换型号后恢复标准速度。阅读助手可在对话设置中切换速度。
 
 ## 一致性与恢复
 

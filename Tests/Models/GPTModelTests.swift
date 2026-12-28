@@ -2,6 +2,23 @@ import XCTest
 @testable import VenusModelCore
 
 final class GPTModelTests: XCTestCase {
+    func testManagedCatalogAndBillingErrors() throws {
+        for id in ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol",
+                   "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"] {
+            XCTAssertTrue(GPTModel.permitsManagedModel(id))
+        }
+        XCTAssertFalse(GPTModel.permitsManagedModel("gpt-6.2-astra"))
+        XCTAssertFalse(GPTModel.permitsManagedModel("gpt-6.2-astra-2026-12-01"))
+        XCTAssertFalse(GPTModel.permitsManagedModel("gpt-5.5"))
+        for code in ["GPT_BALANCE_EXHAUSTED", "GPT_QUOTA_EXCEEDED", "GPT_RATE_LIMITED"] {
+            let data = try JSONSerialization.data(withJSONObject: ["error": ["code": code]])
+            XCTAssertThrowsError(try ModelWire.response(data, config: GPTModel.configuration, status: 429)) { error in
+                XCTAssertEqual((error as? ModelFailure)?.retryable, code == "GPT_RATE_LIMITED")
+                if code == "GPT_BALANCE_EXHAUSTED" { XCTAssertTrue(error.localizedDescription.contains("余额")) }
+            }
+        }
+    }
+
     func testManagerSpeedAndEffortForDefaultAndExplicitModels() throws {
         let sol = "gpt-6.2-sol", luna = "gpt-6-luna"
         let managed = ManagedGPT(owner: "test", models: [sol, luna], defaultModel: sol, options: [

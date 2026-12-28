@@ -75,7 +75,7 @@ final class ConversationRun {
     }
 
     private var retry: AssistantRetry {
-        AssistantRetry(check: { [weak self] in
+        AssistantRetry(shouldRetry: { ($0 as? ModelFailure)?.retryable ?? true }, check: { [weak self] in
             guard let self else { throw CancellationError() }
             try self.check()
         }, onAttempt: { [weak self] attempt in

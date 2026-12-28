@@ -2,8 +2,12 @@ import Foundation
 
 struct ModelFailure: LocalizedError {
     let message: String
+    let retryable: Bool
     var errorDescription: String? { message }
-    init(_ message: String) { self.message = message }
+    init(_ message: String, retryable: Bool = true) {
+        self.message = message
+        self.retryable = retryable
+    }
 }
 
 enum ModelExecution: String, Codable, CaseIterable, Identifiable {

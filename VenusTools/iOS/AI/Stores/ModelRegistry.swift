@@ -444,7 +444,7 @@ final class ModelRegistry: ObservableObject {
     func installRemoteModels(_ setup: RemoteAPI.ModelSetup, owner: String) throws {
         guard owner == sessionOwner, managerAPI != nil, !setup.models.isEmpty,
               setup.models.contains(setup.defaultModel),
-              setup.models.allSatisfy({ $0.range(of: #"\Agpt-6[a-zA-Z0-9._:-]{0,128}\z"#, options: .regularExpression) != nil && !$0.contains("astra") }),
+              setup.models.allSatisfy(GPTModel.permitsManagedModel),
               !setup.domesticModels.isEmpty, !setup.transcriptionModels.isEmpty,
               setup.domesticModels.allSatisfy({ $0.range(of: #"\A[a-z0-9][a-z0-9.-]{1,80}\z"#, options: .regularExpression) != nil })
         else { throw RemoteFailure.invalid }

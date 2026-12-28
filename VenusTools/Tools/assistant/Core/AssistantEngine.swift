@@ -133,6 +133,7 @@ enum AssistantError: LocalizedError {
 /// must stay outside the loop, even after a partially streamed answer.
 struct AssistantRetry: Sendable {
     static let limit = 5
+    var shouldRetry: @MainActor @Sendable (Error) -> Bool = { _ in true }
     var check: @MainActor @Sendable () throws -> Void = {}
     var onAttempt: @MainActor @Sendable (Int?) -> Void = { _ in }
     var sleep: @MainActor @Sendable (Int) async throws -> Void = { seconds in
@@ -156,6 +157,7 @@ struct AssistantRetry: Sendable {
                     throw CancellationError()
                 }
                 try check()
+                guard shouldRetry(error) else { throw error }
                 guard attempt < Self.limit else {
                     let reason = error is DecodingError ? "模型回复格式无效。" : error.localizedDescription
                     throw AssistantError.exhausted(reason)

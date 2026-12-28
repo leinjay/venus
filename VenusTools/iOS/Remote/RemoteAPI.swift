@@ -122,6 +122,7 @@ struct RemoteAPI {
             URLQueryItem(name: "accountId", value: identity.accountId),
             URLQueryItem(name: "device", value: publicKey)
         ]
+        if service == "model-keys" { form.queryItems?.append(URLQueryItem(name: "catalog", value: "2")) }
         var req = request("oauth2/account/" + service)
         req.httpMethod = "POST"
         req.setValue(Self.origin, forHTTPHeaderField: "Origin")
