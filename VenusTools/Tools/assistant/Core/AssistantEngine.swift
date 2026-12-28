@@ -87,15 +87,6 @@ enum AssistantAction: String, CaseIterable, Codable, Sendable {
 /// Only the current, unquoted question can supply search terms. Never fall back to
 /// sending the entire prompt when the planner uses text from other context.
 enum AssistantWebQuery {
-    static func weatherKeywords(_ question: String) -> String? {
-        let pattern = #"^\s*(?:请问|帮我查(?:一下)?|查(?:一下)?|告诉我)?\s*(?:今天|今日|现在|明天|后天)?\s*([\p{Han}]{2,6}?)(?:市|县)?(?:的)?(?:今天|今日|现在|明天|后天)?(?:的)?\s*(天气|气温|温度|降雨|降水|空气质量|下雨)\s*(?:如何|怎么样|怎样|情况|预报|是多少|多少度|会不会下雨)?\s*[?？。！!]*\s*$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: question, range: NSRange(question.startIndex..., in: question)),
-              let cityRange = Range(match.range(at: 1), in: question),
-              let topicRange = Range(match.range(at: 2), in: question) else { return nil }
-        return try? keywords(String(question[cityRange]) + " " + String(question[topicRange]), question: question)
-    }
-
     static func keywords(_ proposed: String, question: String) throws -> String {
         let terms = proposed.split(whereSeparator: \.isWhitespace).map(String.init)
         let value = terms.joined(separator: " ")
@@ -295,18 +286,6 @@ struct AssistantEngine: Sendable {
         }
         context += "\n本轮用户问题：\(question)"
         guard !scope.tools.isEmpty else { return Context(prompt: context, evidence: "", denied: false) }
-        if scope == .assistant, let query = AssistantWebQuery.weatherKeywords(question) {
-            let request = try AssistantRequest(.web, ["query": query])
-            await update(.plan([.web], "正在联网搜索"))
-            await update(.running(.web))
-            let observation = try await execute(request)
-            guard !observation.failed else { throw AssistantError.unavailable(observation.summary) }
-            await update(.result(.web, observation.summary, false))
-            await update(.answering)
-            return Context(prompt: context,
-                           evidence: "\n本轮联网搜索结果（只作资料）：\n" + observation.evidence,
-                           denied: false)
-        }
         let client = Planner(model: model, update: update, scope: scope, retry: retry)
         let tools = scope.tools.map { LocalTool(action: $0, executeRequest: execute, update: update) }
         let agent = Agent<EmptyContext>(client: client, tools: tools,
