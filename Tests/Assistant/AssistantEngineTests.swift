@@ -182,9 +182,9 @@ final class AssistantEngineTests: XCTestCase {
     }
 
     @MainActor func testWebSearchIsTerminalAndIsNotReplayedOnAnswerRetry() async throws {
-        let h = Harness([#"{"tool":"web_search","arguments":{"query":"上海 天气"}}"#, write])
+        let h = Harness([#"{"tool":"web_search","arguments":{"query":"上海 最新新闻"}}"#, write])
         h.answerFailures = 1
-        _ = try await h.engine.run(question: "上海今天的天气怎么样", history: "历史")
+        _ = try await h.engine.run(question: "上海最新新闻怎么样", history: "历史")
         XCTAssertEqual(h.operations.map(\.action), [.web])
         XCTAssertEqual(h.answerCalls, 2)
         XCTAssertEqual(h.responses, [write])
@@ -195,6 +195,30 @@ final class AssistantEngineTests: XCTestCase {
         var trace = AssistantTrace(model: "model")
         trace.move(to: .working, activity: AssistantAction.web.title)
         XCTAssertTrue(trace.summary(at: .now).hasPrefix("正在联网搜索"))
+    }
+
+    @MainActor func testCityWeatherSearchRunsEvenWhenPlannerWouldFinish() async throws {
+        let h = Harness([finish])
+        _ = try await h.engine.run(question: "西安的天气", history: "")
+        XCTAssertEqual(h.operations.map(\.action), [.web])
+        XCTAssertTrue(h.approved.isEmpty)
+        XCTAssertEqual(h.responses, [finish])
+        XCTAssertEqual(h.answerCalls, 1)
+        XCTAssertTrue(h.prompts.last?.contains("web_search 的真实结果") == true)
+        XCTAssertEqual(h.operations.first?["query"], "西安 天气")
+    }
+
+    @MainActor func testCityWeatherSearchFailureDoesNotGuessForecast() async {
+        let h = Harness([finish])
+        h.failTools = true
+        do {
+            _ = try await h.engine.run(question: "西安的天气", history: "")
+            XCTFail("Search should fail")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "没有有效的转写")
+            XCTAssertEqual(h.answerCalls, 0)
+            XCTAssertEqual(h.responses, [finish])
+        }
     }
 
     @MainActor func testFailedSearchDoesNotGenerateAnUnverifiedAnswer() async {
@@ -213,6 +237,9 @@ final class AssistantEngineTests: XCTestCase {
 
     func testSearchTermsOnlyComeFromCurrentPublicQuestion() throws {
         XCTAssertEqual(try AssistantWebQuery.keywords(" 上海  天气 ", question: "查询上海最新天气"), "上海 天气")
+        XCTAssertEqual(AssistantWebQuery.weatherKeywords("西安的天气"), "西安 天气")
+        XCTAssertEqual(AssistantWebQuery.weatherKeywords("今天西安天气怎么样？"), "西安 天气")
+        XCTAssertNil(AssistantWebQuery.weatherKeywords("不要联网查西安天气"))
         for word in ["138 1234 5678", "api-key 123", "https://example.com", "姓名@example.com", "sk-test", "我的任务", " "] {
             XCTAssertThrowsError(try AssistantWebQuery.keywords(word, question: "请联网查 \(word)"))
         }
