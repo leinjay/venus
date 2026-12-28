@@ -1,40 +1,38 @@
-// Targeted extension for the macOS Manager. Preserve existing memory, MCP and sync routes.
-import { execFileSync } from 'node:child_process';
+// Install Codex-native public search without changing the ordinary conversation worker.
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 
 if (!process.argv[2]) throw new Error('Usage: node install-search.mjs <venus-remotes directory>');
-const root = resolve(process.argv[2], 'app/nginx');
-const gateway = join(root, 'auth/gateway.mjs');
-const worker = join(root, 'manager/venus-codex.ts');
-const tool = join(root, 'manager/codex-search.ts');
-const search = join(root, 'manager/venus-search.ts');
+const root = resolve(process.argv[2]);
+const gateway = join(root, 'app/nginx/auth/gateway.mjs');
+const policyFile = join(root, 'app/nginx/manager/ai-policy.ts');
+const workerFile = join(root, 'app/nginx/manager/venus-codex.ts');
+const configFile = join(root, 'config/nginx-manager/ai_model.json');
 const read = file => readFileSync(file, 'utf8');
-const original = read(gateway);
-let source = original;
-function insert(anchor, value) {
-    if (source.includes(value)) return;
-    if (source.split(anchor).length !== 2) throw new Error('Incompatible gateway version');
-    source = source.replace(anchor, value + anchor);
+function install(file, content) {
+    if (existsSync(file) && read(file) === content) return;
+    const temp = file + '.' + randomUUID() + '.tmp';
+    writeFileSync(temp, content, { flag: 'wx', mode: 0o600 });
+    renameSync(temp, file);
 }
-for (const file of ['ai-policy.ts', 'aliyun-config.ts', 'usage-meter.ts']) {
-    if (!existsSync(join(root, 'manager', file))) throw new Error('Missing ' + file);
+
+let source = read(gateway);
+function ensureImport(anchor, line) {
+    if (source.includes(line)) return;
+    if (!source.includes(anchor)) throw new Error('Incompatible gateway imports');
+    source = source.replace(anchor, line + '\n' + anchor);
 }
-insert("import { relayGPT }", "import { relayWebSearch } from '../manager/venus-search.ts';\n" +
-    "import { enabledPurpose, readPolicy } from '../manager/ai-policy.ts';\n" +
-    "import { parseAliyunConfig } from '../manager/aliyun-config.ts';\n");
-insert("import { relayWebSearch }", "import { codexSearch } from '../manager/codex-search.ts';\n");
-insert('    const gptLimit =', '    const webSearchLimit = createRateLimiter(12);\n');
-const oldRoute = "        if (path === '/oauth2/venus-search/v1') {";
+source = source.replace("import { enabledPurpose, readPolicy } from '../manager/ai-policy.ts';",
+    "import { readPolicy } from '../manager/ai-policy.ts';");
+source = source.replace("import { parseAliyunConfig } from '../manager/aliyun-config.ts';\n", '');
+ensureImport("import { relayGPT }", "import { readPolicy } from '../manager/ai-policy.ts';");
+ensureImport("import { relayGPT }", "import { relayWebSearch } from '../manager/venus-search.ts';");
+ensureImport("import { relayWebSearch }", "import { codexSearch } from '../manager/codex-search.ts';");
+if (!source.includes('    const webSearchLimit = createRateLimiter(12);'))
+    source = source.replace('    const gptLimit =', '    const webSearchLimit = createRateLimiter(12);\n    const gptLimit =');
 const gptRoute = "        if (path.startsWith('/oauth2/venus-gpt/')) {";
-const codexSetup = `            let codex;
-            if (path === '/oauth2/venus-gpt/v1/web-search') {
-                if (gptLimit(accountId, Date.now())) return res.writeHead(429).end();
-                codex = codexSearch(await mobileSettings(configFolder), gptConversations);
-                if (!codex) return res.writeHead(503).end();
-            }
-`;
+const oldRoute = "        if (path === '/oauth2/venus-search/v1'";
 const route = `        if (path === '/oauth2/venus-search/v1' || path === '/oauth2/venus-gpt/v1/web-search') {
             const user = currentUser(id, origin);
             if (!user) return res.writeHead(401).end();
@@ -42,38 +40,42 @@ const route = `        if (path === '/oauth2/venus-search/v1' || path === '/oaut
             const accountId = user.actor.accountId;
             res.setHeader('X-Venus-Account-Id', accountId);
             if (webSearchLimit(accountId, Date.now())) return res.writeHead(429).end();
-${codexSetup}            return relayWebSearch(req, res, accountId, () => currentUser(id, origin)?.session === user.session, () => {
-                const policy = readPolicy(configFolder);
-                if (!enabledPurpose(policy, 'venusDomesticChat')) return;
-                const models = policy.purposes.venusDomesticChat.models ?? policy.sources.aliyun.chatModels;
-                try {
-                    const { apiKey } = parseAliyunConfig(readFileSync(join(configFolder, 'alicloud.json'), 'utf8'));
-                    return { apiKey, models };
-                } catch { return; }
-            }, recordUsage, fetch, codex);
+            if (path === '/oauth2/venus-gpt/v1/web-search' && gptLimit(accountId, Date.now()))
+                return res.writeHead(429).end();
+            return relayWebSearch(req, res, accountId, () => currentUser(id, origin)?.session === user.session,
+                () => codexSearch(readPolicy(configFolder)));
         }
 `;
-if (source.includes(oldRoute)) {
-    const previous = route.replace(route.split('\n')[0], oldRoute)
-        .replace(codexSetup, '').replace('recordUsage, fetch, codex);', 'recordUsage);');
-    if (!source.includes(previous)) throw new Error('Unexpected search route');
-    source = source.replace(previous, route);
-} else {
-    insert(gptRoute, route);
+const start = source.indexOf(oldRoute), end = source.indexOf(gptRoute, start < 0 ? 0 : start);
+if (end < 0) throw new Error('Missing GPT route');
+source = start >= 0 ? source.slice(0, start) + route + source.slice(end) :
+    source.slice(0, end) + route + source.slice(end);
+
+let policy = read(policyFile);
+const oldValidation = `        check(search.source==='aliyun' && search.access==='manager' && typeof search.enabled==='boolean' &&
+            s.aliyun.chatModels.includes(search.model) &&
+            ['none','low','medium','high'].includes(search.effort), 'venusWebSearch');`;
+const newValidation = `        check(search.source==='codex' && search.access==='manager' && typeof search.enabled==='boolean' &&
+            s.codex.models.includes(search.model) && !/astra/i.test(search.model) &&
+            (s.codex.efforts??efforts).includes(search.effort), 'venusWebSearch');`;
+if (!policy.includes(newValidation)) {
+    if (!policy.includes(oldValidation)) throw new Error('Incompatible search policy');
+    policy = policy.replace(oldValidation, newValidation);
 }
-const originalWorker = read(worker);
-const patched = originalWorker.includes("from './codex-search.ts'") ? originalWorker :
-    execFileSync('/usr/bin/patch', ['-s', '-f', '-F', '0', '-o', '-', '-r', '/dev/null', worker], {
-        input: read(new URL('./codex-search.patch', import.meta.url)), encoding: 'utf8',
-    });
-if (!patched.includes('isolatedDynamicTools:true,dynamicTools:lookup ? [publicSearchTool] : []') ||
-    !patched.includes("web_search:'disabled'")) throw new Error('Incompatible isolated worker');
-for (const [file, next] of [[tool, read(new URL('./codex-search.ts', import.meta.url))],
-    [search, read(new URL('./venus-search.ts', import.meta.url))], [worker, patched], [gateway, source]]) {
-    if (existsSync(file) && read(file) === next) continue;
-    if (file === worker && read(file) !== originalWorker) throw new Error('Worker changed during installation');
-    if (file === gateway && read(file) !== original) throw new Error('Gateway changed during installation');
-    const temp = file + '.' + randomUUID() + '.tmp';
-    writeFileSync(temp, next, { flag: 'wx', mode: 0o600 });
-    renameSync(temp, file);
-}
+const config = JSON.parse(read(configFile));
+const search = config?.purposes?.venusWebSearch;
+if (!search || !config.sources?.codex?.models?.includes('gpt-6.2-sol'))
+    throw new Error('Missing Codex search model');
+if (search.source === 'aliyun') {
+    Object.assign(search, { desc:'由 Codex 原生实时搜索为国内模型和 GPT 检索公开关键词，仅返回实际搜索的资料和来源。',
+        source:'codex', model:'gpt-6.2-sol', effort:'low' });
+} else if (search.source !== 'codex') throw new Error('Unsupported search source');
+delete config.purposes.venusGPTChat.searchEffort;
+
+install(join(root, 'app/nginx/manager/codex-search.ts'), read(new URL('./codex-search.ts', import.meta.url)));
+install(join(root, 'app/nginx/manager/venus-search.ts'), read(new URL('./venus-search.ts', import.meta.url)));
+if (!read(workerFile).includes('isolatedDynamicTools:true')) throw new Error('Incompatible Codex worker');
+install(workerFile, read(new URL('./venus-codex.ts', import.meta.url)));
+install(policyFile, policy);
+install(gateway, source);
+install(configFile, JSON.stringify(config, null, 2) + '\n');

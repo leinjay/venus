@@ -137,17 +137,50 @@ struct RemoteAPI {
         return try AES.GCM.open(AES.GCM.SealedBox(combined: envelope.box), using: key, authenticating: info)
     }
 
-    func webSearch(keywords: String, model: String, managerGPT: Bool) async throws -> ModelWebReply {
+    func webSearch(keywords: String, model: String, managerGPT: Bool,
+                   onProgress: @MainActor @Sendable (String) -> Void) async throws -> ModelWebReply {
         var req = request(managerGPT ? "oauth2/venus-gpt/v1/web-search" : "oauth2/venus-search/v1")
-        if managerGPT { req.timeoutInterval = 75 }
+        req.timeoutInterval = 75
         req.httpMethod = "POST"
         req.setValue(Self.origin, forHTTPHeaderField: "Origin")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.httpBody = try JSONEncoder().encode(["model": model, "query": keywords])
         do {
-            let data = try await send(req, canRetry: false)
+            let (bytes, response) = try await Self.session.bytes(for: req)
+            guard let http = response as? HTTPURLResponse else { throw RemoteFailure.invalid }
+            if http.statusCode == 401 { throw RemoteFailure.expired }
+            guard http.statusCode == 200, http.mimeType == "text/event-stream" else { throw RemoteFailure.unavailable }
+            var reply: ModelWebReply?
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                guard line.utf8.count <= 96_000 else { throw RemoteFailure.invalid }
+                guard line.hasPrefix("data: "),
+                      let event = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8)) as? [String: Any],
+                      let type = event["type"] as? String else { continue }
+                switch type {
+                case "start": await onProgress("Codex 正在准备实时搜索")
+                case "progress":
+                    let detail = event["stage"] as? String
+                    if detail == "searching" { await onProgress("Codex 正在搜索网页") }
+                    if detail == "sources", let count = event["count"] as? Int {
+                        await onProgress("Codex 已检索 \(count) 条网页资料")
+                    }
+                case "complete":
+                    guard let text = event["text"], let sources = event["sources"],
+                          let data = try? JSONSerialization.data(withJSONObject: ["text": text, "sources": sources]) else {
+                        throw RemoteFailure.invalid
+                    }
+                    reply = try ModelWebReply.managerReply(data)
+                case "error":
+                    if event["status"] as? Int == 401 { throw RemoteFailure.expired }
+                    throw RemoteFailure.unavailable
+                default: continue
+                }
+            }
             try Task.checkCancellation()
-            return try ModelWebReply.managerReply(data)
+            guard let reply else { throw RemoteFailure.unavailable }
+            return reply
         } catch RemoteFailure.expired {
             throw ModelFailure("联网搜索登录已过期，请重新登录 Venus Remotes。")
         } catch let error as ModelFailure {

@@ -143,7 +143,11 @@ final class ConversationRun {
             let keywords = try AssistantWebQuery.keywords(proposed, question: ChatInput(question).question)
             guard let api else { throw ModelFailure("请登录 Venus Remotes 后再联网查询。") }
             guard api.cookie == ModelRegistry.shared.managerAPI?.cookie else { throw CancellationError() }
-            let reply = try await api.webSearch(keywords: keywords, model: model, managerGPT: self.managerGPT)
+            let reply = try await api.webSearch(keywords: keywords, model: model, managerGPT: self.managerGPT,
+                                                onProgress: { [weak self] activity in
+                guard let self, self.active else { return }
+                self.trace.move(to: .working, activity: activity, plan: self.trace.plan)
+            })
             try self.check()
             guard api.cookie == ModelRegistry.shared.managerAPI?.cookie else { throw CancellationError() }
             return reply
