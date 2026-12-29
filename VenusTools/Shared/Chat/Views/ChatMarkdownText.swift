@@ -9,6 +9,7 @@ struct ChatMarkdownText: UIViewRepresentable {
     var allowsLinks = true
     var plain = false
     var quote: ((String) -> Void)?
+    var citations: [ChatMarkdownDocument.Source] = []
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -154,7 +155,23 @@ struct ChatMarkdownText: UIViewRepresentable {
             if allowsLinks, let link = run.link, ["https", "http", "mailto", "tel"].contains(link.scheme?.lowercased() ?? "") {
                 attributes[.link] = link
             }
-            output.append(NSAttributedString(string: String(document.text[run.range].characters), attributes: attributes))
+            let characters = String(document.text[run.range].characters)
+            let start = output.length
+            output.append(NSAttributedString(string: characters, attributes: attributes))
+            // Only the app's verified source list may supply a tappable URL.
+            if !citations.isEmpty && !monospaced && run.link == nil {
+                for match in characters.matches(of: #/\[([1-6])\]/#) {
+                    guard let number = Int(match.1), citations.indices.contains(number - 1) else { continue }
+                    var range = NSRange(match.range, in: characters)
+                    range.location += start
+                    output.addAttributes([
+                        .link: citations[number - 1].url,
+                        .font: UIFont.systemFont(ofSize: size * 0.8, weight: .medium),
+                        .baselineOffset: size * 0.18,
+                        .backgroundColor: UIColor(AppTheme.sage)
+                    ], range: range)
+                }
+            }
         }
         return output
     }

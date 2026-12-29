@@ -2,47 +2,6 @@
 import SwiftUI
 import UIKit
 
-struct ChatStreamHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
-struct ChatScrollMetrics: Equatable {
-    var contentHeight: CGFloat = 0
-    var viewportHeight: CGFloat = 0
-}
-
-struct ChatScrollMetricsKey: PreferenceKey {
-    static var defaultValue = ChatScrollMetrics()
-    static func reduce(value: inout ChatScrollMetrics, nextValue: () -> ChatScrollMetrics) {
-        let next = nextValue()
-        value.contentHeight = max(value.contentHeight, next.contentHeight)
-        value.viewportHeight = max(value.viewportHeight, next.viewportHeight)
-    }
-}
-
-struct ChatJumpToLatestButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let action: () -> Void
-
-    var body: some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24), action)
-        } label: {
-            Image(systemName: "arrow.down")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(AppTheme.ink)
-                .frame(width: 44, height: 44)
-                .background(AppTheme.surface, in: Circle())
-                .overlay { Circle().strokeBorder(AppTheme.line, lineWidth: 1) }
-                .shadow(color: .black.opacity(0.09), radius: 3, y: 2)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("回到最新对话")
-        .padding(.bottom, 10)
-    }
-}
-
 private struct ChatDraftActions {
     let quote: (String) -> Void
     let repeatQuestion: ((String) -> Void)?
@@ -59,7 +18,7 @@ private extension EnvironmentValues {
     }
 }
 
-private struct ChatQuotePreview: View {
+struct ChatQuotePreview: View {
     let text: String
     var remove: (() -> Void)?
     @State private var expanded = false
@@ -108,7 +67,6 @@ struct ChatMessageCard<Footer: View>: View {
     @ViewBuilder var footer: () -> Footer
     @State private var disclosure: Bool?
     @State private var details = Set<Int>()
-    @State private var copyFeedback: String?
     private var expanded: Bool { disclosure ?? trace?.initiallyExpanded ?? false }
 
     private var generating: Bool { trace?.active ?? (state == .receiving) }
@@ -150,7 +108,13 @@ struct ChatMessageCard<Footer: View>: View {
             .foregroundStyle(AppTheme.ink)
             .padding(.horizontal, 15).padding(.vertical, 11)
             .background(AppTheme.sage, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .accessibilityAction(named: Text("复制问题")) { copy() }
+            .contextMenu {
+                Button("复制问题", systemImage: "doc.on.doc") { UIPasteboard.general.string = input.question }
+                if let draft, !input.question.isEmpty {
+                    Button("引用问题", systemImage: "text.quote") { draft.quote(input.question) }
+                }
+            }
+            .accessibilityAction(named: Text("复制问题")) { UIPasteboard.general.string = input.question }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -160,7 +124,7 @@ struct ChatMessageCard<Footer: View>: View {
             (trace?.state == .complete && trace?.steps.contains { $0.title == "联网搜索" && !$0.failed } == true)
         let reply = ChatMarkdownDocument.splitSources(message, searched: confirmed || savedSources == .historical)
         return VStack(alignment: .leading, spacing: 12) {
-            assistantHeader
+            ChatAuthorLabel(model: trace?.state == .local ? "本机" : (trace?.model ?? "助手"))
             if let trace {
                 if trace.hasDetails || trace.active || interrupted { activity(trace) }
             } else if generating {
@@ -170,7 +134,8 @@ struct ChatMessageCard<Footer: View>: View {
                     .font(.subheadline).foregroundStyle(AppTheme.terracotta)
             }
             if !reply.body.isEmpty {
-                ChatMarkdownText(text: reply.body, streaming: generating, allowsLinks: false, quote: draft?.quote)
+                ChatMarkdownText(text: reply.body, streaming: generating, allowsLinks: false, quote: draft?.quote,
+                                 citations: confirmed ? reply.sources : [])
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !expanded { destinations(shortcuts) }
             }
@@ -179,49 +144,10 @@ struct ChatMessageCard<Footer: View>: View {
             }
             footer()
             if !reply.body.isEmpty && !generating {
-                Button(action: copy) {
-                    HStack(spacing: 6) {
-                        Image(systemName: copyFeedback == "已复制" ? "checkmark" : "doc.on.doc")
-                        if let copyFeedback { Text(copyFeedback) }
-                    }
-                    .frame(minWidth: 32, minHeight: 32, alignment: .leading)
-                }
-                .font(.caption).foregroundStyle(AppTheme.secondary)
-                .buttonStyle(.plain)
-                .accessibilityLabel(copyFeedback ?? "复制回答")
-                .task(id: copyFeedback) {
-                    guard copyFeedback != nil else { return }
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                    copyFeedback = nil
-                }
+                ChatReplyActions(text: message, quote: draft?.quote)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(GeometryReader { geo in
-            Color.clear.preference(key: ChatStreamHeightKey.self, value: generating ? geo.size.height : 0)
-        })
-    }
-
-    private func copy() {
-        let board = UIPasteboard.general
-        let previous = board.changeCount
-        board.string = isUser ? text : ChatMarkdownDocument(message).plainText
-        copyFeedback = board.changeCount != previous ? "已复制" : "复制失败，请选择文字复制"
-    }
-
-    private var assistantHeader: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 3) {
-                Circle().frame(width: 4, height: 4)
-                Circle().frame(width: 4, height: 4).opacity(0.55)
-            }
-            .frame(width: 25, height: 25)
-            .background(AppTheme.sage, in: Circle())
-            .accessibilityHidden(true)
-            Text(trace?.state == .local ? "本机" : (trace?.model ?? "助手"))
-                .font(.footnote).textSelection(.enabled)
-        }
-        .foregroundStyle(AppTheme.ink)
     }
 
     private func activity(_ trace: AssistantTrace) -> some View {
@@ -229,6 +155,7 @@ struct ChatMessageCard<Footer: View>: View {
             if trace.hasDetails {
                 Button { disclosure = !expanded } label: {
                     HStack(spacing: 6) {
+                        activityIndicator(trace)
                         summary(trace)
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.caption2)
@@ -239,7 +166,10 @@ struct ChatMessageCard<Footer: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityValue(expanded ? "已展开" : "已折叠")
             } else {
-                summary(trace)
+                HStack(spacing: 6) {
+                    activityIndicator(trace)
+                    summary(trace)
+                }
             }
             if expanded && trace.hasDetails {
                 VStack(alignment: .leading, spacing: 14) {
@@ -254,11 +184,27 @@ struct ChatMessageCard<Footer: View>: View {
                     if !trace.plan.isEmpty { plan(trace) }
                     if !trace.basis.isEmpty { note(ChatMarkdownDocument.replyBody(trace.basis)) }
                 }
-                .padding(.bottom, 4)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(AppTheme.pine.opacity(0.25)).frame(width: 2)
+                }
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(AppTheme.pine.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .font(.footnote)
         .foregroundStyle(AppTheme.secondary)
+    }
+
+    @ViewBuilder private func activityIndicator(_ trace: AssistantTrace) -> some View {
+        if trace.active && trace.state != .waiting {
+            ProgressView().controlSize(.mini).tint(AppTheme.pine)
+        } else {
+            Image(systemName: trace.state == .waiting ? "hand.raised" :
+                    interrupted || trace.failureCount > 0 ? "exclamationmark.circle" : "checkmark.circle")
+                .foregroundStyle(interrupted || trace.failureCount > 0 ? AppTheme.terracotta : AppTheme.pine)
+        }
     }
 
     private func summary(_ trace: AssistantTrace) -> some View {
@@ -310,7 +256,8 @@ struct ChatMessageCard<Footer: View>: View {
         let canInspect = step.sent != nil || !targets.isEmpty || step.summary.count > 32
         return HStack(alignment: .firstTextBaseline, spacing: 11) {
             Image(systemName: step.failed ? "exclamationmark.circle" : step.symbol)
-                .frame(width: 20).accessibilityHidden(true)
+                .frame(width: 26, height: 26)
+                .background(AppTheme.surface, in: Circle()).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Button {
                     disclosure = true
@@ -486,8 +433,7 @@ extension View {
             prepare()
             focused.wrappedValue = true
         } : nil)
-        return scrollDismissesKeyboard(.interactively)
-            .environment(\.chatDraft, busy ? nil : actions)
+        return self.environment(\.chatDraft, busy ? nil : actions)
             .background(AppTheme.canvas)
     }
 
@@ -501,178 +447,4 @@ extension View {
     }
 }
 
-struct ChatSendButton: View {
-    let generating: Bool
-    var compact = false
-    let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        Button(action: action) {
-            let fill = AppTheme.pine.opacity(isEnabled ? 1 : 0.4)
-            if compact {
-                icon
-                    .frame(width: 34, height: 34)
-                    .background(fill, in: Circle())
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            } else {
-                icon
-                    .frame(width: 46, height: 46)
-                    .background(fill, in: RoundedRectangle(cornerRadius: 14))
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(generating ? "停止回复" : "发送")
-    }
-
-    private var icon: some View {
-        Image(systemName: generating ? "stop.fill" : "arrow.up")
-            .font(.body.weight(.semibold))
-            .foregroundStyle(.white)
-    }
-}
-
-struct ChatIntroduction<Details: View>: View {
-    let title: String
-    @ViewBuilder var details: () -> Details
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 30)).foregroundStyle(AppTheme.pine)
-                .accessibilityHidden(true)
-            Text(title).font(.title2.bold()).foregroundStyle(AppTheme.ink).accessibilityAddTraits(.isHeader)
-            details()
-        }
-        .padding(.top, 24)
-        .padding(.bottom, 12)
-    }
-}
-
-struct ChatComposer<Header: View, Actions: View, Input: View>: View {
-    let purpose: ModelPurpose
-    let conversation: ModelConversation
-    @Binding var draftText: String
-    var didImport: () -> Void = {}
-    var onModelChanged: () -> Void = {}
-    private var inputCount: Int { draftText.count }
-    let generating: Bool
-    let canSend: Bool
-    var optionsDisabled = false
-    var showsSend = true
-    let onSend: () -> Void
-    @ViewBuilder var header: () -> Header
-    @ViewBuilder var actions: () -> Actions
-    @ViewBuilder var input: () -> Input
-    @State private var choosingFile = false
-
-    var body: some View {
-        let draft = ChatInput(draftText)
-        let needsQuestion = draft.quote != nil && draft.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        VStack(alignment: .leading, spacing: 4) {
-            ConversationModelControl(purpose: purpose, conversation: conversation, onModelChanged: onModelChanged)
-                .disabled(generating || optionsDisabled)
-            header()
-            if let quote = draft.quote {
-                ChatQuotePreview(text: quote) { draftText = draft.question }
-                    .frame(maxHeight: 96)
-            }
-            HStack(alignment: .bottom, spacing: 4) {
-                Menu {
-                    actions()
-                    ChatFileImportButton(choosing: $choosingFile).disabled(generating)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 23)).foregroundStyle(AppTheme.pine)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("对话选项")
-                .disabled(optionsDisabled)
-                input()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if showsSend {
-                    ChatSendButton(generating: generating, compact: true, action: onSend)
-                        .disabled(!canSend || (!generating && (inputCount > ChatInput.limit || needsQuestion)))
-                }
-            }
-            .padding(2)
-            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 22))
-            .overlay {
-                RoundedRectangle(cornerRadius: 22)
-                    .strokeBorder(AppTheme.line, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-            if inputCount >= ChatInput.limit - 200 {
-                Text("\(inputCount) / 8,000 字")
-                    .font(.caption2)
-                    .foregroundStyle(inputCount > ChatInput.limit ? AppTheme.terracotta : AppTheme.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 8)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
-        .background(AppTheme.canvas)
-        .chatFileImporter(isPresented: $choosingFile, input: $draftText, limit: ChatInput.limit, didImport: didImport)
-    }
-}
-
-struct ChatComposerField: View {
-    let placeholder: String
-    @Binding var text: String
-    let focused: FocusState<Bool>.Binding
-    var maximumLines = 6
-    var voiceEnabled = true
-    var usesSharedVoice = true
-
-    var body: some View {
-        if usesSharedVoice {
-            ChatVoiceInput(text: $text, focused: focused, available: voiceEnabled) { field }
-        } else {
-            field
-        }
-    }
-
-    private var field: some View {
-        TextField(placeholder, text: Binding(get: { ChatInput(text).question }, set: { value in
-            var draft = ChatInput(text)
-            draft.question = value
-            text = draft.text
-        }), axis: .vertical)
-            .lineLimit(1...maximumLines)
-            .foregroundStyle(AppTheme.ink)
-            .focused(focused)
-            .padding(.vertical, 9)
-            .frame(minHeight: 44)
-    }
-}
-
-extension View {
-    func chatComposerSurface() -> some View {
-        padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 4)
-            .background(AppTheme.surface)
-            .overlay(alignment: .top) { Rectangle().fill(AppTheme.line).frame(height: 1) }
-    }
-
-    func chatInputSurface(verticalPadding: CGFloat = 10) -> some View {
-        padding(.horizontal, 12)
-            .padding(.vertical, verticalPadding)
-            .frame(minHeight: 46)
-            .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    @ViewBuilder func chatDrawerPresentation(selection: Binding<PresentationDetent>? = nil) -> some View {
-        let drawer = presentationDragIndicator(.visible).presentationCornerRadius(28)
-        if let selection {
-            drawer.presentationDetents([.medium, .large], selection: selection)
-        } else {
-            drawer.presentationDetents([.medium, .large])
-        }
-    }
-}
 #endif

@@ -4,6 +4,7 @@ import PhotosUI
 struct AssistantHome: View {
     @StateObject private var session = AssistantSession()
     @State private var guide: AssistantGuide?
+    @State private var jump: ChatTurnJump?
     @Environment(\.dynamicTypeSize) private var typeSize
     let tasks: TaskStore
     @ObservedObject var recordings: RecordingStore
@@ -12,9 +13,6 @@ struct AssistantHome: View {
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
-    @State private var follow = true
-    @State private var contentHeight: CGFloat = 0
-    @State private var viewportHeight: CGFloat = 0
     @ObservedObject private var models = ModelRegistry.shared
     @State private var historyVisible = false
     @State private var clearing = false
@@ -39,10 +37,22 @@ struct AssistantHome: View {
             TabHeader(tab: .assistant, title: chatTitle,
                       leadingAction: models.managerAPI != nil && !session.busy && !session.loading ?
                         { showHistory(true) } : nil) {
+                if session.turns.count > 1 {
+                    Menu {
+                        ForEach(session.turns) { turn in
+                            Button {
+                                focused = false
+                                jump = ChatTurnJump(turn.id)
+                            } label: {
+                                Text(ChatInput(turn.question).question).lineLimit(2)
+                            }
+                        }
+                    } label: { TabActionIcon(symbol: "list.bullet") }
+                    .accessibilityLabel("跳到本次对话中的问题")
+                }
                 Button {
                     if models.managerAPI != nil { Task { await session.newChat() } }
                     else { clearing = true }
-                    follow = true
                 } label: { TabActionIcon(symbol: "square.and.pencil") }
                     .disabled(session.turns.isEmpty || session.busy || session.loading)
                     .accessibilityLabel("新对话")
@@ -146,71 +156,37 @@ struct AssistantHome: View {
     }
 
     private var conversation: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 32) {
-                    if session.turns.isEmpty {
-                        introduction
-                    } else {
-                        ForEach(session.turns) { turn in
-                            AssistantReply(turn: turn, busy: session.busy, open: open, edit: {
-                                session.input = turn.question
-                                session.image = turn.image
-                                focused = true
-                            })
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-                .frame(maxWidth: 700, alignment: .leading)
-                .background(GeometryReader { geo in
-                    Color.clear.preference(key: ChatStreamHeightKey.self, value: geo.size.height)
-                })
-                Color.clear.frame(height: 1).id("latest")
-            }
-            .chatTranscript(draft: $session.input, focused: $focused, busy: session.busy)
-            .background(GeometryReader { geo in
-                Color.clear
-                    .onChange(of: geo.size.height, initial: true) { _, height in
-                        viewportHeight = height
-                        if follow && !session.turns.isEmpty { proxy.scrollTo("latest", anchor: .bottom) }
-                    }
-            })
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { gesture in
-                if contentHeight > viewportHeight && gesture.translation.height > 10 { follow = false }
-            })
-            .onPreferenceChange(ChatStreamHeightKey.self) { height in
-                contentHeight = height
-                if height <= viewportHeight { follow = true }
-                if follow && session.busy { proxy.scrollTo("latest", anchor: .bottom) }
-            }
-            .onChange(of: session.busy) { _, busy in
-                if busy || follow { proxy.scrollTo("latest", anchor: .bottom) }
-            }
-            .onChange(of: session.current.id) { _, _ in
-                follow = true
-                proxy.scrollTo("latest", anchor: .bottom)
-            }
-            .overlay(alignment: .bottom) {
-                if !follow {
-                    ChatJumpToLatestButton {
-                        follow = true
-                        proxy.scrollTo("latest", anchor: .bottom)
-                    }
+        ChatTimeline(generating: session.busy, hasMessages: !session.turns.isEmpty, jump: jump) { _ in
+            LazyVStack(alignment: .leading, spacing: 26) {
+                ForEach(session.turns) { turn in
+                    AssistantReply(turn: turn, busy: session.busy, canEdit: session.input.isEmpty && session.image == nil,
+                                   open: open, edit: {
+                        guard session.input.isEmpty, session.image == nil else { return }
+                        session.input = turn.question
+                        session.image = turn.image
+                        focused = true
+                    })
+                    .id(turn.id)
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: 700, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .id(session.current.id)
+        .chatTranscript(draft: $session.input, focused: $focused, busy: session.busy)
     }
 
     private var introduction: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("今天想做什么？").font(.title2.bold()).foregroundStyle(AppTheme.ink)
-                    Text("可以问我今天有哪些待办，或让我整理最近一次会议的行动项。")
-                        .font(.subheadline).lineSpacing(4).foregroundStyle(AppTheme.ink.opacity(0.72))
+                ChatIntroduction(title: "今天想做什么？") {
+                    if session.input.isEmpty && session.image == nil {
+                        VStack(alignment: .leading, spacing: 8) {
+                            suggestion("今天有哪些待办？", icon: "checklist")
+                            suggestion("整理最近一次会议的行动项", icon: "waveform")
+                        }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     Text("常见问题").font(.headline).foregroundStyle(AppTheme.ink)
@@ -244,6 +220,23 @@ struct AssistantHome: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 14).frame(maxWidth: 780)
         }.scrollDismissesKeyboard(.interactively)
+    }
+
+    private func suggestion(_ text: String, icon: String) -> some View {
+        Button {
+            session.input = text
+            focused = true
+        } label: {
+            HStack(spacing: 8) {
+                Label(text, systemImage: icon)
+                Image(systemName: "arrow.up.left").font(.caption)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .background(AppTheme.pine.opacity(0.07), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(AppTheme.pine)
     }
 
     private var recordingBanner: some View {
@@ -280,7 +273,6 @@ struct AssistantHome: View {
             if session.busy { session.stop() }
             else {
                 focused = false
-                follow = true
                 imageError = nil
                 session.send(tasks: tasks, recordings: recordings, atlas: atlas)
             }
@@ -318,6 +310,7 @@ struct AssistantHome: View {
 private struct AssistantReply: View {
     let turn: AssistantTurn
     let busy: Bool
+    let canEdit: Bool
     let open: (AssistantDestination) -> Void
     let edit: () -> Void
     var body: some View {
@@ -338,7 +331,7 @@ private struct AssistantReply: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(turn.failure ?? "已停止回答。").foregroundStyle(AppTheme.terracotta)
                         if run.committed { Text("已执行的操作仍然有效。").foregroundStyle(AppTheme.secondary) }
-                        Button("重新编辑", systemImage: "pencil", action: edit).disabled(busy)
+                        Button("重新编辑", systemImage: "pencil", action: edit).disabled(busy || !canEdit)
                     }.font(.subheadline)
                 }
             }

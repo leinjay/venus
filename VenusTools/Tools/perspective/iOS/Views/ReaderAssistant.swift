@@ -28,65 +28,8 @@ struct ReaderAssistant: View {
             VStack(spacing: 10) {
                 heading
                 if settings { options }
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            if let thread {
-                                if thread.turns.isEmpty {
-                                    Text(thread.configured ? "可以针对这一页提问，也可以选取正文加入对话。" : "当前账号尚未配置模型。")
-                                        .foregroundStyle(ReaderTheme.muted)
-                                }
-                                ForEach(thread.turns.indices, id: \.self) { i in
-                                    let turn = thread.turns[i]
-                                    if let selections = turn.selections, !selections.isEmpty {
-                                        DisclosureGroup("引用内容 · \(selections.count)") {
-                                            Text(selections.joined(separator: "\n\n")).textSelection(.enabled)
-                                        }.font(.footnote)
-                                    }
-                                    Text(turn.question).padding(12).background(ReaderTheme.sage, in: .rect(cornerRadius: 14))
-                                        .frame(maxWidth: .infinity, alignment: .trailing).textSelection(.enabled)
-                                    if let model = turn.model { Text(model).font(.caption).foregroundStyle(ReaderTheme.muted) }
-                                    if answers.indices.contains(i) {
-                                        ForEach(answers[i].indices, id: \.self) { j in
-                                            ReaderBlockView(block: answers[i][j], context: nil)
-                                        }
-                                    }
-                                }
-                            }
-                            if !outgoing.isEmpty {
-                                Text(outgoing).padding(12).background(ReaderTheme.sage, in: .rect(cornerRadius: 14))
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                            }
-                            if busy { ProgressView("正在处理…") }
-                            else if thread?.busy == true {
-                                Button("本页仍在生成回复，点此刷新") { perform("load") }
-                            }
-                            if let error {
-                                Text(error).foregroundStyle(ReaderTheme.muted)
-                                Button("重新读取会话") { perform("load") }
-                            }
-                            Color.clear.frame(height: 2).id("end")
-                        }.padding()
-                    }.onChange(of: outgoing) { _, _ in proxy.scrollTo("end") }
-                    .onChange(of: thread?.version) { _, _ in proxy.scrollTo("end") }
-                }
-                Divider()
-                if !settings { controls.padding(.horizontal) }
-                if !quotes.isEmpty { quoteList }
-                HStack {
-                    TextField("问点什么…", text: $input, axis: .vertical).lineLimit(1...5).padding(12)
-                        .background(ReaderTheme.surface, in: .rect(cornerRadius: 16))
-                        .disabled(busy)
-                    if busy {
-                        Button("停止") { work?.cancel() }
-                    } else {
-                        Button { perform("appAsk") } label: {
-                            Image(systemName: "arrow.up").font(.headline).foregroundStyle(.white)
-                                .frame(width: 42, height: 42).background(ReaderTheme.assistant, in: Circle())
-                        }.accessibilityLabel("发送")
-                            .disabled(thread?.configured != true || thread?.busy == true || input.utf16.count > 4000 || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }.padding([.horizontal, .bottom])
+                timeline
+                composer
             }
             .background(ReaderTheme.canvas.ignoresSafeArea())
             .foregroundStyle(ReaderTheme.ink)
@@ -100,19 +43,95 @@ struct ReaderAssistant: View {
             let draft = client.drafts[context.page] ?? .init()
             input = draft.question
             quotes = draft.quotes
-            let quote = ReaderText.limited(ReaderText.redacted(context.quote), to: 8000)
-            if !quote.isEmpty && !quotes.contains(quote) {
-                if quotes.count < 8 && quotes.joined().utf16.count + quote.utf16.count <= 12000 {
-                    quotes.append(quote)
-                } else {
-                    error = "引用已满，请移除部分内容后重新选择。"
-                }
-            }
+            addQuote(context.quote)
         }
         .onDisappear {
             work?.cancel()
             client.drafts[context.page] = input.isEmpty && quotes.isEmpty ? nil : .init(question: input, quotes: quotes)
         }
+    }
+
+    private var timeline: some View {
+        ChatTimeline(generating: busy, hasMessages: thread?.turns.isEmpty == false || !outgoing.isEmpty) { _ in
+            LazyVStack(alignment: .leading, spacing: 16) {
+                if let thread {
+                    if thread.turns.isEmpty && outgoing.isEmpty {
+                        ChatIntroduction(title: "问问这篇内容") {
+                            Text(thread.configured ? "可以选取正文加入对话。" : "当前账号尚未配置模型。")
+                                .foregroundStyle(ReaderTheme.muted)
+                        }
+                    }
+                    ForEach(thread.turns.indices, id: \.self) { index in
+                        readerTurn(thread.turns[index], at: index)
+                    }
+                }
+                if !outgoing.isEmpty {
+                    ChatMessageCard(text: outgoing, isUser: true) { EmptyView() }
+                }
+                if busy {
+                    ProgressView(outgoing.isEmpty ? "正在读取会话" : "正在回复").font(.subheadline)
+                } else if thread?.busy == true {
+                    Button("本页仍在生成回复，点此刷新") { perform("load") }
+                }
+                if let error {
+                    Text(error).foregroundStyle(ReaderTheme.muted)
+                    Button("重新读取会话") { perform("load") }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    @ViewBuilder private func readerTurn(_ turn: ReaderThread.Turn, at index: Int) -> some View {
+        ChatMessageCard(text: turn.question, isUser: true) {
+            if let selections = turn.selections, !selections.isEmpty {
+                DisclosureGroup("引用内容 · \(selections.count)") {
+                    Text(selections.joined(separator: "\n\n")).textSelection(.enabled)
+                }.font(.footnote)
+            }
+        }
+        if answers.indices.contains(index) {
+            let blocks = answers[index]
+            VStack(alignment: .leading, spacing: 10) {
+                ChatAuthorLabel(model: turn.model ?? "阅读助手")
+                ForEach(blocks.indices, id: \.self) { item in
+                    ReaderBlockView(block: blocks[item], context: nil)
+                }
+                let plain = blocks.map(\.text).joined(separator: "\n\n")
+                if !plain.isEmpty {
+                    ChatReplyActions(text: plain, markdown: false, quote: busy ? nil : addQuote)
+                }
+            }
+        }
+    }
+
+    private var composer: some View {
+        ChatComposerPanel {
+            if preview && !settings {
+                ScrollView { Text(excerpt).font(.footnote).textSelection(.enabled) }.frame(maxHeight: 110)
+            }
+            if !quotes.isEmpty { quoteList }
+            TextField("问点什么…", text: $input, axis: .vertical)
+                .lineLimit(1...5).frame(minHeight: 44)
+                .disabled(busy)
+        } controls: {
+            if !settings { controls } else { Spacer() }
+            ChatSendButton(generating: busy, compact: true) {
+                if busy { work?.cancel() } else { perform("appAsk") }
+            }
+            .disabled(!busy && (thread?.configured != true || thread?.busy == true || input.utf16.count > 4000 ||
+                                input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+        }
+    }
+
+    private func addQuote(_ value: String) {
+        let quote = ReaderText.limited(ReaderText.redacted(value), to: 8000)
+        guard !quote.isEmpty, !quotes.contains(quote) else { return }
+        guard quotes.count < 8, quotes.joined().utf16.count + quote.utf16.count <= 12000 else {
+            error = "引用已满，请移除部分内容后重新选择。"
+            return
+        }
+        quotes.append(quote)
     }
 
     private var quoteList: some View {
@@ -180,7 +199,6 @@ struct ReaderAssistant: View {
             Button(model.isEmpty ? "模型设置" : model) { settings.toggle() }
                 .lineLimit(1).foregroundStyle(ReaderTheme.muted)
         }.font(.system(size: 13)).disabled(busy)
-        if preview { ScrollView { Text(excerpt).font(.footnote).textSelection(.enabled) }.frame(maxHeight: 110) }
     }
 
     private func perform(_ action: String) {
@@ -204,8 +222,9 @@ struct ReaderAssistant: View {
                     payload["pageText"] = include ? excerpt : ""
                 }
                 let result: ReaderThread = try await client.json("assistant", payload)
-                answers = await Task.detached { result.turns.map { ReaderMarkup.read($0.answerHtml) } }.value
+                let parsed = await Task.detached { result.turns.map { ReaderMarkup.read($0.answerHtml) } }.value
                 try Task.checkCancellation()
+                answers = parsed
                 thread = result
                 if model.isEmpty {
                     let previous = result.turns.last

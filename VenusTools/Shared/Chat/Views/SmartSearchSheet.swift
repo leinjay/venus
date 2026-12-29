@@ -51,64 +51,42 @@ struct SmartSearchSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var drawerHeight: PresentationDetent = .large
-    @State private var followReply = true
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        LazyVStack(alignment: .leading, spacing: 18) {
-                            if conversation.messages.isEmpty { introduction }
-                            ForEach(conversation.messages) { message in
-                                ChatMessageCard(text: message.state == .receiving && message.searchedWeb ? (conversation.agent?.preview ?? "") : message.text,
-                                                isUser: message.isUser, state: message.state,
-                                                trace: message.state == .receiving ? conversation.agent?.trace : message.trace) {
-                                    if let error = message.error {
-                                        Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
-                                    }
-                                    if let results = message.results, !results.isEmpty {
-                                        SmartSearchResultList(results: results, onOpen: onOpen)
-                                    }
+            ChatTimeline(generating: conversation.generating, hasMessages: !conversation.messages.isEmpty) { _ in
+                VStack(spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        if conversation.messages.isEmpty { introduction }
+                        ForEach(conversation.messages) { message in
+                            ChatMessageCard(text: message.state == .receiving && message.searchedWeb ? (conversation.agent?.preview ?? "") : message.text,
+                                            isUser: message.isUser, state: message.state,
+                                            trace: message.state == .receiving ? conversation.agent?.trace : message.trace) {
+                                if let error = message.error {
+                                    Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
                                 }
-                                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: message.state)
-                                .id(message.id)
+                                if let results = message.results, !results.isEmpty {
+                                    SmartSearchResultList(results: results, onOpen: onOpen)
+                                }
                             }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 12)
-                        .padding(.bottom, 6)
-                        Color.clear.frame(height: 1).id("smart-search-bottom")
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .chatTranscript(draft: $conversation.input, focused: $focused, busy: conversation.generating)
-                .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
-                .onPreferenceChange(ChatStreamHeightKey.self) { _ in
-                    if followReply && conversation.generating { proxy.scrollTo("smart-search-bottom", anchor: .bottom) }
-                }
-                .onChange(of: conversation.messages.last?.id) { _, _ in
-                    if followReply { proxy.scrollTo("smart-search-bottom", anchor: .bottom) }
-                }
-                .onChange(of: conversation.messages.last?.state) { _, state in
-                    if followReply, state != .receiving, let id = conversation.messages.last?.id { proxy.scrollTo(id, anchor: .top) }
-                }
-                .overlay(alignment: .bottom) {
-                    if !followReply && !conversation.messages.isEmpty {
-                        ChatJumpToLatestButton {
-                            followReply = true
-                            if let id = conversation.messages.last?.id { proxy.scrollTo(id, anchor: .top) }
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: message.state)
+                            .id(message.id)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 12)
+                    .padding(.bottom, 6)
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(conversation.agent) }
+                .padding(.horizontal, 16)
             }
+            .chatTranscript(draft: $conversation.input, focused: $focused, busy: conversation.generating)
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(conversation.agent) }
             .background(AppTheme.canvas.ignoresSafeArea())
             .navigationTitle(scope.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !conversation.messages.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) { Button("新对话") { conversation.reset(); followReply = true } }
+                    ToolbarItem(placement: .topBarLeading) { Button("新对话") { conversation.reset() } }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
             }
@@ -152,7 +130,6 @@ struct SmartSearchSheet: View {
         if conversation.generating { conversation.stop() }
         else {
             focused = false
-            followReply = true
             conversation.send(scope: scope, calendar: calendar, match: match)
         }
     }

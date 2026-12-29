@@ -20,7 +20,6 @@ struct RecordingAnalysisView: View {
     @State private var error: String?
     @State private var canRetry = false
     @State private var summaryRequested = false
-    @State private var followReply = true
 
     private var generating: Bool { request != nil }
     private var modelConversation: ModelConversation { .recordingAnalysis(item.id) }
@@ -33,61 +32,44 @@ struct RecordingAnalysisView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        if let cache, !cacheMatchesTranscript {
-                            ForEach(cache.messages) { message in
-                                bubble(message)
-                            }
-                        }
-                        if messages.isEmpty && !generating {
-                            Button { send(RecordingAnalysisPrompt.inspectionRequest, initial: true) } label: {
-                                Label("生成考察报告", systemImage: "sparkles")
-                            }.buttonStyle(.borderedProminent)
-                        }
-                        ForEach(messages) { message in
+            ChatTimeline(generating: generating, hasMessages: !messages.isEmpty || cache != nil) { _ in
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if let cache, !cacheMatchesTranscript {
+                        ForEach(cache.messages) { message in
                             bubble(message)
                         }
-                        if let agent, generating || canRetry {
-                            ChatMessageCard(text: partial, isUser: false, trace: agent.trace) {
-                                if canRetry && agent.committed {
-                                    Text("本轮已执行的任务操作仍然有效。").font(.footnote).foregroundStyle(AppTheme.secondary)
-                                }
+                    }
+                    if messages.isEmpty && !generating {
+                        Button { send(RecordingAnalysisPrompt.inspectionRequest, initial: true) } label: {
+                            Label("生成考察报告", systemImage: "sparkles")
+                        }.buttonStyle(.borderedProminent)
+                    }
+                    ForEach(messages) { message in
+                        bubble(message)
+                    }
+                    if let agent, generating || canRetry {
+                        ChatMessageCard(text: partial, isUser: false, trace: agent.trace) {
+                            if canRetry && agent.committed {
+                                Text("本轮已执行的任务操作仍然有效。").font(.footnote).foregroundStyle(AppTheme.secondary)
                             }
                         }
-                        if let error {
-                            VStack(alignment: .leading, spacing: 9) {
-                                Text(error).font(.caption).foregroundStyle(AppTheme.terracotta)
-                                if canRetry, let last = messages.last, last.role == .user {
-                                    Button("重试回复") {
-                                        send(last.text, initial: summaryRequested, append: false)
-                                    }.font(.caption.weight(.semibold))
-                                        .disabled(generating || !transcriptionAvailable)
-                                }
+                    }
+                    if let error {
+                        VStack(alignment: .leading, spacing: 9) {
+                            Text(error).font(.caption).foregroundStyle(AppTheme.terracotta)
+                            if canRetry, let last = messages.last, last.role == .user {
+                                Button("重试回复") {
+                                    send(last.text, initial: summaryRequested, append: false)
+                                }.font(.caption.weight(.semibold))
+                                    .disabled(generating || !transcriptionAvailable)
                             }
-                            .surfaceCard(padding: 12)
                         }
-                        Color.clear.frame(height: 1).id("analysis-bottom")
-                    }
-                    .padding(16)
-                }
-                .chatTranscript(draft: $input, focused: $focused, busy: generating || !transcriptionAvailable)
-                .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
-                .onChange(of: messages.count) { _, _ in if followReply { proxy.scrollTo("analysis-bottom", anchor: .bottom) } }
-                .onChange(of: partial) { _, _ in if followReply { proxy.scrollTo("analysis-bottom", anchor: .bottom) } }
-                .onPreferenceChange(ChatStreamHeightKey.self) { _ in
-                    if followReply && generating { proxy.scrollTo("analysis-bottom", anchor: .bottom) }
-                }
-                .overlay(alignment: .bottom) {
-                    if !followReply && (!messages.isEmpty || cache != nil) {
-                        ChatJumpToLatestButton {
-                            followReply = true
-                            proxy.scrollTo("analysis-bottom", anchor: .bottom)
-                        }
+                        .surfaceCard(padding: 12)
                     }
                 }
+                .padding(16)
             }
+            .chatTranscript(draft: $input, focused: $focused, busy: generating || !transcriptionAvailable)
             composer.conversationControls(agent)
         }
         .onAppear { restore() }
@@ -152,7 +134,6 @@ struct RecordingAnalysisView: View {
         error = nil
         canRetry = false
         partial = ""
-        followReply = true
         let id = UUID()
         token = id
         let context = item.analysisContext

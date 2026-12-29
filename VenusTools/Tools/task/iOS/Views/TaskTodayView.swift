@@ -17,7 +17,6 @@ struct TaskTodayView: View {
     @State private var failureReason: String?
     @State private var failedQuestion: String?
     @State private var modelExpanded = false
-    @State private var followReply = true
     @State private var conversationDay = ""
     @State private var conversationWritable = true
     @State private var memoryError: String?
@@ -35,69 +34,48 @@ struct TaskTodayView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text(overview.headline).font(.subheadline.weight(.medium)).foregroundStyle(AppTheme.pine)
-                            if let memoryError { Text(memoryError).font(.caption).foregroundStyle(AppTheme.terracotta) }
-                            ForEach(messages) { message in
-                                DailyMessageRow(message: message,
-                                                trace: message.state == .receiving ? agent?.trace : AssistantTrace.restore(message.analysisData))
-                                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: message.state)
-                                .id(message.id)
-                            }
-                            if fallback { Text("已使用本机固定摘要，任务统计来自真实记录。").font(.caption2).foregroundStyle(AppTheme.secondary) }
-                            if let failureReason {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text(failureReason).font(.caption).foregroundStyle(AppTheme.secondary).textSelection(.enabled)
-                                    HStack {
-                                        Button("重试") { generate(question: failedQuestion ?? "", appendUserMessage: false) }
-                                        Spacer()
-                                        Button("检查模型") { withAnimation { modelExpanded = true; proxy.scrollTo("summary-model", anchor: .center) } }
-                                    }.font(.caption.weight(.medium)).disabled(generating)
-                                }.surfaceCard(padding: 14)
-                            }
-                            Color.clear.frame(height: 1).id("summary-bottom")
-                            DisclosureGroup("查看完整任务清单") {
-                                VStack(alignment: .leading, spacing: 14) {
-                                    taskGroup("今日待办", tasks: overview.pending)
-                                    taskGroup("逾期", tasks: overview.overdue)
-                                    taskGroup("今天已完成", tasks: overview.completed)
-                                    taskGroup("未安排", tasks: unplanned)
-                                }.padding(.top, 12)
-                            }.font(.subheadline).surfaceCard(padding: 14)
-                            DisclosureGroup("今日总结模型", isExpanded: $modelExpanded) {
-                                Text("这里的概览和问答使用本对话的模型。更改后可重试或刷新。")
-                                    .font(.caption).foregroundStyle(AppTheme.secondary).padding(.vertical, 8)
-                                ModelBindingPanel(purpose: .summary, conversation: modelConversation, onManage: onManageModels)
-                                    .disabled(generating)
-                            }
-                                .font(.subheadline).surfaceCard(padding: 14)
-                                .id("summary-model")
-                        }.padding(16)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: messages.count)
-                    }
-                    .chatTranscript(draft: $input, focused: $focused, busy: generating)
-                    .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
-                    .onChange(of: messages.last?.text) { _, _ in
-                        if followReply, let id = messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
-                    }
-                    .onPreferenceChange(ChatStreamHeightKey.self) { _ in
-                        if followReply, let id = messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
-                    }
-                    .onChange(of: messages.count) { _, _ in
-                        guard followReply, let id = messages.last?.id else { return }
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { proxy.scrollTo(id, anchor: .top) }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if !followReply && !messages.isEmpty {
-                            ChatJumpToLatestButton {
-                                followReply = true
-                                proxy.scrollTo("summary-bottom", anchor: .bottom)
-                            }
+                ChatTimeline(generating: generating, hasMessages: !messages.isEmpty, inlineEnd: true) { proxy in
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(overview.headline).font(.subheadline.weight(.medium)).foregroundStyle(AppTheme.pine)
+                        if let memoryError { Text(memoryError).font(.caption).foregroundStyle(AppTheme.terracotta) }
+                        ForEach(messages) { message in
+                            DailyMessageRow(message: message,
+                                            trace: message.state == .receiving ? agent?.trace : AssistantTrace.restore(message.analysisData))
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: message.state)
+                            .id(message.id)
                         }
-                    }
+                        if fallback { Text("已使用本机固定摘要，任务统计来自真实记录。").font(.caption2).foregroundStyle(AppTheme.secondary) }
+                        if let failureReason {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(failureReason).font(.caption).foregroundStyle(AppTheme.secondary).textSelection(.enabled)
+                                HStack {
+                                    Button("重试") { generate(question: failedQuestion ?? "", appendUserMessage: false) }
+                                    Spacer()
+                                    Button("检查模型") { withAnimation { modelExpanded = true; proxy.scrollTo("summary-model", anchor: .center) } }
+                                }.font(.caption.weight(.medium)).disabled(generating)
+                            }.surfaceCard(padding: 14)
+                        }
+                        ChatTimelineEnd()
+                        DisclosureGroup("查看完整任务清单") {
+                            VStack(alignment: .leading, spacing: 14) {
+                                taskGroup("今日待办", tasks: overview.pending)
+                                taskGroup("逾期", tasks: overview.overdue)
+                                taskGroup("今天已完成", tasks: overview.completed)
+                                taskGroup("未安排", tasks: unplanned)
+                            }.padding(.top, 12)
+                        }.font(.subheadline).surfaceCard(padding: 14)
+                        DisclosureGroup("今日总结模型", isExpanded: $modelExpanded) {
+                            Text("这里的概览和问答使用本对话的模型。更改后可重试或刷新。")
+                                .font(.caption).foregroundStyle(AppTheme.secondary).padding(.vertical, 8)
+                            ModelBindingPanel(purpose: .summary, conversation: modelConversation, onManage: onManageModels)
+                                .disabled(generating)
+                        }
+                            .font(.subheadline).surfaceCard(padding: 14)
+                            .id("summary-model")
+                    }.padding(16)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: messages.count)
                 }
+                .chatTranscript(draft: $input, focused: $focused, busy: generating)
                 ChatComposer(purpose: .summary, conversation: modelConversation, draftText: $input,
                              generating: generating, canSend: generating || (input.count <= ChatInput.limit && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
                              optionsDisabled: generating, onSend: {
@@ -194,7 +172,7 @@ struct TaskTodayView: View {
     private func generate(question: String = "", appendUserMessage: Bool = true) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard question.count <= ChatInput.limit else { return }
-        cancel(); now = Date(); fallback = false; focused = false; followReply = true
+        cancel(); now = Date(); fallback = false; focused = false
         restoreConversation()
         failureReason = nil; failedQuestion = nil
         let snapshot = overview, current = token, revision = store.revision

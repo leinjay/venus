@@ -97,9 +97,29 @@ final class ConversationRun {
     private(set) var committed = false
     private(set) var web: ModelWebReply?
     private(set) var preview = ""
+    @ObservationIgnored private var streamID: UUID?
     @ObservationIgnored private var decision: AsyncStream<Bool>.Continuation?
     @ObservationIgnored private var evidence = ""
     @ObservationIgnored private var basis = ""
+
+    /// A retry or a new scene step replaces the old stream. Late packets cannot
+    /// overwrite its successor, even while both belong to the same user turn.
+    private func beginStream(_ onProgress: (@MainActor @Sendable (String) -> Void)? = nil) -> UUID {
+        let id = UUID()
+        streamID = id
+        if !preview.isEmpty {
+            preview = ""
+            onProgress?("")
+        }
+        return id
+    }
+
+    private func publish(_ text: String, from id: UUID,
+                         onProgress: (@MainActor @Sendable (String) -> Void)? = nil) {
+        guard active, streamID == id, !text.isEmpty, preview != text else { return }
+        preview = text
+        onProgress?(text)
+    }
 
     init(_ purpose: ModelPurpose, _ conversation: ModelConversation, memory: SceneConversation? = nil) {
         self.memory = memory ?? SceneConversation.make(conversation)
@@ -156,6 +176,8 @@ final class ConversationRun {
             guard let self else { throw CancellationError() }
             try self.check()
             let instructions = phase == .answering ? system + Self.replyStyle : system
+            let stream = self.beginStream()
+            defer { self.streamID = nil }
             let value = try await ConfiguredModelService.shared.respond(
                 purpose: self.purpose, system: instructions,
                 prompt: self.enriched(prompt), imageJPEGs: images,
@@ -163,7 +185,7 @@ final class ConversationRun {
                 onProgress: { [weak self] partial in
                     guard phase == .answering, let self, self.active else { return }
                     let message = ModelReplyPreview.message(in: partial)
-                    if !message.isEmpty { self.preview = String(message.prefix(2000)) }
+                    self.publish(String(message.prefix(2000)), from: stream)
                 })
             try self.check()
             self.trace.confirmDelivery(of: self.pendingPlannerResults, remote: self.remote)
@@ -195,7 +217,7 @@ final class ConversationRun {
                 if !failed {
                     if action == .web { self.web = tools.web }
                     if action.writes { self.committed = true }
-                    self.destinations[self.trace.steps.count] = tools.links
+                    if action != .memory { self.destinations[self.trace.steps.count] = tools.links }
                     self.pendingPlannerResults.append(self.trace.steps.count)
                 }
                 self.trace.record(action.title, summary, failed: failed)
@@ -275,11 +297,13 @@ final class ConversationRun {
 
     private func request(instructions: String, prompt: String, images: [Data], structured: Bool,
                          readingFilters: Bool, onProgress: (@MainActor @Sendable (String) -> Void)?) async throws -> String {
+        let stream = beginStream(onProgress)
+        defer { streamID = nil }
         let output = try await ConfiguredModelService.shared.respond(
             purpose: purpose, system: instructions, prompt: enriched(prompt + evidence), imageJPEGs: images,
             conversation: conversation, expectedFingerprint: fingerprint, webContext: web,
             onActivity: { [weak self] phase in
-                guard let self, self.active else { return }
+                guard let self, self.active, self.streamID == stream else { return }
                 if phase == .validating { self.answering("正在核对结果") }
             }, onProgress: { [weak self] raw in
                 guard let self, self.active else { return }
@@ -288,10 +312,7 @@ final class ConversationRun {
                 if self.purpose == .summary { text = ModelReplyPreview.summaryText(in: raw) }
                 else if structured { text = ModelReplyPreview.message(in: raw) }
                 else { text = ModelReplyPreview.publicText(in: raw) }
-                if !text.isEmpty {
-                    self.preview = text
-                    onProgress?(text)
-                }
+                self.publish(text, from: stream, onProgress: onProgress)
             })
         try check()
         trace.confirmDelivery(of: pendingResults + pendingPlannerResults, remote: remote)
@@ -328,7 +349,7 @@ final class ConversationRun {
         return false
     }
 
-    /// Native tools use the same one-shot approval as the AgentRunKit tools.
+    /// Scene tools and planned tools share one single-use approval.
     func require(title: String, symbol: String, detail: String) async throws {
         try check()
         preview = ""
@@ -354,6 +375,7 @@ final class ConversationRun {
         decision?.finish()
         decision = nil
         approval = nil
+        streamID = nil
         trace.finish(state, basis: basis.isEmpty ? fallback : basis)
         pendingResults.removeAll()
         pendingPlannerResults.removeAll()

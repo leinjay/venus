@@ -154,6 +154,9 @@
 		DF372FA0B467FBF3FCB05981 /* AIReplyText.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9A937D4C07817BB6FFE41EC /* AIReplyText.swift */; };
 		24008D64150DF5AEE7839490 /* AIResponseActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7BADDFC549E2073DD99A370 /* AIResponseActivity.swift */; };
 		A9564CE994E3C2C3F07FFB3B /* ChatMessageContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0821F137273D584412ACDB /* ChatMessageContent.swift */; };
+		D95E260459D94DD68D116763 /* ChatTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD4366ADB64643C1BD9B4FCC /* ChatTimeline.swift */; };
+		35BC6670BAC54C26883D2CC3 /* ChatReplyActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E298121121498C9665C761 /* ChatReplyActions.swift */; };
+		42A6C75419454F65A0DC0B31 /* ChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D49E794B5743EAB441947F /* ChatComposer.swift */; };
 		C66000000000000000000011 /* ChatVoiceInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C66000000000000000000001 /* ChatVoiceInput.swift */; };
 		BE5449F2974B4F2DACF240D2 /* SmartSearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB640414E7FF4634AB59702E /* SmartSearchSheet.swift */; };
 		F81B00110000000000000003 /* ChatFileImportButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = F81B00110000000000000004 /* ChatFileImportButton.swift */; };
@@ -205,7 +208,6 @@
 		DB3A71C46FC24BCEAF92A344 /* AssistantHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3978FA5A7642549F7E1F7F /* AssistantHome.swift */; };
 		14F8A167A60FDE23DA34565A /* VenusAssistant-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */; };
 		097CF6B30AF3F39D4333B2FB /* AIElementsUI in Frameworks */ = {isa = PBXBuildFile; productRef = 470D79337FF4FB5D23B7896A /* AIElementsUI */; };
-		B48653D6A64C7642A02762FD /* AgentRunKit in Frameworks */ = {isa = PBXBuildFile; productRef = 04E0F6FEE41793691C2B7004 /* AgentRunKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -394,6 +396,9 @@
 		E9A937D4C07817BB6FFE41EC /* AIReplyText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/AIReplyText.swift; sourceTree = SOURCE_ROOT; };
 		E7BADDFC549E2073DD99A370 /* AIResponseActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/AIResponseActivity.swift; sourceTree = SOURCE_ROOT; };
 		CA0821F137273D584412ACDB /* ChatMessageContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatMessageContent.swift; sourceTree = SOURCE_ROOT; };
+		CD4366ADB64643C1BD9B4FCC /* ChatTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatTimeline.swift; sourceTree = SOURCE_ROOT; };
+		E1E298121121498C9665C761 /* ChatReplyActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatReplyActions.swift; sourceTree = SOURCE_ROOT; };
+		C7D49E794B5743EAB441947F /* ChatComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatComposer.swift; sourceTree = SOURCE_ROOT; };
 		C66000000000000000000001 /* ChatVoiceInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatVoiceInput.swift; sourceTree = SOURCE_ROOT; };
 		CB640414E7FF4634AB59702E /* SmartSearchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/SmartSearchSheet.swift; sourceTree = SOURCE_ROOT; };
 		F81B00110000000000000004 /* ChatFileImportButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Shared/Chat/Views/ChatFileImportButton.swift; sourceTree = SOURCE_ROOT; };
@@ -455,7 +460,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				097CF6B30AF3F39D4333B2FB /* AIElementsUI in Frameworks */,
-				B48653D6A64C7642A02762FD /* AgentRunKit in Frameworks */,
 				B10000000000000000000013 /* WatchConnectivity.framework in Frameworks */,
 				BD3500000000000000000002 /* VenusGPTProxy.xcframework in Frameworks */,
 			);
@@ -591,6 +595,9 @@
 				E7BADDFC549E2073DD99A370 /* AIResponseActivity.swift */,
 				F760F13E22CD9307D73D7351 /* ChatMarkdownText.swift */,
 				CA0821F137273D584412ACDB /* ChatMessageContent.swift */,
+				CD4366ADB64643C1BD9B4FCC /* ChatTimeline.swift */,
+				E1E298121121498C9665C761 /* ChatReplyActions.swift */,
+				C7D49E794B5743EAB441947F /* ChatComposer.swift */,
 				C66000000000000000000001 /* ChatVoiceInput.swift */,
 				CB640414E7FF4634AB59702E /* SmartSearchSheet.swift */,
 				F81B00110000000000000004 /* ChatFileImportButton.swift */,
@@ -1144,7 +1151,6 @@
 			);
 			name = VenusTools;
 			packageProductDependencies = (
-				04E0F6FEE41793691C2B7004 /* AgentRunKit */,
 				470D79337FF4FB5D23B7896A /* AIElementsUI */,
 			);
 			productName = VenusTools;
@@ -1242,7 +1248,6 @@
 			);
 			mainGroup = A20000000000000000000001;
 			packageReferences = (
-				6FFAF7BBD0C9D549CB7DA9B7 /* AgentRunKit */,
 				DF3C33B84AFCFB84F5BA4345 /* ShadKit */,
 			);
 			productRefGroup = A20000000000000000000002 /* Products */;
@@ -1384,6 +1389,9 @@
 				DF372FA0B467FBF3FCB05981 /* AIReplyText.swift in Sources */,
 				24008D64150DF5AEE7839490 /* AIResponseActivity.swift in Sources */,
 				A9564CE994E3C2C3F07FFB3B /* ChatMessageContent.swift in Sources */,
+				D95E260459D94DD68D116763 /* ChatTimeline.swift in Sources */,
+				35BC6670BAC54C26883D2CC3 /* ChatReplyActions.swift in Sources */,
+				42A6C75419454F65A0DC0B31 /* ChatComposer.swift in Sources */,
 				C66000000000000000000011 /* ChatVoiceInput.swift in Sources */,
 				BE5449F2974B4F2DACF240D2 /* SmartSearchSheet.swift in Sources */,
 				F81B00110000000000000003 /* ChatFileImportButton.swift in Sources */,
@@ -1922,13 +1930,9 @@
 		DF3C33B84AFCFB84F5BA4345 /* ShadKit */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/jasonkneen/ShadKit.git"; requirement = {kind = exactVersion; version = 0.3.0; }; };
 /* End XCRemoteSwiftPackageReference section */
 
-/* Begin XCLocalSwiftPackageReference section */
-		6FFAF7BBD0C9D549CB7DA9B7 /* AgentRunKit */ = {isa = XCLocalSwiftPackageReference; relativePath = Vendor/AgentRunKit; };
-/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		470D79337FF4FB5D23B7896A /* AIElementsUI */ = {isa = XCSwiftPackageProductDependency; package = DF3C33B84AFCFB84F5BA4345 /* ShadKit */; productName = AIElementsUI; };
-		04E0F6FEE41793691C2B7004 /* AgentRunKit */ = {isa = XCSwiftPackageProductDependency; package = 6FFAF7BBD0C9D549CB7DA9B7 /* AgentRunKit */; productName = AgentRunKit; };
 /* End XCSwiftPackageProductDependency section */
 
 

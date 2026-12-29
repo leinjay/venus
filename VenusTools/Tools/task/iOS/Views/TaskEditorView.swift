@@ -40,7 +40,6 @@ struct TaskEditorView: View {
     @State private var restoredNotice: String?
     @State private var modelSettings = false
     @State private var openSettingsAfterDismiss = false
-    @State private var followReply = true
     @State private var editorVisible = false
     @State private var assistantID: UUID?
     @State private var sentMessage: TaskMessage?
@@ -61,7 +60,6 @@ struct TaskEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var finished = false
     @State private var confirmingDiscard = false
-    @State private var conversationHeight: CGFloat = 0
     @State private var conflicts: [TaskField] = []
     @State private var conflictingTask: ReminderItem?
     @State private var saveConflicts: [TaskField] = []
@@ -335,70 +333,35 @@ struct TaskEditorView: View {
     }
 
     private var conversation: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if let restoredNotice {
-                            Text(restoredNotice).font(.caption).foregroundStyle(AppTheme.secondary)
-                        }
-                        if draft.messages.isEmpty {
-                            ChatIntroduction(title: "从一件想做的事开始") {
-                                Text("说说你想做的事，也可以切到属性表单调整。离开后会自动保留草稿。")
-                                    .font(.subheadline).foregroundStyle(AppTheme.secondary)
-                            }
-                        }
-                        ForEach(draft.messages) { message in messageRow(message).id(message.id) }
-                        if draft.supportsTaskList, draft.tasks.count > 1 {
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text("任务草稿列表").font(.headline)
-                                draftTaskSwitcher
-                            }.surfaceCard()
-                        }
-                        conversationMaterials
+        ChatTimeline(generating: processing, hasMessages: !draft.messages.isEmpty) { _ in
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let restoredNotice {
+                        Text(restoredNotice).font(.caption).foregroundStyle(AppTheme.secondary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 12)
-                    .padding(.bottom, 6)
-                    Color.clear.frame(height: 1).id("conversation-bottom")
-                }
-                .padding(.horizontal, 16)
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear.preference(key: ChatScrollMetricsKey.self, value: ChatScrollMetrics(contentHeight: geometry.size.height))
+                    if draft.messages.isEmpty {
+                        ChatIntroduction(title: "从一件想做的事开始") {
+                            Text("说说你想做的事，也可以切到属性表单调整。离开后会自动保留草稿。")
+                                .font(.subheadline).foregroundStyle(AppTheme.secondary)
+                        }
                     }
-                }
-            }
-            .background {
-                GeometryReader { geometry in
-                    Color.clear.preference(key: ChatScrollMetricsKey.self, value: ChatScrollMetrics(viewportHeight: geometry.size.height))
-                }
-            }
-            .chatTranscript(draft: $draft.input, focused: $inputFocused, busy: processing || voiceHold.isActive || isRecording || transcribing, prepare: { voiceMode = false; voiceReviewOriginal = nil })
-            .simultaneousGesture(DragGesture().onChanged { _ in followReply = false })
-            .onPreferenceChange(ChatScrollMetricsKey.self) { metrics in
-                let grew = metrics.contentHeight > conversationHeight + 0.5
-                conversationHeight = metrics.contentHeight
-                guard followReply, grew, metrics.viewportHeight > 0,
-                      metrics.contentHeight > metrics.viewportHeight else { return }
-                // Run after layout; one nonanimated adjustment per actual height increase.
-                Task { @MainActor in
-                    await Task.yield()
-                    guard followReply else { return }
-                    var transaction = Transaction(); transaction.disablesAnimations = true
-                    withTransaction(transaction) { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if !followReply && !draft.messages.isEmpty {
-                    ChatJumpToLatestButton {
-                        followReply = true
-                        proxy.scrollTo("conversation-bottom", anchor: .bottom)
+                    ForEach(draft.messages) { message in messageRow(message).id(message.id) }
+                    if draft.supportsTaskList, draft.tasks.count > 1 {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("任务草稿列表").font(.headline)
+                            draftTaskSwitcher
+                        }.surfaceCard()
                     }
+                    conversationMaterials
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(agent).pageSwipeExcluded() }
+            .padding(.horizontal, 16)
         }
+        .chatTranscript(draft: $draft.input, focused: $inputFocused, busy: processing || voiceHold.isActive || isRecording || transcribing, prepare: { voiceMode = false; voiceReviewOriginal = nil })
+        .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(agent).pageSwipeExcluded() }
     }
 
     private func messageRow(_ message: TaskMessage) -> some View {
@@ -1091,7 +1054,7 @@ struct TaskEditorView: View {
         let imageJPEGs: [Data]
         do { imageJPEGs = try images.map { try Data(contentsOf: store.imageURL($0), options: .mappedIfSafe) } }
         catch { self.error = "无法读取待发送的图片，请重新选择。"; return }
-        cancelAnalysis(); inputFocused = false; processing = true; followReply = true
+        cancelAnalysis(); inputFocused = false; processing = true
         completedResponseID = nil; appliedFields = []
         let originalDraft = draft
         let conversation = modelConversation

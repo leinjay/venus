@@ -482,6 +482,40 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertTrue(failed.initiallyExpanded)
     }
 
+    @MainActor func testDuplicateCallWithReorderedArgumentsStopsBeforeSecondApproval() async throws {
+        let h = Harness([write, #"{"tool":"create_task","arguments":{"time":"2027-01-15 12:30","title":" 提交周报 "}}"#])
+        _ = try await h.run()
+        XCTAssertEqual(h.approved.count, 1)
+        XCTAssertEqual(h.operations.count, 1)
+        XCTAssertEqual(h.answerCalls, 1)
+    }
+
+    @MainActor func testInvalidatedRunAfterApprovalDoesNotWrite() async {
+        let h = Harness([write, finish])
+        var engine = h.engine
+        engine.retry.check = {
+            if !h.approved.isEmpty { throw CancellationError() }
+        }
+        do {
+            _ = try await engine.run(question: "提交周报", history: "")
+            XCTFail("The approval belongs to a cancelled turn")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(h.approved.count, 1)
+        XCTAssertTrue(h.operations.isEmpty)
+        XCTAssertEqual(h.answerCalls, 0)
+    }
+
+    func testSearchProgressKeepsOneOperationClock() {
+        let start = Date(timeIntervalSince1970: 100)
+        var trace = AssistantTrace(model: "example", started: start)
+        trace.move(to: .working, activity: "联网搜索", plan: ["联网搜索"], now: start)
+        trace.move(to: .working, activity: "检索网页", plan: ["联网搜索"], now: start.addingTimeInterval(4))
+        trace.record("联网搜索", "3 个网页", now: start.addingTimeInterval(6))
+        XCTAssertEqual(trace.steps.count, 1)
+        XCTAssertEqual(trace.steps.first?.duration, 6)
+        XCTAssertTrue(trace.plan.isEmpty)
+    }
+
     func testStoppedRunCannotTurnIntoCompletedResult() {
         var trace = AssistantTrace(model: "model")
         trace.move(to: .waiting, plan: ["确认"])

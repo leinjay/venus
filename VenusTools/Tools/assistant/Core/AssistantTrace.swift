@@ -133,7 +133,10 @@ struct AssistantTrace: Codable, Equatable, Sendable {
                        progress: String? = nil, now: Date = .now) {
         guard active, [.planning, .waiting, .working, .answering].contains(value) else { return }
         if value == .planning || value == .answering { pendingProgress = progress }
-        operationStarted = value == .working ? now : nil
+        // Search providers report several phases for the same operation.
+        if state != .working || value != .working {
+            operationStarted = value == .working ? now : nil
+        }
         state = value
         self.activity = activity
         self.plan = plan
@@ -142,7 +145,7 @@ struct AssistantTrace: Codable, Equatable, Sendable {
     mutating func record(_ title: String, _ summary: String, failed: Bool = false,
                          localOnly: Bool = false, stopped: Bool = false, now: Date = .now) {
         guard active else { return }
-        let duration = activity == title ? operationStarted.map { max(0, now.timeIntervalSince($0)) } : nil
+        let duration = (activity == title || plan.first == title) ? operationStarted.map { max(0, now.timeIntervalSince($0)) } : nil
         steps.append(Step(title: title, summary: String(summary.prefix(220)), failed: failed,
                           progress: pendingProgress, duration: duration, sent: localOnly ? false : nil,
                           stopped: stopped ? true : nil))

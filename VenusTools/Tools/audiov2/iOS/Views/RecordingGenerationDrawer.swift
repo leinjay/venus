@@ -45,7 +45,6 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
     @State private var request: Task<Void, Never>?
     @State private var pending: Pending?
     @Environment(\.assistantWorkspace) private var workspace
-    @State private var follow = true
     @State private var interruption: Pending?
     @State private var applying = false
     @State private var error: String?
@@ -59,55 +58,31 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            if dialogue.turns.isEmpty && pending == nil && interruption == nil { introduction }
-                            ForEach(dialogue.turns) { turn in
-                                ChatMessageCard(text: turn.instruction, isUser: true) { EmptyView() }
-                                ChatMessageCard(text: turn.reply.message, isUser: false, trace: turn.trace) {
-                                    if turn.id == dialogue.turns.last?.id { preview(turn.reply.draft) }
-                                }
-                                .id(turn.id)
+                ChatTimeline(generating: pending != nil, hasMessages: !dialogue.turns.isEmpty || pending != nil || interruption != nil) { _ in
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if dialogue.turns.isEmpty && pending == nil && interruption == nil { introduction }
+                        ForEach(dialogue.turns) { turn in
+                            ChatMessageCard(text: turn.instruction, isUser: true) { EmptyView() }
+                            ChatMessageCard(text: turn.reply.message, isUser: false, trace: turn.trace) {
+                                if turn.id == dialogue.turns.last?.id { preview(turn.reply.draft) }
                             }
-                            if let pending {
-                                ChatMessageCard(text: pending.instruction, isUser: true) { EmptyView() }
-                                ChatMessageCard(text: pending.run.preview, isUser: false, trace: pending.run.trace) { EmptyView() }
-                            } else if let interruption {
-                                ChatMessageCard(text: interruption.instruction, isUser: true) { EmptyView() }
-                                ChatMessageCard(text: interruption.run.preview, isUser: false, trace: interruption.run.trace) { EmptyView() }
-                            }
-                            if let error {
-                                Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
-                            }
-                            Color.clear.frame(height: 1).id("generation-bottom")
+                            .id(turn.id)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                    }
-                    .chatTranscript(draft: $dialogue.input, focused: $focused, busy: pending != nil || applying)
-                    .simultaneousGesture(DragGesture().onChanged { _ in follow = false })
-                    .onPreferenceChange(ChatStreamHeightKey.self) { _ in
-                        if follow && pending != nil { scroll.scrollTo("generation-bottom", anchor: .bottom) }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if !follow {
-                            ChatJumpToLatestButton {
-                                follow = true
-                                scroll.scrollTo("generation-bottom", anchor: .bottom)
-                            }
+                        if let pending {
+                            ChatMessageCard(text: pending.instruction, isUser: true) { EmptyView() }
+                            ChatMessageCard(text: pending.run.preview, isUser: false, trace: pending.run.trace) { EmptyView() }
+                        } else if let interruption {
+                            ChatMessageCard(text: interruption.instruction, isUser: true) { EmptyView() }
+                            ChatMessageCard(text: interruption.run.preview, isUser: false, trace: interruption.run.trace) { EmptyView() }
+                        }
+                        if let error {
+                            Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
                         }
                     }
-                    .onChange(of: pending?.id) { _, id in
-                        if follow && id != nil { scroll.scrollTo("generation-bottom", anchor: .bottom) }
-                    }
-                    .onChange(of: dialogue.turns.last?.id, initial: true) { _, id in
-                        if follow, let id { scroll.scrollTo(id, anchor: .top) }
-                    }
-                    .onChange(of: error) { _, message in
-                        if follow && message != nil { scroll.scrollTo("generation-bottom", anchor: .bottom) }
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
                 }
+                .chatTranscript(draft: $dialogue.input, focused: $focused, busy: pending != nil || applying)
                 composer.conversationControls(pending?.run)
             }
             .background(AppTheme.canvas.ignoresSafeArea())
@@ -116,7 +91,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
             .toolbar {
                 if pending == nil && !dialogue.turns.isEmpty {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("新对话") { dialogue = .init(); error = nil; interruption = nil; follow = true }.disabled(applying)
+                        Button("新对话") { dialogue = .init(); error = nil; interruption = nil }.disabled(applying)
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -185,7 +160,6 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
         dialogue.input = ""
         error = nil
         interruption = nil
-        follow = true
         pending = run
         request = Task {
             do {

@@ -12,52 +12,34 @@ struct AtlasPlannerSheet: View {
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var focused: Bool
     @Environment(\.assistantWorkspace) private var workspace
-    @State private var follow = true
     @State private var includesLocation = false
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if planner.messages.isEmpty { introduction }
-                        ForEach(planner.messages) { message in
-                            ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
-                                            trace: message.state == .receiving ? planner.agent?.trace : message.trace) {
-                                if let error = message.error {
-                                    Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
-                                }
-                                if let web = message.web {
-                                    DisclosureGroup("参考资料") { AtlasWebSources(reply: web) }.font(.footnote)
-                                }
-                                if !message.places.isEmpty { placeMatches(message.places) }
-                                if let route = message.route { routeCard(route) }
+            ChatTimeline(generating: planner.isGenerating, hasMessages: !planner.messages.isEmpty) { _ in
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if planner.messages.isEmpty { introduction }
+                    ForEach(planner.messages) { message in
+                        ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
+                                        trace: message.state == .receiving ? planner.agent?.trace : message.trace) {
+                            if let error = message.error {
+                                Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
                             }
-                            .id(message.id)
+                            if let web = message.web {
+                                DisclosureGroup("参考资料") { AtlasWebSources(reply: web) }.font(.footnote)
+                            }
+                            if !message.places.isEmpty { placeMatches(message.places) }
+                            if let route = message.route { routeCard(route) }
                         }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: 680)
-                    .frame(maxWidth: .infinity)
-                }
-                .chatTranscript(draft: $planner.input, focused: $focused, busy: planner.isGenerating)
-                .simultaneousGesture(DragGesture().onChanged { _ in follow = false })
-                .onPreferenceChange(ChatStreamHeightKey.self) { _ in
-                    if follow, planner.isGenerating, let id = planner.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
-                }
-                .onChange(of: planner.messages.last?.id, initial: true) { _, id in
-                    if follow, let id { proxy.scrollTo(id, anchor: .bottom) }
-                }
-                .onChange(of: planner.messages.last?.state) { _, state in
-                    if follow, state != .receiving, let id = planner.messages.last?.id { proxy.scrollTo(id, anchor: .top) }
-                }
-                .overlay(alignment: .bottom) {
-                    if !follow, let id = planner.messages.last?.id {
-                        ChatJumpToLatestButton { follow = true; proxy.scrollTo(id, anchor: .top) }
+                        .id(message.id)
                     }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(planner.agent) }
+                .padding(16)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
             }
+            .chatTranscript(draft: $planner.input, focused: $focused, busy: planner.isGenerating)
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(planner.agent) }
             .background(AppTheme.canvas.ignoresSafeArea())
             .navigationTitle("AI 地图助手")
             .navigationBarTitleDisplayMode(.inline)
@@ -66,7 +48,7 @@ struct AtlasPlannerSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("模型设置", systemImage: "gearshape", action: onManageModels)
-                        Button("新对话", systemImage: "square.and.pencil") { planner.reset(); follow = true }
+                        Button("新对话", systemImage: "square.and.pencil") { planner.reset() }
                             .disabled(planner.messages.isEmpty && planner.input.isEmpty)
                     } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("对话选项") }
                 }
@@ -153,7 +135,6 @@ struct AtlasPlannerSheet: View {
                 store.locate()
                 return
             }
-            follow = true
             focused = false
             planner.send(context: AtlasPlannerContext(selected: place, current: currentLocation,
                                                       viewport: mapCenter), workspace: workspace)

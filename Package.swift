@@ -6,7 +6,6 @@ let package = Package(
     name: "VenusTaskCore",
     platforms: [.macOS(.v13)],
     products: [.library(name: "VenusTaskCore", targets: ["VenusTaskCore"])],
-    dependencies: [.package(path: "Vendor/AgentRunKit")],
     targets: [
         .target(name: "VenusPerspectiveCore", path: "VenusTools/Tools/perspective/iOS/Models"),
         .testTarget(name: "VenusPerspectiveTests", dependencies: ["VenusPerspectiveCore"], path: "Tests/Perspective"),
@@ -14,7 +13,7 @@ let package = Package(
         .testTarget(name: "VenusSyncTests", dependencies: ["VenusSyncCore"], path: "Tests/Remote"),
         .target(name: "VenusAtlasCore", path: "VenusTools/Tools/atlas/iOS/Core"),
         .testTarget(name: "VenusAtlasTests", dependencies: ["VenusAtlasCore"], path: "Tests/Atlas"),
-        .target(name: "VenusAssistantCore", dependencies: ["AgentRunKit"], path: "VenusTools/Tools/assistant/Core"),
+        .target(name: "VenusAssistantCore", path: "VenusTools/Tools/assistant/Core"),
         .testTarget(name: "VenusAssistantTests", dependencies: ["VenusAssistantCore"], path: "Tests/Assistant"),
         .target(name: "VenusChatCore", path: "VenusTools/Shared/Chat/Core"),
         .testTarget(name: "VenusChatCoreTests", dependencies: ["VenusChatCore"], path: "Tests/Chat"),
