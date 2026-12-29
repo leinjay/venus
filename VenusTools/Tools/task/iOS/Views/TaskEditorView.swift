@@ -54,6 +54,7 @@ struct TaskEditorView: View {
     @State private var requestID = UUID()
     @State private var processing = false
     @State private var agent: ConversationRun?
+    @State private var disabledTools = Set<AssistantAction>()
     @Environment(\.assistantWorkspace) private var workspace
     @State private var completedResponseID: UUID?
     @State private var appliedFields: [TaskField] = []
@@ -119,7 +120,9 @@ struct TaskEditorView: View {
             do {
                 if let conversation = try store.conversation(task.id) {
                     value.conversationID = conversation.id
-                    if value.messages.isEmpty { value.messages = conversation.messages }
+                    if value.messages.isEmpty || (conversation.messages.isEmpty && conversation.updatedAt >= value.updatedAt) {
+                        value.messages = conversation.messages
+                    }
                 }
             } catch { notice = "历史对话读取失败，原文件已保留；请先保留本页内容再重试。" }
         }
@@ -154,7 +157,7 @@ struct TaskEditorView: View {
             }
             if draft.tab == 0 { conversation } else { form }
         }
-        .background(AppTheme.canvas.ignoresSafeArea())
+        .background((draft.tab == 0 ? ChatColors.canvas : AppTheme.canvas).ignoresSafeArea())
         .coordinateSpace(name: "task-editor")
         .overlay { recordingOverlay }
     }
@@ -178,6 +181,12 @@ struct TaskEditorView: View {
                     if draft.base == nil {
                         Button("舍弃", role: .destructive) { inputFocused = false; confirmingDiscard = true }
                     } else { Button("返回", action: leaveKeepingDraft) }
+                }
+            }
+            if draft.base != nil && draft.tab == 0 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ClearChatButton(action: clearConversation)
+                        .disabled(processing || voiceHold.isActive || isRecording || transcribing || voice.finalizing)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -365,7 +374,7 @@ struct TaskEditorView: View {
     }
 
     private func messageRow(_ message: TaskMessage) -> some View {
-        ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
+        ChatMessageCard(text: message.text, isUser: message.isUser, date: message.date, state: message.state,
                         trace: message.state == .receiving ? agent?.trace : AssistantTrace.restore(message.analysisData)) {
             if let images = message.images, !images.isEmpty { imageThumbnails(images) }
             if message.id == completedResponseID && !appliedFields.isEmpty {
@@ -382,7 +391,6 @@ struct TaskEditorView: View {
             } else if message.state == .failed {
                 Text("回复未完成 · 本轮未应用属性").font(.caption).foregroundStyle(AppTheme.terracotta)
             }
-            if let date = message.date { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(AppTheme.secondary) }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: message.state)
         .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 8)))
@@ -431,6 +439,7 @@ struct TaskEditorView: View {
                             generating: processing, canSend: canSend,
                             optionsDisabled: voiceHold.isActive,
                             showsSend: !voiceMode || (voiceHold.isActive ? voiceHoldShowsAction : processing || !draft.images.isEmpty),
+                            scope: .taskDraft(batch: draft.supportsTaskList), disabledTools: $disabledTools,
                             onSend: { if processing { cancelAnalysis(); persistDraft() } else { submit() } }) {
             if voice.finalizing { HStack(spacing: 8) { ProgressView().controlSize(.mini); Text("正在完成文字识别…") }.font(.caption).foregroundStyle(AppTheme.secondary) }
             retainedAudioControls
@@ -449,6 +458,7 @@ struct TaskEditorView: View {
                 Text("松手转文字 · 上滑到 × 取消").font(.caption2).foregroundStyle(AppTheme.secondary)
             }
         } actions: {
+            Button("按住说话", systemImage: "waveform", action: toggleVoiceMode).disabled(voiceMode || isRecording || transcribing)
             Button("从相册添加图片", systemImage: "photo") { inputFocused = false; photoLibrary = true }
             Button("拍摄", systemImage: "camera") {
                 inputFocused = false
@@ -866,14 +876,34 @@ struct TaskEditorView: View {
         if field == .tags { return task.tags.map { "\($0.key):\($0.value)" }.joined(separator: "、") }
         return field.value(task)
     }
+    private func clearConversation() {
+        guard let base = draft.base, !processing else { return }
+        let previous = draft
+        draft.messages = []
+        draft.input = ""
+        draft.images = []
+        guard persistDraft(clearingConversation: true) else { draft = previous; return }
+        inputFocused = false
+        voiceReviewOriginal = nil
+        restoredNotice = nil
+        agent = nil
+        completedResponseID = nil
+        appliedFields = []
+        disabledTools.removeAll()
+        SceneConversation("task", base.id.uuidString).reset()
+    }
+
     @discardableResult
-    private func persistDraft() -> Bool {
+    private func persistDraft(clearingConversation: Bool = false) -> Bool {
         guard !finished else { return true }
         if let base = draft.base, store.item(base.id) == nil { return true }
         var value = draft
         value.unresolvedConflicts = conflicts; value.conflictProposal = conflictingTask
         let keepForModelSelection = value.base == nil && registry.savedModel(for: modelConversation) != nil
-        do { try store.saveDraft(value, keepForModelSelection: keepForModelSelection); return true }
+        do {
+            try store.saveDraft(value, keepForModelSelection: keepForModelSelection, clearingConversation: clearingConversation)
+            return true
+        }
         catch { self.error = "草稿保存失败：\(error.localizedDescription)"; return false }
     }
     private func cancelAnalysis() {
@@ -1071,7 +1101,8 @@ struct TaskEditorView: View {
             return
         }
         // A saved model can be bound to an older chat ID. Task memory follows the business UUID.
-        let run = ConversationRun(.dialogue, conversation, memory: SceneConversation("task", base.id.uuidString))
+        let run = ConversationRun(.dialogue, conversation, memory: SceneConversation("task", base.id.uuidString),
+                                  disabledTools: disabledTools)
         agent = run
         analysis = Task {
             do {

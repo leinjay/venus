@@ -22,6 +22,7 @@ enum RecordingStorage {
     static var incomingDirectory: URL { root.appendingPathComponent("Incoming", isDirectory: true) }
     static var catalogURL: URL { root.appendingPathComponent("recordings-v1.json") }
     static var analysisHistoryURL: URL { root.appendingPathComponent("analysis-history-v1.json") }
+    static var analysisTemplatesURL: URL { root.appendingPathComponent("analysis-templates-v1.json") }
 
     static func prepare() throws {
         try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)

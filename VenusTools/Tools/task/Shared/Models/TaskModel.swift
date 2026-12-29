@@ -318,6 +318,7 @@ struct TaskDailyConversation: Codable {
     var messages: [TaskMessage] = []
     var input = ""
     var updatedAt = Date()
+    var cleared: Bool?
 }
 
 struct TaskImage: Codable, Identifiable, Equatable {

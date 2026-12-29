@@ -9,7 +9,8 @@ struct VenusCanvasContext {
 struct VenusCanvas<Header: View, Content: View>: View {
     let title: String
     let embeddedHeight: CGFloat
-    var centersContent = false
+    var initialAnchor: UnitPoint = .topLeading
+    var centeringID: AnyHashable?
     var canZoom = true
     var onEnterFullScreen: () -> Void = {}
     @ViewBuilder var header: () -> Header
@@ -36,7 +37,7 @@ struct VenusCanvas<Header: View, Content: View>: View {
     private func surface(fullScreen: Bool) -> some View {
         VenusCanvasSurface(
             title: title, fullScreen: fullScreen, embeddedHeight: embeddedHeight,
-            centersContent: centersContent, canZoom: canZoom, gridStyle: $gridStyle,
+            initialAnchor: initialAnchor, centeringID: centeringID, canZoom: canZoom, gridStyle: $gridStyle,
             toggleFullScreen: {
                 if !fullScreen { onEnterFullScreen() }
                 self.fullScreen = !fullScreen
@@ -64,7 +65,8 @@ private struct VenusCanvasSurface<Header: View, Content: View>: View {
     let title: String
     let fullScreen: Bool
     let embeddedHeight: CGFloat
-    let centersContent: Bool
+    let initialAnchor: UnitPoint
+    let centeringID: AnyHashable?
     let canZoom: Bool
     @Binding var gridStyle: VenusCanvasGridStyle
     let toggleFullScreen: () -> Void
@@ -76,8 +78,6 @@ private struct VenusCanvasSurface<Header: View, Content: View>: View {
     @State private var resetID: UUID?
 
     private enum ScrollTarget { case content }
-
-    private var topAnchor: UnitPoint { centersContent ? .top : .topLeading }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -150,13 +150,14 @@ private struct VenusCanvasSurface<Header: View, Content: View>: View {
                                     } action: { hasSize in
                                         guard hasSize else { return }
                                         if resetID == nil {
-                                            proxy.scrollTo(ScrollTarget.content, anchor: topAnchor)
+                                            proxy.scrollTo(ScrollTarget.content, anchor: initialAnchor)
                                         } else {
                                             withAnimation(.easeOut(duration: 0.2)) {
                                                 proxy.scrollTo(ScrollTarget.content, anchor: .center)
                                             }
                                         }
                                     }
+                                    .id(centeringID)
                                     .id(resetID)
                                     .allowsHitTesting(false)
                             }

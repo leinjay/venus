@@ -2,6 +2,25 @@ import XCTest
 @testable import VenusModelCore
 
 final class GPTModelTests: XCTestCase {
+    func testManagedTencentChatAndSearchUseTheManagerWithoutADeviceKey() throws {
+        let model = AliyunModels.Model(id: AliyunModels.managedID("hy4"), title: "hy4", code: "hy4", isTencent: true)
+        let config = AliyunModels.configuration(for: model, account: AliyunModels.Account())
+        XCTAssertEqual(config.name, "腾讯云 · hy4")
+        XCTAssertNil(config.credentialRef)
+        XCTAssertEqual(try ModelWire.managerSearchModel(config, managerGPT: false), "hy4")
+        let request = try ModelWire.request(config, key: nil, system: "rules", prompt: "hello", managerDomestic: true)
+        XCTAssertEqual(request.url?.absoluteString, AliyunModels.tencentBaseURL + "/chat/completions")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertThrowsError(try ModelWire.request(config, key: nil, system: "", prompt: ""))
+        XCTAssertThrowsError(try ModelWire.request(config, key: "test-aliyun", system: "", prompt: "", managerDomestic: true))
+        let off = AliyunModels.configuration(for: model, effort: ModelReasoningEffort.none)
+        let body = try ModelWire.request(off, key: nil, system: "rules", prompt: "hello", managerDomestic: true)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body.httpBody)) as? [String: Any])
+        XCTAssertEqual(payload["reasoning_effort"] as? String, "no_think")
+        XCTAssertEqual(ModelConfiguration.logo(for: model.code), "HunyuanLogo")
+        XCTAssertEqual(ModelConfiguration.logo(for: "deepseek-v4-pro"), "DeepSeekLogo")
+    }
+
     func testOnlyBailianAndManagedGPTCanRequestManagerSearch() throws {
         for model in AliyunModels.models {
             let config = AliyunModels.configuration(for: model)

@@ -401,11 +401,13 @@ struct ModelListView: View {
                 ForEach(registry.configurations) { config in
                     NavigationLink {
                         ScrollView { AliyunUsageCard(configuration: config).padding() }
-                            .navigationTitle(config.name).navigationBarTitleDisplayMode(.inline)
+                            .navigationTitle(config.displayTitle).navigationBarTitleDisplayMode(.inline)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(config.name).font(.headline)
-                            Text(config.modelID).font(.caption).foregroundStyle(.secondary)
+                            ModelLabel(title: config.displayTitle, provider: config.displayProvider).font(.headline)
+                            if config.displayTitle != config.modelID {
+                                Text(config.modelID).font(.caption).foregroundStyle(.secondary)
+                            }
                             Text(registry.status(config)).font(.caption).foregroundStyle(AppTheme.pine)
                         }.padding(.vertical, 4)
                     }.padding(.vertical, 4)
@@ -416,10 +418,16 @@ struct ModelListView: View {
 }
 
 struct ModelBindingsView: View {
+    @ObservedObject private var registry = ModelRegistry.shared
     var body: some View {
         List {
             Section { ModelBindingPanel(purpose: .dialogue); ModelBindingPanel(purpose: .summary); ModelBindingPanel(purpose: .search); ModelBindingPanel(purpose: .transcription); ModelBindingPanel(purpose: .recordingSummary); ModelBindingPanel(purpose: .recordingTranscription); ModelBindingPanel(purpose: .routePlanning) }
-            Section { Text("文字模型默认使用 GLM-5.4。语音转写使用专用识别模型。").font(.caption).foregroundStyle(.secondary) }
+            if let model = registry.selected(.dialogue) {
+                Section {
+                    ModelLabel(title: "默认模型 · " + model.displayTitle, provider: model.displayProvider)
+                        .font(.caption)
+                }
+            }
         }.navigationTitle("使用列表")
     }
 }
@@ -436,7 +444,9 @@ struct ModelBindingPanel: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(purpose.title + "模型").font(.headline)
             if purpose == .transcription || purpose == .recordingTranscription {
-                Text(registry.selected(purpose)?.modelID ?? "").font(.subheadline)
+                if let model = registry.selected(purpose) {
+                    ModelLabel(title: model.modelID, provider: model.displayProvider).font(.subheadline)
+                }
             } else if conversation == nil && (purpose == .search || purpose == .recordingSummary || purpose == .routePlanning) {
                 Text("对话内可单独选择模型").font(.subheadline)
             } else {
@@ -486,8 +496,10 @@ struct ConversationModelControl: View {
     let purpose: ModelPurpose
     var conversation: ModelConversation? = nil
     var onModelChanged: () -> Void = {}
+    var compact = false
     @ObservedObject private var registry = ModelRegistry.shared
     @State private var showingModelPicker = false
+    @State private var showingReasoning = false
     @State private var error: String?
 
     private var selected: ModelConfiguration? { registry.selected(purpose, conversation: conversation) }
@@ -496,11 +508,7 @@ struct ConversationModelControl: View {
         guard let id = registry.manualTextModel(purpose), id == selected?.id else { return nil }
         return ConversationModelSelection(id)
     }
-    private var modelTitle: String {
-        guard let selected else { return "选择对话模型" }
-        if selected.id == GPTModel.id { return selected.modelID }
-        return registry.availableDomesticModels.first(where: { $0.id == selected.id })?.title ?? selected.name
-    }
+    private var modelTitle: String { selected?.displayTitle ?? "选择对话模型" }
     private var efforts: [ModelReasoningEffort] {
         guard let selected else { return [] }
         return selected.id == GPTModel.id ? registry.gptEfforts(for: selected.modelID) :
@@ -508,9 +516,14 @@ struct ConversationModelControl: View {
     }
 
     private var reasoningEffort: ModelReasoningEffort? { selected?.generation.reasoningEffort }
+    private var showsModelTitle: Bool {
+        if compact, case .assistant = conversation { return false }
+        return true
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: compact ? 2 : 8) {
+            if compact { modelButton }
             if let conversation {
                 if let selected, selected.id == GPTModel.id, registry.supportsFast(selected.modelID) {
                     GPTFastButton(enabled: selected.generation.fast == true) {
@@ -522,28 +535,9 @@ struct ConversationModelControl: View {
                 }
                 reasoningMenu.layoutPriority(1)
             }
-            Spacer(minLength: 0)
-            Button {
-                showingModelPicker = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "sparkles")
-                    Text(selected?.id == GPTModel.id ? modelTitle : "模型 · " + modelTitle).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption2)
-                }
-                .frame(minHeight: 38)
-                .foregroundStyle(AppTheme.pine)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("模型")
-            .accessibilityValue(modelTitle)
-            .background {
-                ModelPickerAnchor(isPresented: showingModelPicker, content: ConversationModelPicker(
-                    selection: manual,
-                    onSelect: select, onClose: { showingModelPicker = false }
-                ))
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
+            if !compact {
+                Spacer(minLength: 0)
+                modelButton
             }
         }
         .font(.caption.weight(.medium))
@@ -552,35 +546,62 @@ struct ConversationModelControl: View {
         } message: { Text(error ?? "") }
     }
 
-    private var reasoningMenu: some View {
-        let value = efforts.isEmpty ? "不支持" : reasoningEffort?.title ?? "默认"
-        return Menu {
-            choice("模型默认", selected: reasoningEffort == nil) { setReasoning(nil) }
-            ForEach(efforts) { effort in
-                choice(effort.title, selected: reasoningEffort == effort) { setReasoning(effort) }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                ViewThatFits(in: .horizontal) {
-                    Text("推理程度 · " + value).fixedSize()
-                    Text("推理 · " + value).fixedSize()
-                    Text(value).lineLimit(1)
+    private var modelButton: some View {
+        Button { showingModelPicker = true } label: {
+            HStack(spacing: 5) {
+                ModelIcon(modelID: selected?.modelID ?? "", size: compact ? 22 : 17)
+                    .id(selected?.modelID)
+                    .transition(.opacity)
+                if showsModelTitle {
+                    ModelLabel(title: modelTitle, provider: selected?.displayProvider)
+                        .frame(maxWidth: compact ? 160 : nil)
+                    Image(systemName: "chevron.down").font(.caption2)
                 }
-                if !efforts.isEmpty { Image(systemName: "chevron.down").font(.caption2) }
             }
-            .frame(minHeight: 38)
-            .foregroundStyle(efforts.isEmpty ? AppTheme.secondary : AppTheme.pine)
+            .frame(minWidth: compact ? 40 : nil, minHeight: 44)
+            .contentShape(Rectangle())
+            .foregroundStyle(compact ? ChatColors.accent : AppTheme.pine)
         }
-        .disabled(efforts.isEmpty)
-        .accessibilityLabel("推理程度")
-        .accessibilityValue(value)
+        .buttonStyle(.plain)
+        .accessibilityLabel("模型")
+        .accessibilityValue([modelTitle, selected?.displayProvider].compactMap { $0 }.joined(separator: " "))
+        .background {
+            ModelPickerAnchor(isPresented: showingModelPicker, content: ConversationModelPicker(
+                selection: manual,
+                onSelect: select, onClose: { showingModelPicker = false }
+            ))
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+        }
     }
 
-    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            if selected { Label(title, systemImage: "checkmark") }
-            else { Text(title) }
+    private var reasoningMenu: some View {
+        let value = efforts.isEmpty ? "使用模型默认设置" : reasoningEffort?.title ?? "自动"
+        return Button { showingReasoning = true } label: {
+            HStack(spacing: 4) {
+                if compact {
+                    Image(systemName: reasoningEffort == nil ? "lightbulb" : "lightbulb.fill")
+                        .font(.body).frame(width: 40)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text("推理程度 · " + value).fixedSize()
+                        Text("推理 · " + value).fixedSize()
+                        Text(value).lineLimit(1)
+                    }
+                    if !efforts.isEmpty { Image(systemName: "chevron.down").font(.caption2) }
+                }
+            }
+            .frame(minHeight: 38)
+            .contentShape(Rectangle())
+            .foregroundStyle(compact ? (reasoningEffort == nil ? Color.secondary : ChatColors.accent) :
+                                (efforts.isEmpty ? AppTheme.secondary : AppTheme.pine))
         }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $showingReasoning) {
+            ReasoningSheet(efforts: efforts, selection: reasoningEffort, onSelect: setReasoning)
+        }
+        .accessibilityLabel("推理程度")
+        .accessibilityValue(value)
     }
 
     private func setReasoning(_ effort: ModelReasoningEffort?) {
@@ -601,8 +622,87 @@ struct ConversationModelControl: View {
     }
 }
 
+struct ReasoningSheet: View {
+    let efforts: [ModelReasoningEffort]
+    let selection: ModelReasoningEffort?
+    let onSelect: (ModelReasoningEffort?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var position: Int?
+
+    private var choices: [ModelReasoningEffort?] {
+        let sorted = ModelReasoningEffort.allCases.filter { efforts.contains($0) }
+        return sorted.contains(.none) ? [ModelReasoningEffort.none, nil] + sorted.dropFirst().map(Optional.some)
+            : [nil] + sorted.map(Optional.some)
+    }
+    private var index: Int { position ?? choices.firstIndex(of: selection) ?? choices.firstIndex(of: nil) ?? 0 }
+    private var current: ModelReasoningEffort? { choices[ index ] }
+    private var detail: String {
+        switch current {
+        case .none: return "使用模型或供应商的默认设置"
+        case .some(.none): return "直接回答，关闭额外推理"
+        case .minimal, .low: return "适合简短问答和日常整理"
+        case .medium: return "兼顾回答速度和推理深度"
+        case .high, .xhigh, .max: return "适合多步骤分析，可能需要更长时间"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Label(current?.title ?? "自动", systemImage: "lightbulb")
+                .font(.title3.weight(.semibold)).foregroundStyle(ChatColors.accent)
+            Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if !efforts.isEmpty {
+                track
+                Button("完成") { onSelect(current); dismiss() }
+                    .buttonStyle(.borderedProminent).tint(ChatColors.accent)
+            } else {
+                Text("此模型只提供自动推理").font(.footnote).foregroundStyle(.secondary)
+                Button("完成") { dismiss() }
+            }
+        }
+        .padding(.horizontal, 26).padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
+        .presentationDetents([.height(234), .medium])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(26)
+    }
+
+    private var track: some View {
+        GeometryReader { proxy in
+            let width = max(1, proxy.size.width - 38)
+            let step = width / CGFloat(choices.count - 1)
+            let offset = step * CGFloat(index)
+            ZStack(alignment: .leading) {
+                Capsule().fill(ChatColors.bubble).frame(height: 32)
+                Capsule().fill(ChatColors.accent).frame(width: offset + 38, height: 32)
+                ForEach(choices.indices, id: \.self) { i in
+                    Circle().fill(i <= index ? Color.white : Color.secondary.opacity(0.45))
+                        .frame(width: 7, height: 7).offset(x: 15.5 + step * CGFloat(i))
+                }
+                Circle().fill(.white).frame(width: 38, height: 38)
+                    .shadow(color: .black.opacity(0.15), radius: 5, y: 2).offset(x: offset)
+            }
+            .frame(height: 48).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let nearest = Int(((value.location.x - 19) / step).rounded())
+                position = min(max(nearest, 0), choices.count - 1)
+            })
+            .animation(.snappy(duration: 0.15), value: index)
+            .sensoryFeedback(.selection, trigger: index)
+            .accessibilityElement()
+            .accessibilityLabel("推理强度")
+            .accessibilityValue(current?.title ?? "自动")
+            .accessibilityAdjustableAction { direction in
+                if direction == .increment { position = min(index + 1, choices.count - 1) }
+                if direction == .decrement { position = max(0, index - 1) }
+            }
+        }
+        .frame(height: 48)
+    }
+}
+
 private struct ConversationModelPicker: View {
-    static let width: CGFloat = 252
+    static let width: CGFloat = 326
 
     let selection: ConversationModelSelection?
     let onSelect: (ConversationModelSelection?) throws -> Void
@@ -621,15 +721,14 @@ private struct ConversationModelPicker: View {
                 VStack(spacing: 0) {
                     ForEach(registry.availableGPTModels, id: \.self) { id in
                         let isDefault = id == registry.defaultGPTModel
-                        row(id + (isDefault ? " · 默认" : ""),
+                        row(id + (isDefault ? " · 默认" : ""), modelID: id, provider: registry.gptConfiguration.displayProvider,
                             selected: (selection?.providerID ?? GPTModel.id) == GPTModel.id &&
                                 (selection?.gptModelID ?? registry.defaultGPTModel) == id) {
                             choose(isDefault ? nil : ConversationModelSelection(GPTModel.id, gptModelID: id))
                         }
                     }
                     ForEach(registry.configurations.filter(\.textCapable)) { model in
-                        let title = registry.availableDomesticModels.first { $0.id == model.id }?.title ?? model.name
-                        row(title, selected: selection?.providerID == model.id) {
+                        row(model.displayTitle, modelID: model.modelID, provider: model.displayProvider, selected: selection?.providerID == model.id) {
                             choose(ConversationModelSelection(model.id))
                         }
                     }
@@ -656,10 +755,11 @@ private struct ConversationModelPicker: View {
         .accessibilityAction(.escape, onClose)
     }
 
-    private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, modelID: String, provider: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Text(title).foregroundStyle(AppTheme.ink).lineLimit(1)
+                ModelIcon(modelID: modelID, size: 19)
+                ModelLabel(title: title, provider: provider).foregroundStyle(AppTheme.ink)
                 Spacer()
                 if selected { Image(systemName: "checkmark").foregroundStyle(AppTheme.pine) }
             }
@@ -819,18 +919,19 @@ private final class ModelPickerPresentation: UIPresentationController {
 struct AliyunUsageCard: View {
     let configuration: ModelConfiguration
     @ObservedObject private var registry = ModelRegistry.shared
+    private var isTencent: Bool { configuration.baseURL == AliyunModels.tencentBaseURL }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("剩余用量（免费）", systemImage: "chart.line.uptrend.xyaxis").foregroundStyle(AppTheme.secondary)
                 Spacer()
-                Link("详情 ↗", destination: AliyunModels.consoleURL).font(.caption)
+                Link("详情 ↗", destination: isTencent ? URL(string: "https://console.cloud.tencent.com/tokenhub/")! : AliyunModels.consoleURL).font(.caption)
             }
-            Text("需在阿里云控制台查看").font(.subheadline)
+            Text(isTencent ? "需在腾讯云控制台查看" : "需在阿里云控制台查看").font(.subheadline)
             Text("API Key 无法查询免费余量；详情中可查看实际剩余量和有效期。")
                 .font(.caption).foregroundStyle(AppTheme.secondary)
             Divider()
-            Text(configuration.name).font(.caption.weight(.medium))
+            ModelLabel(title: configuration.displayTitle, provider: configuration.displayProvider).font(.caption.weight(.medium))
             if let usage = registry.usage(for: configuration) {
                 Text("本机累计使用 \(usage.total.formatted()) Token").font(.subheadline.monospacedDigit())
                 Text("输入 \(usage.input.formatted()) · 输出 \(usage.output.formatted())").font(.caption.monospacedDigit()).foregroundStyle(AppTheme.secondary)

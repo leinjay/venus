@@ -126,6 +126,9 @@
 		1954166EC5683CBA583AE00F /* TaskTodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B29DFE82532057D988401B34 /* TaskTodayView.swift */; };
 		FDD41997BBD033B8A7BD22EE /* WatchTaskView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CECE431FA82036B7BA88DD53 /* WatchTaskView.swift */; };
 		BAB77FF50881D285A8D0434C /* RecordingAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FE194C374919340BD062A54 /* RecordingAnalysis.swift */; };
+		AF2500000000000000000001 /* MarkdownEditorKit in Frameworks */ = {isa = PBXBuildFile; productRef = AF2500000000000000000002 /* MarkdownEditorKit */; };
+		AF2500000000000000000003 /* RecordingMarkdownEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2500000000000000000004 /* RecordingMarkdownEditor.swift */; };
+		AF2500000000000000000006 /* MarkdownEditorKit-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = AF2500000000000000000007 /* MarkdownEditorKit-LICENSE.txt */; };
 		4F3069986F81187AE8342FA2 /* RecordingAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FE194C374919340BD062A54 /* RecordingAnalysis.swift */; };
 		D6ECEED0C10C891F02DC1ED8 /* RecordingTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6003B15C6C3170231B5FA889 /* RecordingTranscript.swift */; };
 		237461B3431B486EB04E9DD4 /* RecordingTranscript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6003B15C6C3170231B5FA889 /* RecordingTranscript.swift */; };
@@ -202,11 +205,16 @@
 		CD4000000000000000000019 /* PerspectiveDomestic.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD4000000000000000000009 /* PerspectiveDomestic.swift */; };
 		C64000000000000000000015 /* PerspectiveReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C64000000000000000000005 /* PerspectiveReaderView.swift */; };
 		988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24431F5072A08720616871E5 /* AssistantEngine.swift */; };
+		947F0DD93A4445E08C22C5F7 /* AssistantToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E3AB68411641C6951B4307 /* AssistantToolSettings.swift */; };
 		CB762B02BC9E40DD99A82755 /* AssistantTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */; };
 		E304A2DC0DAEB25B6F79FA64 /* AssistantTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */; };
+		8DC6DA96F57E46E395F7B2A1 /* AssistantToolList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38007F94253A4D239FD2E3AC /* AssistantToolList.swift */; };
+		0DD7887D0767491F87823B1A /* AssistantMCP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73B86609103546E9857887FD /* AssistantMCP.swift */; };
+		FAC6A9003F1547A59BB84232 /* AssistantLocalTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 099F1DFEDB9A490F943427D4 /* AssistantLocalTools.swift */; };
 		79BA71C46FC24BCEAF92A344 /* ConversationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669978FA5A7642549F7E1F7F /* ConversationRun.swift */; };
 		DB3A71C46FC24BCEAF92A344 /* AssistantHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3978FA5A7642549F7E1F7F /* AssistantHome.swift */; };
 		14F8A167A60FDE23DA34565A /* VenusAssistant-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */; };
+		69EB414DD3BC49C4BD921E52 /* LobeIcons-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 03746445B1D14A4689AD5152 /* LobeIcons-LICENSE.txt */; };
 		097CF6B30AF3F39D4333B2FB /* AIElementsUI in Frameworks */ = {isa = PBXBuildFile; productRef = 470D79337FF4FB5D23B7896A /* AIElementsUI */; };
 /* End PBXBuildFile section */
 
@@ -375,6 +383,8 @@
 		B29DFE82532057D988401B34 /* TaskTodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/iOS/Views/TaskTodayView.swift; sourceTree = SOURCE_ROOT; };
 		CECE431FA82036B7BA88DD53 /* WatchTaskView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/task/Watch/Views/WatchTaskView.swift; sourceTree = SOURCE_ROOT; };
 		0FE194C374919340BD062A54 /* RecordingAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audio/Shared/Models/RecordingAnalysis.swift; sourceTree = SOURCE_ROOT; };
+		AF2500000000000000000004 /* RecordingMarkdownEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audiov2/iOS/Views/RecordingMarkdownEditor.swift; sourceTree = SOURCE_ROOT; };
+		AF2500000000000000000007 /* MarkdownEditorKit-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = VenusTools/Tools/audiov2/MarkdownEditorKit-LICENSE.txt; sourceTree = SOURCE_ROOT; };
 		6003B15C6C3170231B5FA889 /* RecordingTranscript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audio/Shared/Models/RecordingTranscript.swift; sourceTree = SOURCE_ROOT; };
 		2254423889FC8C42D0EF935C /* RecordingTranscriptRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audio/Shared/Rules/RecordingTranscriptRules.swift; sourceTree = SOURCE_ROOT; };
 		447FB17D14CAD982610945A3 /* RecordingStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/audio/Shared/Storage/RecordingStorage.swift; sourceTree = SOURCE_ROOT; };
@@ -447,11 +457,16 @@
 		C64000000000000000000005 /* PerspectiveReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PerspectiveReaderView.swift; path = iOS/Views/PerspectiveReaderView.swift; sourceTree = "<group>"; };
 		C64000000000000000000006 /* requirements.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = requirements.md; sourceTree = "<group>"; };
 		24431F5072A08720616871E5 /* AssistantEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantEngine.swift; sourceTree = SOURCE_ROOT; };
+		E2E3AB68411641C6951B4307 /* AssistantToolSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantToolSettings.swift; sourceTree = SOURCE_ROOT; };
 		F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/Core/AssistantTrace.swift; sourceTree = SOURCE_ROOT; };
 		C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantTools.swift; sourceTree = SOURCE_ROOT; };
+		38007F94253A4D239FD2E3AC /* AssistantToolList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantToolList.swift; sourceTree = SOURCE_ROOT; };
+		73B86609103546E9857887FD /* AssistantMCP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantMCP.swift; sourceTree = SOURCE_ROOT; };
+		099F1DFEDB9A490F943427D4 /* AssistantLocalTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantLocalTools.swift; sourceTree = SOURCE_ROOT; };
 		669978FA5A7642549F7E1F7F /* ConversationRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/ConversationRun.swift; sourceTree = SOURCE_ROOT; };
 		DA3978FA5A7642549F7E1F7F /* AssistantHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/Tools/assistant/iOS/AssistantHome.swift; sourceTree = SOURCE_ROOT; };
 		5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "VenusAssistant-LICENSE.txt"; path = "VenusTools/Tools/assistant/VenusAssistant-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
+		03746445B1D14A4689AD5152 /* LobeIcons-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = VenusTools/iOS/Resources/LobeIcons-LICENSE.txt; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -460,6 +475,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				097CF6B30AF3F39D4333B2FB /* AIElementsUI in Frameworks */,
+				AF2500000000000000000001 /* MarkdownEditorKit in Frameworks */,
 				B10000000000000000000013 /* WatchConnectivity.framework in Frameworks */,
 				BD3500000000000000000002 /* VenusGPTProxy.xcframework in Frameworks */,
 			);
@@ -1096,6 +1112,8 @@
 				87A113AC034531330A27F807 /* RecordingTranscriptView.swift */,
 				9E4B2271A8E244B392674770 /* RecordingMiniPlayer.swift */,
 				10C71E28A35CFA92D5AACF61 /* RecordingAnalysisView.swift */,
+				AF2500000000000000000004 /* RecordingMarkdownEditor.swift */,
+				AF2500000000000000000007 /* MarkdownEditorKit-LICENSE.txt */,
 				A3352F033D60D397BDECC0F2 /* RecordingMeetingView.swift */,
 				F10000000000000000000015 /* Share */,
 			);
@@ -1118,11 +1136,16 @@
 			isa = PBXGroup;
 			children = (
 				24431F5072A08720616871E5 /* AssistantEngine.swift */,
+				E2E3AB68411641C6951B4307 /* AssistantToolSettings.swift */,
 				F84B8A5B4F8C493480B341C0 /* AssistantTrace.swift */,
 				C8560DF9CDF8B8C84E5A6F7B /* AssistantTools.swift */,
+				38007F94253A4D239FD2E3AC /* AssistantToolList.swift */,
+				73B86609103546E9857887FD /* AssistantMCP.swift */,
+				099F1DFEDB9A490F943427D4 /* AssistantLocalTools.swift */,
 				669978FA5A7642549F7E1F7F /* ConversationRun.swift */,
 				DA3978FA5A7642549F7E1F7F /* AssistantHome.swift */,
 				5D402C1FB6E846D68C58C89E /* VenusAssistant-LICENSE.txt */,
+				03746445B1D14A4689AD5152 /* LobeIcons-LICENSE.txt */,
 			);
 			path = assistant;
 			sourceTree = "<group>";
@@ -1152,6 +1175,7 @@
 			name = VenusTools;
 			packageProductDependencies = (
 				470D79337FF4FB5D23B7896A /* AIElementsUI */,
+				AF2500000000000000000002 /* MarkdownEditorKit */,
 			);
 			productName = VenusTools;
 			productReference = A10000000000000000000012 /* VenusTools.app */;
@@ -1249,6 +1273,7 @@
 			mainGroup = A20000000000000000000001;
 			packageReferences = (
 				DF3C33B84AFCFB84F5BA4345 /* ShadKit */,
+				AF2500000000000000000005 /* MarkdownEditorKit */,
 			);
 			productRefGroup = A20000000000000000000002 /* Products */;
 			projectDirPath = "";
@@ -1268,6 +1293,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				14F8A167A60FDE23DA34565A /* VenusAssistant-LICENSE.txt in Resources */,
+				69EB414DD3BC49C4BD921E52 /* LobeIcons-LICENSE.txt in Resources */,
+				AF2500000000000000000006 /* MarkdownEditorKit-LICENSE.txt in Resources */,
 				C65000000000000000000024 /* eviltransform-LICENSE.txt in Resources */,
 				C65000000000000000000023 /* Ferrostar-LICENSE.txt in Resources */,
 				C65600000000000000000008 /* AtlasLanes.sqlite in Resources */,
@@ -1335,8 +1362,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				988C2D49A2CEAD8546CDF151 /* AssistantEngine.swift in Sources */,
+				947F0DD93A4445E08C22C5F7 /* AssistantToolSettings.swift in Sources */,
 				CB762B02BC9E40DD99A82755 /* AssistantTrace.swift in Sources */,
 				E304A2DC0DAEB25B6F79FA64 /* AssistantTools.swift in Sources */,
+				8DC6DA96F57E46E395F7B2A1 /* AssistantToolList.swift in Sources */,
+				0DD7887D0767491F87823B1A /* AssistantMCP.swift in Sources */,
+				FAC6A9003F1547A59BB84232 /* AssistantLocalTools.swift in Sources */,
 				79BA71C46FC24BCEAF92A344 /* ConversationRun.swift in Sources */,
 				DB3A71C46FC24BCEAF92A344 /* AssistantHome.swift in Sources */,
 				1E1C78911282AA8F60B76FD1 /* TaskConversationMemory.swift in Sources */,
@@ -1356,6 +1387,7 @@
 				4A4C2C117B58D7C1D2B9F3C0 /* TaskRecycleView.swift in Sources */,
 				1954166EC5683CBA583AE00F /* TaskTodayView.swift in Sources */,
 				BAB77FF50881D285A8D0434C /* RecordingAnalysis.swift in Sources */,
+				AF2500000000000000000003 /* RecordingMarkdownEditor.swift in Sources */,
 				D6ECEED0C10C891F02DC1ED8 /* RecordingTranscript.swift in Sources */,
 				822DC450DA8ED4C4AC5104D9 /* RecordingTranscriptRules.swift in Sources */,
 				AE3200000000000000000002 /* SpeakerSampleFusion.swift in Sources */,
@@ -1927,11 +1959,13 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		AF2500000000000000000005 /* MarkdownEditorKit */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/rouzbeh-abadi/MarkdownEditorKit.git"; requirement = {kind = exactVersion; version = 1.0.1; }; };
 		DF3C33B84AFCFB84F5BA4345 /* ShadKit */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/jasonkneen/ShadKit.git"; requirement = {kind = exactVersion; version = 0.3.0; }; };
 /* End XCRemoteSwiftPackageReference section */
 
 
 /* Begin XCSwiftPackageProductDependency section */
+		AF2500000000000000000002 /* MarkdownEditorKit */ = {isa = XCSwiftPackageProductDependency; package = AF2500000000000000000005 /* MarkdownEditorKit */; productName = MarkdownEditorKit; };
 		470D79337FF4FB5D23B7896A /* AIElementsUI */ = {isa = XCSwiftPackageProductDependency; package = DF3C33B84AFCFB84F5BA4345 /* ShadKit */; productName = AIElementsUI; };
 /* End XCSwiftPackageProductDependency section */
 

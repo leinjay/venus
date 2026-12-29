@@ -116,7 +116,7 @@ struct PerspectiveLibraryView: View {
                     } label: {
                         recommendationRow(item)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ScrollTapButtonStyle())
                     Divider().overlay(AppTheme.line)
                 }
             }
@@ -180,7 +180,7 @@ struct PerspectiveLibraryView: View {
                 .background(selected ? AppTheme.pineDark : AppTheme.surface, in: Capsule())
                 .overlay { Capsule().strokeBorder(selected ? .clear : AppTheme.line) }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ScrollTapButtonStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -196,7 +196,7 @@ struct PerspectiveLibraryView: View {
                 } label: {
                     featuredCard(featured, heading: feed.isToday ? "今日精选" : "本期精选")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ScrollTapButtonStyle())
             }
             if !items.isEmpty {
                 recommendationList(items, feed: feed)
@@ -277,7 +277,7 @@ struct PerspectiveLibraryView: View {
                     } label: {
                         recommendationRow(item)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ScrollTapButtonStyle())
                     if item.id != items.last?.id {
                         Divider().overlay(AppTheme.line)
                     }

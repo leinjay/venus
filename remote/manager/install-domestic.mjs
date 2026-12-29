@@ -27,6 +27,18 @@ policy=replace(policy,"const device = key === 'venusDomesticChat' || key === 've
     "const device = key === 'venusTranscription';");
 policy=replace(policy,"policy?.purposes.venusDomesticChat.access === 'device' && policy.purposes.venusTranscription.access === 'device'",
     "policy?.purposes.venusDomesticChat.access === 'manager' && policy.purposes.venusTranscription.access === 'device'");
+if (!policy.includes('export function domesticCatalog(')) {
+    const template=read(new URL('ai-policy.ts',import.meta.url));
+    policy=replace(policy,"        aliyun: { enabled: boolean; credentialFile: 'alicloud.json'; model: string; chatModels: string[]; transcriptionModels: string[] };",
+        "        aliyun: { enabled: boolean; credentialFile: 'alicloud.json'; model: string; chatModels: string[]; transcriptionModels: string[] };\n"+
+        "        tencent?: { enabled: boolean; credentialFile: 'tencentcloud.json'; chatModels: string[] };");
+    policy=replace(policy, "    if (u.venusWebSearch!==undefined) {",
+        template.slice(template.indexOf('    if (s.tencent !== undefined)'),template.indexOf('    if (u.venusWebSearch!==undefined)'))+
+        "    if (u.venusWebSearch!==undefined) {");
+    policy=replace(policy, "'venusGPTChat', Purpose>;",
+        "'venusGPTChat', Purpose> & { venusDomesticChat: Purpose & { tencentModels?: string[] } };");
+    policy+=template.slice(template.indexOf('export function tencentSettings('));
+}
 
 let gateway=read(files.gateway);
 if (!gateway.includes("import { createDomesticLimiter, domesticSettings, relayDomestic }"))
@@ -99,6 +111,11 @@ if (parsed.purposes.venusDomesticChat.access==='device') {
 
 const changes=[[files.relay,read(new URL('venus-domestic.ts',import.meta.url))],
     [files.policy,policy],[files.gateway,gateway],[files.nginx,nginx],[files.model,model]];
+for (const name of ['venus-account-keys.ts','venus-model-keys.ts']) {
+    const file=join(root,'app/nginx/manager',name);
+    if (existsSync(file) && !read(file).includes("form.get('catalog') === '2'"))
+        changes.push([file,read(new URL(name,import.meta.url))]);
+}
 for (const [file,value] of changes) {
     if (existsSync(file) && read(file)===value) continue;
     const temp=file+'.'+randomUUID()+'.tmp';

@@ -2,10 +2,10 @@ import SwiftUI
 import UIKit
 
 struct SwipeRowTouchSurface: UIViewRepresentable {
-    var isRevealed: Bool
+    var isRevealed = false
     var onTap: () -> Void
-    var onSwipeChanged: (CGFloat) -> Void
-    var onSwipeFinished: (CGFloat?) -> Void
+    var onSwipeChanged: ((CGFloat) -> Void)?
+    var onSwipeFinished: ((CGFloat?) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(surface: self) }
 
@@ -37,22 +37,27 @@ struct SwipeRowTouchSurface: UIViewRepresentable {
         @objc func panned(_ recognizer: UIPanGestureRecognizer) {
             let translation = recognizer.translation(in: recognizer.view?.window).x
             switch recognizer.state {
-            case .began, .changed: surface.onSwipeChanged(translation)
-            case .ended: surface.onSwipeFinished(translation)
-            case .cancelled, .failed: surface.onSwipeFinished(nil)
+            case .began, .changed: surface.onSwipeChanged?(translation)
+            case .ended: surface.onSwipeFinished?(translation)
+            case .cancelled, .failed: surface.onSwipeFinished?(nil)
             default: break
             }
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            guard surface.onSwipeChanged != nil, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
             let movement = pan.translation(in: pan.view?.window)
             return abs(movement.x) > abs(movement.y) && (movement.x < 0 || surface.isRevealed)
         }
 
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            // A tap-only row rejects taps on any drag while the parent scrolls or switches pages.
+            surface.onSwipeChanged == nil && gestureRecognizer is UIPanGestureRecognizer
+        }
+
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             // Give the card pan first refusal. A vertical drag fails its direction check and goes to the scroll view.
-            gestureRecognizer is UIPanGestureRecognizer && isEnclosingScrollPan(other, for: gestureRecognizer)
+            surface.onSwipeChanged != nil && gestureRecognizer is UIPanGestureRecognizer && isEnclosingScrollPan(other, for: gestureRecognizer)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
@@ -63,5 +68,21 @@ struct SwipeRowTouchSurface: UIViewRepresentable {
             guard let scroll = other.view as? UIScrollView else { return false }
             return other === scroll.panGestureRecognizer && gesture.view?.isDescendant(of: scroll) == true
         }
+    }
+}
+
+struct ScrollTapButtonStyle: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                SwipeRowTouchSurface(onTap: configuration.trigger)
+                    .accessibilityHidden(true)
+            }
+            .allowsHitTesting(enabled)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { if enabled { configuration.trigger() } }
     }
 }

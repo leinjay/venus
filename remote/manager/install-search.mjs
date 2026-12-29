@@ -44,7 +44,7 @@ const route = `        if (path === '/oauth2/venus-search/v1' || path === '/oaut
             if (path === '/oauth2/venus-gpt/v1/web-search' && gptLimit(accountId, Date.now()))
                 return res.writeHead(429).end();
             return relayWebSearch(req, res, accountId, () => currentUser(id, origin)?.session === user.session,
-                () => codexSearch(readPolicy(configFolder)));
+                () => codexSearch(readPolicy(configFolder), configFolder));
         }
 `;
 const start = source.indexOf(oldRoute), end = source.indexOf(gptRoute, start < 0 ? 0 : start);

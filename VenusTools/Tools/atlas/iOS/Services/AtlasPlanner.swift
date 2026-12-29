@@ -36,6 +36,7 @@ final class AtlasPlanner: ObservableObject {
 
     struct Message: Identifiable {
         let id = UUID()
+        let date = Date()
         let isUser: Bool
         var text: String
         var state: TaskMessageState = .complete
@@ -100,6 +101,7 @@ final class AtlasPlanner: ObservableObject {
     @Published var input = ""
     @Published private(set) var messages: [Message] = []
     @Published private(set) var agent: ConversationRun?
+    @Published var disabledTools = Set<AssistantAction>()
     private var request: Task<Void, Never>?
     private var questionInFlight = ""
     private var nextPlaceNumber = 1
@@ -108,6 +110,9 @@ final class AtlasPlanner: ObservableObject {
 
     func reset() {
         stop()
+        agent = nil
+        questionInFlight = ""
+        disabledTools.removeAll()
         SceneConversation("atlas", planID.uuidString).reset()
         planID = UUID()
         messages = []
@@ -150,7 +155,8 @@ final class AtlasPlanner: ObservableObject {
 
         questionInFlight = question
         input = ""
-        let run = ConversationRun(.routePlanning, conversation, memory: SceneConversation("atlas", planID.uuidString))
+        let run = ConversationRun(.routePlanning, conversation, memory: SceneConversation("atlas", planID.uuidString),
+                                  disabledTools: disabledTools)
         agent = run
         messages.append(Message(isUser: true, text: question))
         let assistant = Message(isUser: false, text: "", state: .receiving)

@@ -7,7 +7,7 @@ import type { IncomingMessage,ServerResponse } from 'node:http';
 import { scopes, type MemoryPolicy, type Scene } from './memory-policy.ts';
 
 type Turn={question:string;answer:string;image:number;request:string;created:number;messages:string|null};
-type Message={role:string;text:string;at:number;index:number;searched?:boolean};
+type Message={role:string;text:string;at:number;index:number;searched?:boolean;model?:string;provider?:string;modelTimeMs?:number};
 type Input=Record<string,unknown>;
 type SummaryJob={account:string;through:number;previous:string;questions:string[];compact:boolean;generation:number};
 const identifier=/^[a-zA-Z0-9_-]{1,128}$/;
@@ -227,10 +227,19 @@ export class SceneMemory {
 }
 
 export class AssistantMemory extends SceneMemory {
+    private emptyChat(){
+        return this.db.prepare(`SELECT chat AS id FROM memory_chats WHERE owner=? AND title='' AND NOT EXISTS (
+            SELECT 1 FROM memory_turns WHERE owner=memory_chats.owner AND scene='assistant' AND bucket=memory_chats.chat
+        ) ORDER BY touched DESC,rowid DESC LIMIT 1`).get(this.account)?.id as string | undefined;
+    }
     list(query?:unknown){
         const select='SELECT chat AS id,title,touched FROM memory_chats WHERE owner=?';
         const order=' ORDER BY touched DESC,rowid DESC';
-        if(query===undefined) return this.db.prepare(select+order).all(this.account);
+        if(query===undefined) {
+            const empty=this.emptyChat();
+            const rows=this.db.prepare(select+order).all(this.account);
+            return rows.filter(row=>row.title!=='' || row.id===empty);
+        }
         const term=field(query,100).toLowerCase();
         return this.db.prepare(select+` AND (instr(lower(title),?)>0 OR EXISTS (
             SELECT 1 FROM memory_turns WHERE owner=memory_chats.owner AND scene='assistant'
@@ -238,9 +247,14 @@ export class AssistantMemory extends SceneMemory {
         ))`+order).all(this.account,term,term,term);
     }
     create(){
-        const id=randomUUID();
-        this.db.prepare("INSERT INTO memory_chats(owner,chat,title,touched) VALUES(?,?,'',?)").run(this.account,id,this.now);
-        return id;
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            const existing=this.emptyChat();
+            const id=existing??randomUUID();
+            if(!existing) this.db.prepare("INSERT INTO memory_chats(owner,chat,title,touched) VALUES(?,?,'',?)").run(this.account,id,this.now);
+            this.db.exec('COMMIT');
+            return id;
+        } catch(e) { this.db.exec('ROLLBACK'); throw e; }
     }
     rename(id:string,title:string){
         this.bucket('assistant',id);
@@ -275,7 +289,10 @@ export class AssistantMemory extends SceneMemory {
             case 'history': return {turns:this.history('assistant',id)};
             case 'recall': return this.recall(input.query as string);
             case 'context': return this.review(scene,id);
-            case 'clear': valid(['atlas','taskSearch','recordingSearch'].includes(scene)); this.clear(scene,id); return {};
+            case 'clear':
+                valid(['task','daily','recording','meeting','document','atlas','taskSearch','recordingSearch'].includes(scene));
+                this.clear(scene,id);
+                return {};
             case 'append':
                 valid(scene!=='reader');
                 if (input.messages !== undefined) {
@@ -292,8 +309,16 @@ export class AssistantMemory extends SceneMemory {
                         previous=value.index as number;
                         const message:Message={role:value.role as string,text:field(value.text,64000),
                             at:value.at as number,index:previous};
-                        if(scene==='assistant' && message.role==='assistant' && value.searched===true)
-                            message.searched=true;
+                        if(scene==='assistant' && message.role==='assistant') {
+                            if(value.searched===true) message.searched=true;
+                            if(typeof value.modelTimeMs==='number' && Number.isSafeInteger(value.modelTimeMs) && value.modelTimeMs>0 && value.modelTimeMs<=86400000)
+                                message.modelTimeMs=value.modelTimeMs;
+                            if(typeof value.model==='string' && /^[\p{L}\p{N} ._:/-]{1,128}$/u.test(value.model)) {
+                                message.model=value.model;
+                                if(typeof value.provider==='string' && /^[\p{L}\p{N} ._-]{1,40}$/u.test(value.provider))
+                                    message.provider=value.provider;
+                            }
+                        }
                         return message;
                     });
                     valid(messages.every((message,index)=>index===0 || message.at>=messages[index-1].at));

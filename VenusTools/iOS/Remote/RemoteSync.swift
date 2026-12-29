@@ -1,5 +1,48 @@
 import Foundation
 
+// A scene can be cleared offline. Flush the account's pending clear before
+// fetching that scene's context, even if a library sync is already in progress.
+@MainActor
+enum SceneClears {
+    private static var inFlight: [String: Task<Void, Error>] = [:]
+
+    static func enqueue(_ key: String, owner: String, api: RemoteAPI?) {
+        SyncDeletions(owner: "scene." + owner).add(key)
+        NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
+        if let api {
+            Task { try? await flush(key, owner: owner, api: api) }
+        }
+    }
+
+    static func flushAll(owner: String, api: RemoteAPI) async throws {
+        let queue = SyncDeletions(owner: "scene." + owner)
+        for key in queue.pending().keys {
+            try Task.checkCancellation()
+            try await flush(key, owner: owner, api: api)
+        }
+    }
+
+    static func flush(_ key: String, owner: String, api: RemoteAPI) async throws {
+        let queue = SyncDeletions(owner: "scene." + owner)
+        let index = owner + "/" + key
+        while let token = queue.pending()[key] {
+            if let existing = inFlight[index] {
+                try await existing.value
+                continue
+            }
+            let parts = key.split(separator: "/", maxSplits: 1)
+            guard parts.count == 2 else { throw RemoteFailure.invalid }
+            let work = Task {
+                defer { inFlight[index] = nil }
+                _ = try await api.memory("clear", ["scene": String(parts[0]), "id": String(parts[1])])
+                queue.acknowledge(key, token: token)
+            }
+            inFlight[index] = work
+            try await work.value
+        }
+    }
+}
+
 @MainActor
 struct RemoteSync {
     nonisolated static let root = URL.applicationSupportDirectory.appendingPathComponent("VenusRemote", isDirectory: true)
@@ -19,6 +62,7 @@ struct RemoteSync {
     }
 
     func run(onPreferenceApplied: (SyncedPreference) -> Void) async throws -> Result {
+        try await SceneClears.flushAll(owner: transfer.owner, api: transfer.api)
         let url = Self.root.appendingPathComponent("checkpoints.json")
         let fm = FileManager.default
         var checkpoints = fm.fileExists(atPath: url.path)

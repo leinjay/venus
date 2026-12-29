@@ -3,28 +3,28 @@ import PDFKit
 import UniformTypeIdentifiers
 
 enum ChatFileText {
-    static let supportedTypes: [UTType] = [.plainText, .commaSeparatedText, .json, .rtf, .pdf,
-                                           UTType(filenameExtension: "md") ?? .plainText]
+    static let markdownType = UTType(filenameExtension: "md", conformingTo: .plainText) ?? .plainText
+    static let supportedTypes: [UTType] = [.plainText, .commaSeparatedText, .json, .rtf, .pdf, markdownType]
 
     struct ReadError: LocalizedError {
         let errorDescription: String?
         init(_ message: String) { errorDescription = message }
     }
 
-    static func read(_ url: URL) throws -> String {
+    static func read(_ url: URL, preservingWhitespace: Bool = false) throws -> String {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         var coordinationError: NSError?
         var result: Result<String, Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { localURL in
-            result = Result { try extract(localURL) }
+            result = Result { try extract(localURL, preservingWhitespace: preservingWhitespace) }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw ReadError("无法访问所选文件。") }
         return try result.get()
     }
 
-    private static func extract(_ url: URL) throws -> String {
+    private static func extract(_ url: URL, preservingWhitespace: Bool) throws -> String {
         let text: String
         switch url.pathExtension.lowercased() {
         case "pdf":
@@ -47,6 +47,6 @@ enum ChatFileText {
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw ReadError("文件中没有可导入的文字。") }
-        return trimmed
+        return preservingWhitespace ? text : trimmed
     }
 }

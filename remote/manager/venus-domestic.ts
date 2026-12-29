@@ -2,12 +2,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { enabledPurpose, readPolicy } from './ai-policy.ts';
+import { enabledPurpose, readPolicy, tencentSettings } from './ai-policy.ts';
 import { parseAliyunConfig } from './aliyun-config.ts';
 
-type Settings = { apiKey:string; models:string[] };
-type Meter = (headers:Headers, ok:boolean, data:unknown, account:string, provider:'aliyun') => void;
-const endpoint = 'https://dashscope.aliyuncs.com/compatible-mode/v1/';
+type Provider = { apiKey:string; models:string[] };
+type Settings = Provider & { tencent?:Provider };
+const endpoints = {
+    aliyun: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
+    tencent: 'https://tokenhub.tencentmaas.com/v1/',
+};
+type Meter = (headers:Headers, ok:boolean, data:unknown, account:string, provider:keyof typeof endpoints) => void;
 const routes = new Map([
     ['/oauth2/venus-domestic/v1/chat/completions','chat/completions'],
     ['/oauth2/venus-domestic/v1/responses','responses'],
@@ -18,9 +22,10 @@ export function domesticSettings(folder:string):Settings|undefined {
     const policy = readPolicy(folder);
     if (!enabledPurpose(policy,'venusDomesticChat') || policy?.purposes.venusDomesticChat.access !== 'manager') return;
     try {
-        const apiKey = parseAliyunConfig(readFileSync(join(folder,'alicloud.json'),'utf8')).apiKey;
-        const models = policy.purposes.venusDomesticChat.models ?? [];
-        if (apiKey && models.length) return {apiKey,models};
+        const {aliyun} = policy.sources;
+        const chat = policy.purposes.venusDomesticChat;
+        const apiKey = parseAliyunConfig(readFileSync(join(folder,aliyun.credentialFile),'utf8')).apiKey;
+        return {apiKey,models:chat.models ?? aliyun.chatModels,tencent:tencentSettings(policy,folder)};
     } catch { /* An unavailable credential disables this route. */ }
 }
 
@@ -110,7 +115,9 @@ export function domesticBody(input:unknown,path:string,models:string[]) {
         }
         if (input.enable_thinking!==undefined) { check(typeof input.enable_thinking==='boolean'); body.enable_thinking=input.enable_thinking; }
         if (input.reasoning_effort!==undefined) {
-            check(typeof input.reasoning_effort==='string' && effort.has(input.reasoning_effort));
+            const hy4 = input.model==='hy4' || input.model==='hy4-flash';
+            check(typeof input.reasoning_effort==='string' &&
+                (effort.has(input.reasoning_effort) || (hy4 && input.reasoning_effort==='no_think')));
             body.reasoning_effort=input.reasoning_effort;
         }
         for (const field of ['max_tokens','max_completion_tokens'] as const)
@@ -149,7 +156,21 @@ export async function relayDomestic(req:IncomingMessage,res:ServerResponse,accou
     }
     if (!valid()) return fail(401);
     let body:Record<string,unknown>;
-    try { body=domesticBody(JSON.parse(Buffer.concat(chunks).toString('utf8')),path,settings.models); }
+    let source:keyof typeof endpoints = 'aliyun';
+    let target = settings;
+    try {
+        const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (settings.tencent?.models.includes(input?.model)) {
+            source = 'tencent';
+            target = settings.tencent;
+        }
+        body = domesticBody(input,path,target.models);
+        if (source === 'tencent' && path === 'chat/completions' && input.model.startsWith('deepseek-') &&
+            body.reasoning_effort === 'none') {
+            delete body.reasoning_effort;
+            body.thinking = {type:'disabled'};
+        }
+    }
     catch { return fail(400); }
     const cancel=new AbortController();
     res.once('close',()=>{if (!res.writableFinished) cancel.abort();});
@@ -158,8 +179,8 @@ export async function relayDomestic(req:IncomingMessage,res:ServerResponse,accou
     let usage:unknown;
     let ok=false;
     try {
-        upstream=await provider(endpoint+path,{method:'POST',redirect:'error',signal,
-            headers:{'Content-Type':'application/json',Authorization:'Bearer '+settings.apiKey},
+        upstream=await provider(endpoints[source]+path,{method:'POST',redirect:'error',signal,
+            headers:{'Content-Type':'application/json',Authorization:'Bearer '+target.apiKey},
             body:JSON.stringify(body)});
         if (!valid()) { await upstream.body?.cancel(); return fail(401); }
         if (!upstream.ok || !upstream.body) {
@@ -202,6 +223,6 @@ export async function relayDomestic(req:IncomingMessage,res:ServerResponse,accou
     } catch {
         fail(502);
     } finally {
-        if (upstream) meter(upstream.headers,ok,usage,account,'aliyun');
+        if (upstream) meter(upstream.headers,ok,usage,account,source);
     }
 }

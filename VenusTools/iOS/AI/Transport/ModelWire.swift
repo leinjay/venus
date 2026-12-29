@@ -147,7 +147,8 @@ enum ModelWire {
         try ModelValidation.validateKey(key ?? "")
         guard !managerGPT || (config.id == GPTModel.id && key == nil) else { throw ModelFailure("Manager 仅代调内置 GPT") }
         guard !managerDomestic || (!managerGPT && key == nil && config.adapter == .openAI &&
-            AliyunModels.compatibleURL(config.baseURL) != nil) else { throw ModelFailure("Manager 仅代调百炼文字模型") }
+            (AliyunModels.compatibleURL(config.baseURL) != nil || config.baseURL == AliyunModels.tencentBaseURL))
+        else { throw ModelFailure("Manager 仅代调已配置的国内文字模型") }
         if config.requiresKey, !managerGPT, !managerDomestic, key?.isEmpty != false {
             throw ModelFailure(config.id == GPTModel.id ? "请在设置 → GPT 中填写 OpenAI API Key" : "此配置缺少密钥，请在设置中填写")
         }
@@ -188,6 +189,12 @@ enum ModelWire {
             if let model = AliyunModels.model(config.id) {
                 if g.stream { body["stream_options"] = ["include_usage": true] }
                 for (key, value) in model.reasoningParameters(g.reasoningEffort) { body[key] = value }
+            } else if managerDomestic && g.stream {
+                body["stream_options"] = ["include_usage": true]
+            }
+            if managerDomestic, config.baseURL == AliyunModels.tencentBaseURL, let effort = g.reasoningEffort {
+                body["reasoning_effort"] = effort == ModelReasoningEffort.none && config.modelID.hasPrefix("hy4")
+                    ? "no_think" : effort.rawValue
             }
             if config.id == GPTModel.id {
                 body["store"] = false
@@ -292,9 +299,13 @@ enum ModelWire {
            !config.modelID.localizedCaseInsensitiveContains("astra") {
             return config.modelID
         }
+        if config.baseURL == AliyunModels.tencentBaseURL, config.id == AliyunModels.managedID(config.modelID),
+           config.execution == .thirdParty, config.adapter == .openAI, config.credentialRef == nil {
+            return config.modelID
+        }
         guard let model = AliyunModels.model(config.id), model.code == config.modelID,
               config.execution == .thirdParty, AliyunModels.compatibleURL(config.baseURL) != nil else {
-            throw ModelFailure("当前模型无法联网搜索。请切换到 Manager 托管的 GPT 或百炼模型。", retryable: false)
+            throw ModelFailure("当前模型无法联网搜索。请切换到 Manager 托管的 GPT 或国内模型。", retryable: false)
         }
         return model.code
     }

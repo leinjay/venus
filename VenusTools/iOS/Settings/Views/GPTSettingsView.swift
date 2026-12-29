@@ -311,7 +311,9 @@ struct AliyunSettingsView: View {
             .disabled(testTask != nil)
             .onChange(of: keyInput) { _, _ in keyError = nil; result = nil }
             Section("请求参数") {
-                LabeledContent("默认模型", value: defaultModel.modelID)
+                LabeledContent("默认模型") {
+                    ModelLabel(title: defaultModel.displayTitle, provider: defaultModel.displayProvider)
+                }
                 RequestParameterFields(stream: $draft.stream, maxTokens: $draft.maxTokens, timeout: $draft.timeoutSeconds)
                     .disabled(testTask != nil)
                 Button("保存参数", action: save).disabled(draft == registry.aliyunRequestOptions || testTask != nil)
@@ -335,7 +337,9 @@ struct AliyunSettingsView: View {
             Section("模型用量") {
                 Picker("模型", selection: $usageModelID) {
                     Text("默认").tag(nil as UUID?)
-                    ForEach(AliyunModels.models) { model in Text(model.title).tag(Optional(model.id)) }
+                    ForEach(registry.availableDomesticModels.filter { !$0.isTencent }) { model in
+                        ModelLabel(title: model.title, provider: "阿里云").tag(Optional(model.id))
+                    }
                 }
                 AliyunUsageCard(configuration: registry.configuration(usageModelID) ?? defaultModel)
             }
@@ -479,10 +483,14 @@ private struct GPTUsageSection: View {
             if let limits = registry.gptRateLimits[model.wrappedValue] {
                 if snapshots.count > 1 {
                     Picker("模型", selection: model) {
-                        ForEach(snapshots, id: \.modelID) { Text($0.modelID).tag($0.modelID) }
+                        ForEach(snapshots, id: \.modelID) {
+                            ModelLabel(title: $0.modelID, provider: registry.gptConfiguration.displayProvider).tag($0.modelID)
+                        }
                     }
                 } else {
-                    LabeledContent("模型", value: limits.modelID)
+                    LabeledContent("模型") {
+                        ModelLabel(title: limits.modelID, provider: registry.gptConfiguration.displayProvider)
+                    }
                 }
                 limitRow("请求数", remaining: limits.remainingRequests, total: limits.requestLimit, reset: limits.requestResetAt)
                 limitRow("Token", remaining: limits.remainingTokens, total: limits.tokenLimit, reset: limits.tokenResetAt)

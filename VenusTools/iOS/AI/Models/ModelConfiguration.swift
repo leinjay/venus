@@ -101,6 +101,25 @@ struct ModelConfiguration: Codable, Equatable, Identifiable {
     var execution = ModelExecution.onDevice
     var adapter = ModelAdapter.mlx
     var provider = "MLX"
+    var displayProvider: String {
+        switch provider {
+        case "腾讯云 TokenHub": return "腾讯云"
+        case "阿里云百炼": return "阿里云"
+        default: return provider
+        }
+    }
+    var displayTitle: String {
+        if id == GPTModel.id || baseURL == AliyunModels.tencentBaseURL { return modelID }
+        return AliyunModels.model(id)?.title ?? name
+    }
+    static func logo(for modelID: String) -> String? {
+        if modelID.hasPrefix("gpt-") { return "OpenAILogo" }
+        if modelID.hasPrefix("deepseek-") { return "DeepSeekLogo" }
+        if modelID.hasPrefix("hy4") { return "HunyuanLogo" }
+        if modelID.hasPrefix("kimi-") { return "KimiLogo" }
+        if modelID.hasPrefix("minimax-") { return "MiniMaxLogo" }
+        return modelID.hasPrefix("qwen") ? "AliyunLogo" : nil
+    }
     var modelID = "mlx-community/Qwen3-1.7B-4bit"
     var baseURL = ""
     var requiresKey = false
@@ -199,7 +218,11 @@ enum ModelValidation {
         guard !config.provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ModelFailure("请填写提供方") }
         let g = config.generation
         if let effort = g.reasoningEffort {
-            let supported = config.id == GPTModel.id ? GPTModel.reasoningEfforts(for: config.modelID) : AliyunModels.model(config.id)?.reasoningEfforts ?? []
+            let supported: [ModelReasoningEffort]
+            if config.id == GPTModel.id { supported = GPTModel.reasoningEfforts(for: config.modelID) }
+            else if config.baseURL == AliyunModels.tencentBaseURL, config.id == AliyunModels.managedID(config.modelID) {
+                supported = AliyunModels.tencentEfforts(config.modelID)
+            } else { supported = AliyunModels.model(config.id)?.reasoningEfforts ?? [] }
             guard supported.contains(effort) else { throw ModelFailure("所选模型不支持此推理程度") }
         }
         if config.adapter == .transcription {

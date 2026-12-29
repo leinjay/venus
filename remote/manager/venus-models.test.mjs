@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { aliyunKeyEnvelope, atlasKeyEnvelope } from './venus-account-keys.ts';
 import { modelKeyEnvelope } from './venus-model-keys.ts';
+import { defaultMemory } from './memory-policy.ts';
 import { relayGPT } from './venus-gpt.ts';
 
 const owner = 'U000042', model = 'gpt-5.4-mini';
@@ -63,7 +64,7 @@ test('setup binds the device and account, sends only Aliyun and model IDs', t =>
     assert.equal(run().status, 503);
     writeFileSync(join(dir, 'alicloud.json'), '\uFEFF{"apiKey":"' + aliyun + '",\r\n}');
     const independent = aliyunKeyEnvelope(dir, owner, csrf, fields);
-    assert.deepEqual(decrypt(independent, device, csrf, 'venus-aliyun-key-v1'), { aliyun });
+    assert.equal(independent.status, 503);
     assert.equal(atlasKeyEnvelope(dir, owner, csrf, fields).status, 503);
     const reply = run();
     assert.equal(reply.status, 200);
@@ -73,6 +74,45 @@ test('setup binds the device and account, sends only Aliyun and model IDs', t =>
     assert.equal(modelKeyEnvelope(dir, owner, 'wrong', fields, [model]).status, 403);
     fields.set('device', 'invalid');
     assert.equal(run().status, 400);
+});
+
+test('the expanded model catalog includes allowed Tencent models and keeps the Tencent key on Manager', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'venus-catalog-'));
+    t.after(() => rmSync(dir, { recursive: true }));
+    const gpt = 'gpt-6.2-sol';
+    const policy = {
+        enabled: true,
+        sources: {
+            openai: { enabled: false, credentialFile: 'openai.json', models: [{ id: gpt, efforts: ['low'], search: false }] },
+            codex: { enabled: true, executable: '/usr/bin/false', models: [gpt], efforts: ['low'] },
+            aliyun: { enabled: true, credentialFile: 'alicloud.json', model: 'qwen-plus', chatModels: ['qwen-plus'], transcriptionModels: ['qwen-asr'] },
+            tencent: { enabled: true, credentialFile: 'tencentcloud.json', chatModels: ['hy4', 'hy3'] }
+        },
+        purposes: {
+            assistant: { enabled: false, source: 'openai' }, listen: { enabled: false, source: 'openai' },
+            daguRecommendations: { enabled: false, source: 'openai' }, daguTranslation: { enabled: false, source: 'codex' },
+            cloudVoice: { enabled: true, source: 'aliyun' },
+            venusGPTChat: { enabled: true, source: 'codex', models: [gpt], defaultModel: gpt },
+            venusDomesticChat: { enabled: true, source: 'aliyun', tencentModels: ['hy4'] },
+            venusTranscription: { enabled: true, source: 'aliyun', models: ['qwen-asr'] }
+        }
+    };
+    writeFileSync(join(dir, 'ai_model.json'), JSON.stringify(policy));
+    writeFileSync(join(dir, 'ai_memory.json'), JSON.stringify(defaultMemory()));
+    const aliyun = randomUUID(), tencent = randomUUID(), csrf = randomUUID();
+    writeFileSync(join(dir, 'alicloud.json'), JSON.stringify({ apiKey: aliyun }));
+    writeFileSync(join(dir, 'tencentcloud.json'), JSON.stringify({ apiKey: tencent }));
+    const device = createECDH('prime256v1');
+    const fields = new URLSearchParams({ device: device.generateKeys().toString('base64url'), csrf, accountId: owner, catalog: '2' });
+    const reply = modelKeyEnvelope(dir, owner, csrf, fields, [gpt]);
+    assert.equal(reply.status, 200);
+    assert.deepEqual(decrypt(reply, device, csrf, 'venus-model-keys-v1'), {
+        aliyun, models: [gpt], defaultModel: gpt, gptOptions: { [gpt]: { efforts: ['low'], fast: false } },
+        domesticModels: ['qwen-plus', 'hy4'], tencentModels: ['hy4'], transcriptionModels: ['qwen-asr']
+    });
+    assert.equal(aliyunKeyEnvelope(dir, owner, csrf, fields).status, 403);
+    fields.delete('catalog');
+    assert.deepEqual(decrypt(aliyunKeyEnvelope(dir, owner, csrf, fields), device, csrf, 'venus-aliyun-key-v1'), { aliyun });
 });
 
 test('Manager forwards only approved GPT calls, streams replies and attributes token totals', async t => {

@@ -8,6 +8,7 @@ struct ReaderAssistant: View {
     @State private var input = ""
     @State private var model = ""
     @State private var effort = ""
+    @State private var showingReasoning = false
     @State private var fast = false
     @State private var include = true
     @State private var settings = false
@@ -19,21 +20,30 @@ struct ReaderAssistant: View {
     @State private var error: String?
     @State private var work: Task<Void, Never>?
     @State private var answers: [[ReaderBlock]] = []
+    @FocusState private var focused: Bool
 
     private var selected: ReaderThread.Model? { thread?.models.first { $0.id == model } }
     private var excerpt: String { ReaderText.limited(ReaderText.redacted(context.text), to: 24000) }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 10) {
+            VStack(spacing: 0) {
                 heading
-                if settings { options }
                 timeline
                 composer
             }
-            .background(ReaderTheme.canvas.ignoresSafeArea())
-            .foregroundStyle(ReaderTheme.ink)
-            .tint(ReaderTheme.assistant)
+            .background(ChatColors.canvas.ignoresSafeArea())
+            .foregroundStyle(.primary)
+            .tint(ChatColors.accent)
+            .sheet(isPresented: $settings) {
+                NavigationStack {
+                    options
+                        .navigationTitle("对话设置")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button("完成") { settings = false } }
+                }
+                .presentationDetents([.medium, .large])
+            }
             .confirmationDialog("清空本页的对话记录？", isPresented: $confirm) {
                 Button("清空对话", role: .destructive) { perform("clear") }
             }
@@ -69,7 +79,13 @@ struct ReaderAssistant: View {
                     ChatMessageCard(text: outgoing, isUser: true) { EmptyView() }
                 }
                 if busy {
-                    ProgressView(outgoing.isEmpty ? "正在读取会话" : "正在回复").font(.subheadline)
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(outgoing.isEmpty ? "正在读取会话" : "正在回复")
+                    }
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ChatColors.activity, in: RoundedRectangle(cornerRadius: 16))
                 } else if thread?.busy == true {
                     Button("本页仍在生成回复，点此刷新") { perform("load") }
                 }
@@ -83,7 +99,10 @@ struct ReaderAssistant: View {
     }
 
     @ViewBuilder private func readerTurn(_ turn: ReaderThread.Turn, at index: Int) -> some View {
-        ChatMessageCard(text: turn.question, isUser: true) {
+        ChatMessageCard(text: turn.question, isUser: true, edit: busy || !input.isEmpty ? nil : {
+            input = turn.question
+            focused = true
+        }) {
             if let selections = turn.selections, !selections.isEmpty {
                 DisclosureGroup("引用内容 · \(selections.count)") {
                     Text(selections.joined(separator: "\n\n")).textSelection(.enabled)
@@ -93,7 +112,7 @@ struct ReaderAssistant: View {
         if answers.indices.contains(index) {
             let blocks = answers[index]
             VStack(alignment: .leading, spacing: 10) {
-                ChatAuthorLabel(model: turn.model ?? "阅读助手")
+                ChatAuthorLabel(model: turn.model ?? "阅读助手", provider: turn.model == nil ? nil : GPTModel.configuration.displayProvider)
                 ForEach(blocks.indices, id: \.self) { item in
                     ReaderBlockView(block: blocks[item], context: nil)
                 }
@@ -112,10 +131,11 @@ struct ReaderAssistant: View {
             }
             if !quotes.isEmpty { quoteList }
             TextField("问点什么…", text: $input, axis: .vertical)
-                .lineLimit(1...5).frame(minHeight: 44)
+                .lineLimit(1...6).frame(minHeight: 42)
+                .focused($focused)
                 .disabled(busy)
         } controls: {
-            if !settings { controls } else { Spacer() }
+            controls
             ChatSendButton(generating: busy, compact: true) {
                 if busy { work?.cancel() } else { perform("appAsk") }
             }
@@ -141,42 +161,46 @@ struct ReaderAssistant: View {
                     HStack {
                         Text(quote).font(.caption).lineLimit(3).frame(maxWidth: 225, alignment: .leading)
                         Button("移除") { quotes.removeAll { $0 == quote } }
-                    }.padding(10).background(ReaderTheme.sage, in: .rect(cornerRadius: 10))
+                    }.padding(10).background(ChatColors.bubble, in: .rect(cornerRadius: 10))
                 }
             }
         }.padding(.horizontal)
     }
 
     private var heading: some View {
-        HStack(spacing: 12) {
-            Button("收起助手", systemImage: "chevron.down") { dismiss() }.labelStyle(.iconOnly)
-            VStack(alignment: .leading) {
-                Text("AI 助手").font(.headline)
-                Text(context.title).font(.caption).foregroundStyle(ReaderTheme.muted).lineLimit(1)
+        HStack(spacing: 4) {
+            ChatIconButton(title: "收起助手", symbol: "chevron.down") { dismiss() }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(context.title.isEmpty ? "阅读助手" : context.title).font(.body.weight(.medium)).lineLimit(1)
+                ModelLabel(title: model.isEmpty ? "阅读助手" : model,
+                           provider: model.isEmpty ? nil : GPTModel.configuration.displayProvider)
+                    .font(.caption).foregroundStyle(.primary)
             }
-            Spacer()
-            if thread?.turns.isEmpty == false {
-                Button("清空") { confirm = true }.font(.subheadline).disabled(busy)
-            }
-            Button("对话设置", systemImage: "slider.horizontal.3") { settings.toggle() }.labelStyle(.iconOnly)
-        }.padding(.horizontal, 16).frame(height: 64).overlay(alignment: .bottom) { Divider() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            ChatIconButton(title: "清空对话", symbol: "trash") { confirm = true }
+                .disabled(busy || thread == nil)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
     }
 
     private var options: some View {
         VStack(alignment: .leading, spacing: 8) {
             LabeledContent("模型") {
                 Picker("模型", selection: $model) {
-                    ForEach(thread?.models ?? []) { Text($0.id).tag($0.id) }
+                    ForEach(thread?.models ?? []) {
+                        ModelLabel(title: $0.id, provider: GPTModel.configuration.displayProvider).tag($0.id)
+                    }
                 }.labelsHidden().onChange(of: model) { _, _ in effort = ""; fast = false }
             }
             if let selected {
                 LabeledContent("推理程度") {
-                    Picker("推理程度", selection: $effort) {
-                        Text("推理 · 默认").tag("")
-                        ForEach(selected.efforts, id: \.self) { id in
-                            Text(ModelReasoningEffort(rawValue: id)?.title ?? id).tag(id)
+                    Button(ModelReasoningEffort(rawValue: effort)?.title ?? "自动") { showingReasoning = true }
+                        .sheet(isPresented: $showingReasoning) {
+                            ReasoningSheet(efforts: selected.efforts.compactMap(ModelReasoningEffort.init(rawValue:)),
+                                           selection: ModelReasoningEffort(rawValue: effort)) { value in
+                                effort = value?.rawValue ?? ""
+                            }
                         }
-                    }.labelsHidden().disabled(selected.efforts.isEmpty)
                 }
                 if selected.fast == true {
                     LabeledContent("速度") {
@@ -184,21 +208,27 @@ struct ReaderAssistant: View {
                     }
                 }
             }
-        }.padding().font(.subheadline).background(ReaderTheme.surface).disabled(busy)
+        }.padding().font(.subheadline).disabled(busy)
     }
 
     @ViewBuilder private var controls: some View {
-        HStack(spacing: 10) {
-            if !context.text.isEmpty {
-                Button { include.toggle() } label: {
-                    Label("附上本页文字", systemImage: include ? "checkmark.square.fill" : "square").fixedSize()
-                }.accessibilityValue(include ? "已选" : "未选")
-                Button("预览") { preview.toggle() }.fixedSize()
-            }
-            Spacer()
-            Button(model.isEmpty ? "模型设置" : model) { settings.toggle() }
-                .lineLimit(1).foregroundStyle(ReaderTheme.muted)
-        }.font(.system(size: 13)).disabled(busy)
+        ChatIconButton(title: "模型和推理程度", symbol: "cpu") {
+            focused = false
+            settings = true
+        }
+        .foregroundStyle(ChatColors.accent)
+        .accessibilityValue(model)
+        .disabled(busy)
+        if !context.text.isEmpty {
+            ChatIconButton(title: "附上本页文字", symbol: include ? "doc.text.fill" : "doc.text") { include.toggle() }
+                .foregroundStyle(include ? ChatColors.accent : Color.secondary)
+                .accessibilityValue(include ? "已选" : "未选")
+                .disabled(busy)
+            ChatIconButton(title: "预览本页文字", symbol: preview ? "eye.slash" : "eye") { preview.toggle() }
+                .foregroundStyle(.secondary)
+                .disabled(busy)
+        }
+        Spacer(minLength: 0)
     }
 
     private func perform(_ action: String) {
@@ -235,7 +265,11 @@ struct ReaderAssistant: View {
                         effort = value
                     }
                 }
-                if action == "appAsk" { input = ""; quotes = [] }
+                if action == "appAsk" || action == "clear" {
+                    input = ""
+                    quotes = []
+                    client.drafts[context.page] = nil
+                }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }

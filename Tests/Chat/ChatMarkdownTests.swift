@@ -63,6 +63,19 @@ final class ChatMarkdownTests: XCTestCase {
         XCTAssertEqual(document.plainText, "名称\t结果\n任务\t完成\n录音\t待办")
     }
 
+    func testBlockLayoutPreservesProseCodeAndTableOrder() {
+        let source = "示例\n\n```swift\n  let x = 1\n```\n\n| A | B |\n| --- | --- |\n| 1 | **2** |\n\n结束"
+        let blocks = ChatMarkdownDocument(source).blocks
+        XCTAssertEqual(blocks.count, 4)
+        guard case .prose(let first) = blocks.first, case .prose(let last) = blocks.last else {
+            return XCTFail("Expected prose on both sides")
+        }
+        XCTAssertEqual(String(first.characters), "示例")
+        XCTAssertEqual(String(last.characters), "结束")
+        XCTAssertEqual(blocks[1], .code(language: "swift", text: "  let x = 1"))
+        XCTAssertEqual(blocks[2], .table([["A", "B"], ["1", "2"]]))
+    }
+
     func testPlainTextLineBreaksUnicodeEscapesAndPartialReply() {
         XCTAssertEqual(ChatMarkdownDocument("第一行\n第二行👩🏽‍💻\n\n第三段").plainText, "第一行\n第二行👩🏽‍💻\n\n第三段")
         XCTAssertEqual(ChatMarkdownDocument(#"\*原文\* 和 **尚未结束"#).plainText, "*原文* 和 **尚未结束")

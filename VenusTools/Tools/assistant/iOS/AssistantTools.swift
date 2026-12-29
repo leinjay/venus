@@ -54,6 +54,7 @@ final class AssistantTools {
         let query = request["query"]
         let filter = [request["day"], query].filter { !$0.isEmpty }.joined(separator: " · ")
         switch request.action {
+        case .clock, .files, .readFile, .mcp: return ""
         case .tasks:
             let status = ["all": "全部", "done": "已完成", "overdue": "逾期"][request["status"]] ?? "待办"
             return "范围：\(status) \(filter)\n将匹配数量及前 15 项的标题、概要、时间、状态、优先级、前置任务数和关联地点发给所选模型。"
@@ -95,7 +96,7 @@ final class AssistantTools {
         try Task.checkCancellation()
         links = []
         switch request.action {
-        case .memory: throw AssistantError.invalidDecision
+        case .memory, .clock, .files, .readFile, .mcp: throw AssistantError.invalidDecision
         case .tasks: return findTasks(request)
         case .create, .complete, .reschedule: return try saveTask(request)
         case .recordings: return findRecordings(request)

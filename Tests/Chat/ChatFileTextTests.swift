@@ -23,6 +23,13 @@ final class ChatFileTextTests: XCTestCase {
         }
     }
 
+    func testMarkdownSourceKeepsIndentationAndLineEndings() throws {
+        let source = "    代码示例\r\n\r\n## 结论\r\n- **负责人**  \r\n"
+        let url = try file("notes.md", data: Data(("\u{feff}" + source).utf8))
+        XCTAssertEqual(try ChatFileText.read(url, preservingWhitespace: true), source)
+        XCTAssertEqual(try ChatFileText.read(url), source.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     func testRTFAndPDFProduceReadableText() throws {
         let rtf = try file("note.rtf", data: Data(#"{\rtf1\ansi Hello Venus}"#.utf8))
         XCTAssertEqual(try ChatFileText.read(rtf), "Hello Venus")

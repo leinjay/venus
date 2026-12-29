@@ -258,10 +258,10 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func saveDraft(_ draft: TaskDraft, keepForModelSelection: Bool = false) throws {
+    func saveDraft(_ draft: TaskDraft, keepForModelSelection: Bool = false, clearingConversation: Bool = false) throws {
         guard writable else { throw TaskFailure("数据暂不可写，请保留本页内容") }
         var value = draft; value.updatedAt = Date()
-        if value.base != nil { try saveConversation(value, for: value.task.id) }
+        if value.base != nil { try saveConversation(value, for: value.task.id, allowEmpty: clearingConversation) }
         if !value.hasPendingEdits && !keepForModelSelection { try discardDraft(value.key); return }
         try JSONEncoder().encode(value).write(to: directory.appendingPathComponent("draft-\(value.key).json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
@@ -304,8 +304,8 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         clearExpiredDrafts()
         NotificationCenter.default.post(name: .venusLibraryChanged, object: nil)
     }
-    private func saveConversation(_ draft: TaskDraft, for taskID: UUID) throws {
-        guard !draft.messages.isEmpty else { return }
+    private func saveConversation(_ draft: TaskDraft, for taskID: UUID, allowEmpty: Bool = false) throws {
+        guard allowEmpty || !draft.messages.isEmpty else { return }
         let old = try conversation(taskID)
         let originID = draft.task.id == taskID ? draft.conversationID : nil
         let value = TaskConversation(id: old?.id ?? originID ?? UUID(), taskID: taskID, messages: draft.messages)

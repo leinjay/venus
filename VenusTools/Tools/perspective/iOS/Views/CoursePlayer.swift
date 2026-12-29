@@ -360,7 +360,7 @@ struct CoursePlayer: View {
                         .background(selected ? ReaderTheme.sage : .clear)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(ScrollTapButtonStyle())
             .contextMenu {
                 Button("逐词精听") { inspect(line) }
                 Button("查词翻译") { client.lookup = .init(text: line.text, context: line.text) }

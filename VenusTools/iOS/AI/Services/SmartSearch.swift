@@ -185,6 +185,7 @@ enum SmartSearchPlan {
 final class SmartSearchConversation: ObservableObject {
     struct Message: Identifiable {
         let id = UUID()
+        let date = Date()
         let isUser: Bool
         var text: String
         var state: TaskMessageState = .complete
@@ -226,6 +227,8 @@ final class SmartSearchConversation: ObservableObject {
 
     func reset() {
         stop()
+        agent = nil
+        questionInFlight = ""
         messages = []
         input = ""
         latestFilters = nil

@@ -79,6 +79,7 @@ struct RemoteAPI {
         let gptOptions: [String: ManagedGPT.Options]?
         let aliyun: String
         let domesticModels: [String]
+        let tencentModels: [String]?
         let transcriptionModels: [String]
     }
 
@@ -209,7 +210,8 @@ struct RemoteAPI {
 
     func domesticRequest(_ original: URLRequest) throws -> URLRequest {
         guard let path = ["chat/completions", "responses"].first(where: {
-            original.url?.absoluteString == AliyunModels.defaultBaseURL + "/" + $0
+            original.url?.absoluteString == AliyunModels.defaultBaseURL + "/" + $0 ||
+            original.url?.absoluteString == AliyunModels.tencentBaseURL + "/" + $0
         }) else { throw ModelFailure("不支持的国内模型接口") }
         guard let body = original.httpBody, body.count <= 16 * 1024 * 1024 else {
             throw ModelFailure("国内模型请求超过 16 MB，请减少图片或缩短内容")
@@ -400,6 +402,9 @@ struct MemoryMessage: Codable {
     let at: Int64
     let index: Int
     var searched: Bool? = nil
+    var model: String? = nil
+    var provider: String? = nil
+    var modelTimeMs: Int? = nil
 }
 
 struct MemoryReply: Decodable {

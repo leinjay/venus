@@ -81,6 +81,7 @@ struct NativePerspective: View {
         VStack(spacing: 0) {
             TabHeader(tab: .perspective) {
                 Button { client.refresh += 1 } label: { TabActionIcon(symbol: "arrow.clockwise") }
+                    .buttonStyle(ScrollTapButtonStyle())
                     .accessibilityLabel("刷新当前内容")
             }
             ViewThatFits(in: .horizontal) {
@@ -108,7 +109,7 @@ struct NativePerspective: View {
                     .overlay(alignment: .bottom) {
                         if client.section == section { Capsule().fill(ReaderTheme.pine).frame(height: 3) }
                     }
-                }.buttonStyle(.plain)
+                }.buttonStyle(ScrollTapButtonStyle())
                     .accessibilityAddTraits(client.section == section ? .isSelected : [])
                 if section != .feedback { Spacer(minLength: 0) }
             }
@@ -194,6 +195,6 @@ struct ReaderPill: View {
                 .padding(.horizontal, 12).frame(minHeight: 36)
                 .background(selected ? ReaderTheme.pine : Color.clear, in: Capsule())
 
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(ScrollTapButtonStyle()).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

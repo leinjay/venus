@@ -6,7 +6,7 @@ struct ModelCredential: Codable, Equatable {
     var key = ""
     var headers: [String: String] = [:]
 }
-private enum ModelKeychain {
+enum ModelKeychain {
     static let service = (Bundle.main.bundleIdentifier ?? "Venus") + ".models"
     static func read(_ reference: String?) throws -> ModelCredential? {
         guard let reference else { return nil }
@@ -179,7 +179,8 @@ final class ModelRegistry: ObservableObject {
         let fixed = AliyunModels.models.filter { allowed == nil || allowed!.contains($0.code) }
         let extra = (allowed ?? []).filter { code in !AliyunModels.models.contains(where: { $0.code == code }) }
         return fixed + extra.map { code in
-            AliyunModels.Model(id:AliyunModels.managedID(code), title:code, code:code)
+            AliyunModels.Model(id: AliyunModels.managedID(code), title: code, code: code,
+                               isTencent: data.managedTencentModels?.contains(code) == true)
         }
     }
     var allowedTranscriptionModels: [String] {
@@ -350,6 +351,7 @@ final class ModelRegistry: ObservableObject {
         if purpose == .transcription || purpose == .recordingTranscription {
             var config = ModelConfiguration()
             config.name = "阿里云百炼"
+            config.provider = "阿里云百炼"
             config.execution = .thirdParty
             config.adapter = .transcription
             config.modelID = purpose == .transcription ?
@@ -428,7 +430,7 @@ final class ModelRegistry: ObservableObject {
     }
 
     @Published private(set) var managerAPI: RemoteAPI?
-    private var sessionOwner: String?
+    private(set) var sessionOwner: String?
     var usesManagerGPT: Bool { data.managedGPT != nil }
     private var managedDomesticOwner: String? {
         guard data.managedDomesticModels != nil else { return nil }
@@ -436,8 +438,11 @@ final class ModelRegistry: ObservableObject {
     }
     func usesManagerDomestic(_ config: ModelConfiguration) -> Bool {
         guard managedDomesticOwner != nil, data.managedDomesticModels?.contains(config.modelID) == true,
-              config.adapter == .openAI, config.baseURL == AliyunModels.defaultBaseURL else { return false }
-        return availableDomesticModels.contains { $0.id == config.id && $0.code == config.modelID }
+              config.adapter == .openAI else { return false }
+        return availableDomesticModels.contains {
+            $0.id == config.id && $0.code == config.modelID &&
+            config.baseURL == ($0.isTencent ? AliyunModels.tencentBaseURL : AliyunModels.defaultBaseURL)
+        }
     }
 
     func setRemoteSession(_ api: RemoteAPI?, owner: String?) {
@@ -465,12 +470,14 @@ final class ModelRegistry: ObservableObject {
               setup.models.contains(setup.defaultModel),
               setup.models.allSatisfy(GPTModel.permitsManagedModel),
               !setup.domesticModels.isEmpty, !setup.transcriptionModels.isEmpty,
+              (setup.tencentModels ?? []).allSatisfy({ setup.domesticModels.contains($0) }),
               setup.domesticModels.allSatisfy({ $0.range(of: #"\A[a-z0-9][a-z0-9.-]{1,80}\z"#, options: .regularExpression) != nil })
         else { throw RemoteFailure.invalid }
         let key = try AliyunModels.validatedKey(setup.aliyun)
         var next = data
         next.managedGPT = ManagedGPT(owner: owner, models: setup.models, defaultModel: setup.defaultModel, options: setup.gptOptions)
         next.managedDomesticModels = setup.domesticModels
+        next.managedTencentModels = setup.tencentModels
         next.managedDomesticOwner = owner
         next.managedTranscriptionModels = setup.transcriptionModels
         let previous = data.aliyunAccount
@@ -671,9 +678,10 @@ final class ModelRegistry: ObservableObject {
                                                        effort: configuration.generation.reasoningEffort,
                                                        account: managedDomesticOwner == nil ? data.aliyunAccount : nil)
             guard expected.fingerprint == configuration.fingerprint else {
-                throw ModelFailure("阿里云模型配置不匹配，请重新选择模型")
+                throw ModelFailure("国内模型配置不匹配，请重新选择模型")
             }
             if usesManagerDomestic(configuration) { return nil }
+            if model.isTencent { throw ModelFailure("请登录 Venus Remotes 后使用腾讯云模型") }
             return try ModelCredential(key: aliyunCredentials().key)
         }
         if configuration.credentialRef?.hasPrefix("aliyun.") == true {

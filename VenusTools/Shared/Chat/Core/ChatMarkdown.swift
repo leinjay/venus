@@ -49,6 +49,58 @@ struct ChatMarkdownDocument {
     let text: AttributedString
     var plainText: String { String(text.characters) }
 
+    enum Block: Equatable {
+        case prose(AttributedString)
+        case code(language: String?, text: String)
+        case table([[String]])
+    }
+
+    /// Use the same parsed document for selection, copying and block layout.
+    /// In particular, a fence inside a code sample is never parsed a second time.
+    var blocks: [Block] {
+        var blocks: [Block] = []
+        var prose = AttributedString()
+        var table = ""
+
+        func flushProse() {
+            while prose.characters.last == "\n" { prose.characters.removeLast() }
+            if !prose.characters.isEmpty { blocks.append(.prose(prose)) }
+            prose = AttributedString()
+        }
+
+        func flushTable() {
+            guard !table.isEmpty else { return }
+            let rows = table.components(separatedBy: "\n").map { $0.components(separatedBy: "\t") }
+            blocks.append(.table(rows))
+            table = ""
+        }
+
+        for run in text.runs {
+            let part = AttributedString(text[run.range])
+            let components = run.presentationIntent?.components ?? []
+            if let item = components.first(where: { if case .codeBlock = $0.kind { return true }; return false }),
+               case .codeBlock(let language) = item.kind {
+                flushProse()
+                flushTable()
+                var code = String(part.characters)
+                if code.last == "\n" { code.removeLast() }
+                blocks.append(.code(language: language, text: code))
+            } else if components.contains(where: { if case .table = $0.kind { return true }; return false }) {
+                flushProse()
+                table += String(part.characters)
+            } else if !table.isEmpty && part.characters.count == 1 && part.characters.first == "\n" {
+                table += "\n"
+            } else {
+                flushTable()
+                if prose.characters.isEmpty && part.characters.allSatisfy(\.isNewline) { continue }
+                prose.append(part)
+            }
+        }
+        flushTable()
+        flushProse()
+        return blocks
+    }
+
     struct Source: Equatable {
         let title: String
         let url: URL

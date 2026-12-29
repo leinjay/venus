@@ -27,7 +27,7 @@
 
 首页 AI 助手按需搜索。两种请求的 JSON 都仅含 `model` 和 `query`。网关校验 HTTPS、同源 Origin 和登录会话，共用每账号每分钟 12 次的搜索限额。Manager 按 `venusWebSearch` 配置启动独立的 Codex 原生实时搜索，限时 65 秒，最多返回 6 个去重来源。
 
-- 百炼模型通过 `POST /oauth2/venus-search/v1` 查询，当前模型也必须在 `venusDomesticChat` 允许列表中。
+- 百炼和腾讯云模型通过 `POST /oauth2/venus-search/v1` 查询，当前模型也必须在 `venusDomesticChat` 允许列表中。
 - 托管 GPT 通过 `POST /oauth2/venus-gpt/v1/web-search` 查询，须匹配 `venusGPTChat` 的 Codex 配置和允许列表。搜索会话只接收本轮已校验的关键词，来源取自 Codex 原生搜索结果。没有成功检索和有效来源时不生成实时答复。
 - iPhone 使用 `Accept: text/event-stream` 接收搜索进度和结果。Nginx 在这两个路径单独转发 `Accept`，关闭响应缓冲并将读取超时设为 75 秒。普通 JSON 请求仍返回 JSON。
 
@@ -39,11 +39,13 @@ macOS 增量安装使用 `node remote/manager/install-search.mjs /data/software/
 
 ## 自动配置模型
 
-登录后自动获取 Manager 配置的 GPT-6、国内对话和语音转文字模型；每六小时刷新。对话选模列表不区分供应商，GPT 排在前面并默认选中。设置首页只保留“添加新模型”。
+登录后自动获取 Manager 配置的 GPT-6、国内对话和语音转文字模型，每六小时刷新。对话选模列表在模型名后显示供应商，GPT 排在前面并默认选中。设置首页只保留“添加新模型”。
+
+腾讯云 TokenHub 的 API Key 保存在 Manager 的 `config/nginx-manager/tencentcloud.json`。Manager 根据 `sources.tencent.chatModels` 和 `purposes.venusDomesticChat.tencentModels` 开放模型，通过 `model-keys` 的 `domesticModels` 下发国内模型列表，`tencentModels` 标识其中的腾讯云型号。腾讯云密钥只用于服务端代调。
 
 - 阿里云百炼使用 `config/nginx-manager/alicloud.json` 中的 `apiKey`。所有已登录账号都可通过 `POST /oauth2/account/model-keys` 领取 Manager 允许的文字及转写模型列表和设备直连用密钥。Manager 校验登录会话、来源、账号和 CSRF 令牌，使用设备本次请求生成的公钥加密下发配置。Venus 将设备密钥写入钥匙串，直连百炼转写及云朗读；文字请求由 Manager 使用服务端密钥转发。停用账号无法撤回已下发的设备密钥，需要撤销时请在百炼轮换。
 - GPT 由 Mac 上的 Manager 通过 Codex 代调，使用 `ai_model.json` 的 `venusGPTChat` 用途和 `sources.codex` 模型源。手机请求模型配置时发送 `catalog=2`，获取已开放的 GPT-6 型号，所有 Astra 型号均不开放。默认使用 GPT-6.2 Sol。普通对话经 `/oauth2/venus-gpt/v1/chat/completions` 或 `/oauth2/venus-gpt/v1/responses` 发送，最多 16 MiB。阅读助手使用 `appLoad`、`appAsk`、`appClear`。Manager 按 `ai_memory.json` 将记忆分账号、分场景保存在本地 SQLite。首页 AI 助手按对话隔离，可只读检索本人其他场景的记忆。阅读助手按页面隔离，北京时间周一零点开始新会话。Codex 每次使用临时线程。普通对话没有 Mac 文件、命令、MCP 或内置联网搜索权限。首页公开检索使用上文的独立接口。退出登录后需重新登录才能使用代调。
-- 场景记忆写入使用通用消息列表。Venus 给每轮提供稳定的 `turn` ID，并给每条消息提供 `role`、`text`、毫秒时间 `at` 和轮内 `index`；Manager 不按场景限定消息正文。历史读取保留这些字段，供上下文使用；旧版的问答写入和已存记忆仍可读取。长期偏好与场景摘要继续从用户消息和助手最终消息提取。
+- 场景记忆写入使用通用消息列表。Venus 给每轮提供稳定的 `turn` ID，每条消息包含 `role`、`text`、毫秒时间 `at` 和轮内 `index`。首页助手的回答可附带 `model`、`provider` 和 `modelTimeMs`，历史记录据此显示原始模型和累积用时。旧版的问答写入和已存记忆仍可读取。长期偏好与场景摘要继续从用户消息和助手最终消息提取。
 - 选择支持加速的 GPT 后，点击闪电按钮切换标准和加速，推理程度可独立选择。加速默认关闭，开启后可能使用更多额度。普通对话保存当前选择，切换型号后恢复标准速度。阅读助手可在对话设置中切换速度。
 
 ## 一致性与恢复

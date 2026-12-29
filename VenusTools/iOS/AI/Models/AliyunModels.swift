@@ -7,9 +7,11 @@ enum AliyunModels {
         let id: UUID
         let title: String
         let code: String
+        var isTencent = false
         var directSupply: Bool { !code.hasPrefix("qwen") }
 
         var reasoningEfforts: [ModelReasoningEffort] {
+            if isTencent { return AliyunModels.tencentEfforts(code) }
             switch code {
             case "qwen4-max", "qwen4-35b-a3b": return [.none, .low, .high, .xhigh]
             case "glm-5.4": return [.low, .high, .max]
@@ -37,6 +39,15 @@ enum AliyunModels {
     static let consoleURL = URL(string: "https://bailian.console.aliyun.com/cn-beijing/costing-balance/free-quota")!
 
     static let defaultBaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    static let tencentBaseURL = "https://tokenhub.tencentmaas.com/v1"
+
+    static func tencentEfforts(_ code: String) -> [ModelReasoningEffort] {
+        switch code {
+        case "hy4", "hy4-flash", "deepseek-v4.1-flash-1214": return [.none, .high]
+        case "deepseek-v4-pro": return [.none, .low, .high, .max]
+        default: return []
+        }
+    }
 
     /// The settings file stores only the endpoint and a new identifier for each saved key.
     struct Account: Codable, Equatable {
@@ -79,13 +90,13 @@ enum AliyunModels {
                               account: Account? = nil) -> ModelConfiguration {
         var config = ModelConfiguration()
         config.id = model.id
-        config.name = "阿里云 · " + model.title
+        config.name = (model.isTencent ? "腾讯云 · " : "阿里云 · ") + model.title
         config.execution = .thirdParty
         config.adapter = .openAI
-        config.provider = "阿里云百炼"
+        config.provider = model.isTencent ? "腾讯云 TokenHub" : "阿里云百炼"
         config.modelID = model.code
-        config.baseURL = account?.baseURL ?? defaultBaseURL
-        config.credentialRef = account?.credentialID.uuidString
+        config.baseURL = model.isTencent ? tencentBaseURL : account?.baseURL ?? defaultBaseURL
+        config.credentialRef = model.isTencent ? nil : account?.credentialID.uuidString
         config.requiresKey = true
         config.timeoutSeconds = options.timeoutSeconds
         config.generation.stream = options.stream || (model.code.hasPrefix("qwen") && effort != nil && effort != ModelReasoningEffort.none)
@@ -215,6 +226,7 @@ struct ModelSettingsData: Codable {
     var gptProxy: GPTProxySettings?
     var managedGPT: ManagedGPT?
     var managedDomesticModels: [String]?
+    var managedTencentModels: [String]?
     var managedDomesticOwner: String?
     var managedTranscriptionModels: [String]?
     var aliyunAccount: AliyunModels.Account?

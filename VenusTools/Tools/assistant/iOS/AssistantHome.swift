@@ -5,6 +5,7 @@ struct AssistantHome: View {
     @StateObject private var session = AssistantSession()
     @State private var guide: AssistantGuide?
     @State private var jump: ChatTurnJump?
+    @State private var showingOutline = false
     @Environment(\.dynamicTypeSize) private var typeSize
     let tasks: TaskStore
     @ObservedObject var recordings: RecordingStore
@@ -28,38 +29,52 @@ struct AssistantHome: View {
         historyVisible = visible
     }
 
-    private var chatTitle: String? {
-        session.chats.first { $0.id == session.current.id }?.label
+    private var chatTitle: String {
+        if let title = session.chats.first(where: { $0.id == session.current.id })?.title, !title.isEmpty {
+            return title
+        }
+        if let first = session.turns.first {
+            return String(ChatInput(first.question).question.prefix(40))
+        }
+        return "AI 助手"
     }
+
+    private var selectedModel: ModelConfiguration? { models.selected(.dialogue, conversation: .assistant) }
 
     @ViewBuilder private var chat: some View {
         VStack(spacing: 0) {
-            TabHeader(tab: .assistant, title: chatTitle,
-                      leadingAction: models.managerAPI != nil && !session.busy && !session.loading ?
-                        { showHistory(true) } : nil) {
-                if session.turns.count > 1 {
-                    Menu {
-                        ForEach(session.turns) { turn in
-                            Button {
-                                focused = false
-                                jump = ChatTurnJump(turn.id)
-                            } label: {
-                                Text(ChatInput(turn.question).question).lineLimit(2)
-                            }
-                        }
-                    } label: { TabActionIcon(symbol: "list.bullet") }
-                    .accessibilityLabel("跳到本次对话中的问题")
+            HStack(spacing: 4) {
+                if models.managerAPI != nil {
+                    ChatIconButton(title: "历史对话", symbol: "line.3.horizontal") { showHistory(true) }
+                        .disabled(session.busy || session.loading)
+                } else {
+                    ChatIconButton(title: "账户与设置", symbol: "person.crop.circle") { navigation.settings = .home }
                 }
-                Button {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(chatTitle).font(.body.weight(.medium)).lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    ModelLabel(title: selectedModel?.displayTitle ?? "选择对话模型", provider: selectedModel?.displayProvider)
+                        .font(.caption).foregroundStyle(.primary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ChatIconButton(title: "对话导航", symbol: "map") {
+                    focused = false
+                    showingOutline = true
+                }
+                .disabled(session.turns.isEmpty)
+                ChatIconButton(title: "新对话", symbol: "plus.message") {
+                    focused = false
                     if models.managerAPI != nil { Task { await session.newChat() } }
                     else { clearing = true }
-                } label: { TabActionIcon(symbol: "square.and.pencil") }
-                    .disabled(session.turns.isEmpty || session.busy || session.loading)
-                    .accessibilityLabel("新对话")
-                    .confirmationDialog("清空本次离线对话？", isPresented: $clearing, titleVisibility: .visible) {
-                        Button("开始新对话", role: .destructive) { session.clear() }
-                    }
+                }
+                .disabled(session.turns.isEmpty || session.busy || session.loading)
+                .confirmationDialog("清空本次离线对话？", isPresented: $clearing, titleVisibility: .visible) {
+                    Button("开始新对话", role: .destructive) { session.clear() }
+                }
             }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .frame(maxWidth: 720)
+            .foregroundStyle(.primary)
             if session.loading { ProgressView().controlSize(.small) }
             if let warning = session.warning {
                 Button { Task { await session.reload() } } label: {
@@ -71,12 +86,12 @@ struct AssistantHome: View {
             else { conversation }
             composer
         }
-        .background(AppTheme.canvas.ignoresSafeArea())
+        .background(ChatColors.canvas.ignoresSafeArea())
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let width = min(360, geometry.size.width * 0.78)
+            let width = min(360, geometry.size.width * 0.8)
             ZStack(alignment: .leading) {
                 if historyVisible {
                     ChatLibrary(session: session, close: { showHistory(false) })
@@ -91,7 +106,7 @@ struct AssistantHome: View {
                     .overlay {
                         if historyVisible {
                             Button { showHistory(false) } label: {
-                                AppTheme.canvas.opacity(0.72).contentShape(Rectangle())
+                                Color.black.opacity(0.09).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("关闭历史对话")
@@ -103,14 +118,54 @@ struct AssistantHome: View {
                     .clipShape(RoundedRectangle(cornerRadius: historyVisible ? 26 : 0, style: .continuous))
                     .shadow(color: .black.opacity(historyVisible ? 0.12 : 0), radius: 14, x: -2)
                     .offset(x: historyVisible ? width : 0)
+                    .simultaneousGesture(DragGesture(minimumDistance: 18).onEnded { value in
+                        if !historyVisible, models.managerAPI != nil, !session.busy, !session.loading,
+                           value.startLocation.x < 25, value.translation.width > 60,
+                           abs(value.translation.height) < value.translation.width {
+                            showHistory(true)
+                        }
+                    })
                     .zIndex(1)
             }
             .animation(drawerAnimation, value: historyVisible)
         }
-        .background(AppTheme.canvas.ignoresSafeArea())
+        .background(ChatColors.canvas.ignoresSafeArea())
         .toolbar(historyVisible ? .hidden : .automatic, for: .tabBar)
         .task(id: models.managerAPI?.cookie) { await session.bind() }
         .onChange(of: models.managerAPI?.cookie) { _, _ in showHistory(false) }
+        .sheet(isPresented: $showingOutline) {
+            NavigationStack {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(session.turns) { turn in
+                            Button {
+                                jump = ChatTurnJump(turn.id)
+                                showingOutline = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Label(ChatInput(turn.question).question, systemImage: "person")
+                                        .font(.subheadline.weight(.medium)).lineLimit(2)
+                                    if !turn.answer.isEmpty {
+                                        Text(ChatMarkdownDocument(turn.answer).plainText)
+                                            .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                                    }
+                                }
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .background(ChatColors.bubble, in: RoundedRectangle(cornerRadius: 14))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(16)
+                }
+                .background(ChatColors.canvas)
+                .navigationTitle("对话导航").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("关闭") { showingOutline = false } }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .sheet(item: $guide) { item in
             NavigationStack {
                 ScrollView {
@@ -150,7 +205,7 @@ struct AssistantHome: View {
                        onUnavailable: { imageError = "此设备无法使用相机" })
                 .ignoresSafeArea()
         }
-        .tint(AppTheme.pine)
+        .tint(ChatColors.accent)
         .onDisappear { showHistory(false); session.stop() }
         .onChange(of: scene) { _, value in if value == .background { session.stop() } }
     }
@@ -185,11 +240,12 @@ struct AssistantHome: View {
                         VStack(alignment: .leading, spacing: 8) {
                             suggestion("今天有哪些待办？", icon: "checklist")
                             suggestion("整理最近一次会议的行动项", icon: "waveform")
+                            suggestion("帮我规划一条多站路线", icon: "map")
                         }
                     }
                 }
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("常见问题").font(.headline).foregroundStyle(AppTheme.ink)
+                    Text("常见问题").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                     let columns = Array(repeating: GridItem(.flexible(), spacing: 12),
                                         count: typeSize >= .xxLarge ? 1 : 2)
                     LazyVGrid(columns: columns, spacing: 12) {
@@ -198,25 +254,26 @@ struct AssistantHome: View {
                                 VStack(alignment: .leading, spacing: 14) {
                                     HStack {
                                         Image(systemName: item.tab.symbol)
-                                            .frame(width: 32, height: 32).background(AppTheme.sage, in: Circle())
-                                        Text(item.tab.rawValue).font(.subheadline.bold())
+                                            .frame(width: 26, height: 26)
+                                        Text(item.tab.rawValue).font(.subheadline.weight(.medium))
                                         Spacer(minLength: 0)
                                         Image(systemName: "arrow.up.right").font(.caption)
-                                    }.foregroundStyle(AppTheme.pine)
+                                    }.foregroundStyle(ChatColors.accent)
                                     Text(item.questions[0].title)
-                                        .font(.body.weight(.medium)).foregroundStyle(AppTheme.ink)
+                                        .font(.subheadline).foregroundStyle(.primary)
                                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                                        .frame(minHeight: 46, alignment: .topLeading)
+                                        .frame(minHeight: 36, alignment: .topLeading)
                                 }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                                .surfaceCard(padding: 15)
+                                .padding(12)
+                                .background(ChatColors.bubble, in: RoundedRectangle(cornerRadius: 16))
                                 .contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         }
                     }
                 }
-                Label("常见问题可离线查看。助手会直接执行请求，并将问题、附图、近期对话和相关查询结果发给所选模型。", systemImage: "lock")
-                    .font(.footnote).foregroundStyle(AppTheme.ink.opacity(0.68)).lineSpacing(3)
+                Text("助手会直接执行明确的操作请求。问题、附图、近期对话和相关查询结果会发送给所选模型。")
+                    .font(.footnote).foregroundStyle(.secondary).lineSpacing(3)
             }
             .padding(.horizontal, 20).padding(.vertical, 14).frame(maxWidth: 780)
         }.scrollDismissesKeyboard(.interactively)
@@ -233,10 +290,10 @@ struct AssistantHome: View {
             }
             .font(.subheadline)
             .padding(.horizontal, 14).padding(.vertical, 11)
-            .background(AppTheme.pine.opacity(0.07), in: Capsule())
+            .background(ChatColors.bubble, in: Capsule())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(AppTheme.pine)
+        .foregroundStyle(.primary)
     }
 
     private var recordingBanner: some View {
@@ -269,7 +326,8 @@ struct AssistantHome: View {
     private var composer: some View {
         ChatComposer(purpose: .dialogue, conversation: .assistant, draftText: $session.input,
                      generating: session.busy, canSend: session.busy || (session.canSend && photo == nil),
-                     optionsDisabled: session.busy || photo != nil, onSend: {
+                     optionsDisabled: session.busy || session.loading || photo != nil,
+                     scope: .assistant, disabledTools: $session.tools.disabled, toolSettings: $session.tools, onSend: {
             if session.busy { session.stop() }
             else {
                 focused = false
@@ -315,7 +373,8 @@ private struct AssistantReply: View {
     let edit: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            ChatMessageCard(text: turn.question, isUser: true) {
+            ChatMessageCard(text: turn.question, isUser: true, date: turn.askedAt,
+                            edit: !busy && canEdit ? edit : nil) {
                 if let data = turn.image, let image = UIImage(data: data) {
                     Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 180, maxHeight: 160)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -325,8 +384,9 @@ private struct AssistantReply: View {
                 }
             }
             let run = turn.run
-            ChatMessageCard(text: run.trace.active ? run.preview : turn.answer, isUser: false, trace: run.trace,
-                            savedSources: turn.savedSources, links: run.destinations, open: busy ? nil : open) {
+            ChatMessageCard(text: run.trace.active ? run.preview : turn.answer, isUser: false,
+                            date: turn.answeredAt, trace: turn.savedSources == .none ? run.trace : nil,
+                            savedAuthor: turn.savedAuthor, savedSources: turn.savedSources, links: run.destinations, open: busy ? nil : open) {
                 if run.trace.state == .failed || run.trace.state == .stopped {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(turn.failure ?? "已停止回答。").foregroundStyle(AppTheme.terracotta)
@@ -381,6 +441,9 @@ private struct AssistantTurn: Identifiable {
     var image: Data?
     let hadImage: Bool
     let run: ConversationRun
+    var askedAt: Date?
+    var answeredAt: Date?
+    var savedAuthor: MemoryMessage?
     var savedSources: ChatSourceStatus = .none
     var answer = ""
     var failure: String?
@@ -389,6 +452,9 @@ private struct AssistantTurn: Identifiable {
 @MainActor
 private final class AssistantSession: ObservableObject {
     @Published var input = ""
+    @Published var tools = AssistantToolSettings() {
+        didSet { if !loading && tools != oldValue { saveTools() } }
+    }
     @Published var image: Data?
     @Published private(set) var turns: [AssistantTurn] = []
     @Published var chats: [MemoryReply.Chat] = []
@@ -397,15 +463,44 @@ private final class AssistantSession: ObservableObject {
     @Published var warning: String?
     private var bound = false
     private var active: Task<Void, Never>?
+    private var toolOwner: String?
+    private var drafts: [String: (text: String, image: Data?)] = [:]
+
+    private func toolFile(_ id: String) -> URL {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let key = Data(((toolOwner ?? "local") + "/" + id).utf8).venusDigest
+        return root.appendingPathComponent("AssistantTools", isDirectory: true).appendingPathComponent(key + ".json")
+    }
+
+    private func saveTools() {
+        let url = toolFile(current.id)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(tools).write(to: url, options: [.atomic, .completeFileProtection])
+        } catch { warning = "无法保存对话工具设置" }
+    }
+
+    private func loadTools() {
+        let file = toolFile(current.id)
+        guard FileManager.default.fileExists(atPath: file.path) else { tools = .init(); return }
+        do { tools = try JSONDecoder().decode(AssistantToolSettings.self, from: Data(contentsOf: file)) }
+        catch {
+            tools = .init(disabled: Set(AssistantAction.allCases))
+            warning = "无法读取对话工具设置"
+        }
+    }
 
     func bind() async {
         if bound && current.api?.cookie == ModelRegistry.shared.managerAPI?.cookie { return }
         bound = true
         clear()
+        drafts.removeAll()
         chats = []
         warning = nil
         loading = false
         current = AssistantConversation("")
+        toolOwner = ModelRegistry.shared.sessionOwner
+        loadTools()
         if current.api != nil { await reload() }
     }
 
@@ -433,14 +528,26 @@ private final class AssistantSession: ObservableObject {
         let next = AssistantConversation(key ?? "")
         let rows = key == nil ? [] : try await next.history()
         try next.checkOwner()
+        if !current.id.isEmpty && (!input.isEmpty || image != nil) {
+            drafts[current.id] = (input, image)
+        }
         clear()
         current = next
+        loadTools()
+        if let draft = drafts.removeValue(forKey: next.id) {
+            input = draft.text
+            image = draft.image
+        }
         turns = rows.map { row in
             let run = ConversationRun(.dialogue, .assistant, memory: next)
             run.finish(.complete)
-            let confirmed = row.messages?.last(where: { $0.role == "assistant" })?.searched == true
+            let author = row.messages?.last(where: { $0.role == "assistant" })
+            let confirmed = author?.searched == true
+            let askedAt = row.messages?.first(where: { $0.role == "user" }).map { Date(timeIntervalSince1970: Double($0.at) / 1000) }
+            let answeredAt = row.messages?.last(where: { $0.role == "assistant" }).map { Date(timeIntervalSince1970: Double($0.at) / 1000) }
             return AssistantTurn(question: row.question, image: nil, hadImage: row.image, run: run,
-                                 savedSources: confirmed ? .confirmed : .historical, answer: row.answer)
+                                 askedAt: askedAt ?? row.created.map { Date(timeIntervalSince1970: $0 / 1000) },
+                                 answeredAt: answeredAt, savedAuthor: author, savedSources: confirmed ? .confirmed : .historical, answer: row.answer)
         }
     }
 
@@ -449,9 +556,9 @@ private final class AssistantSession: ObservableObject {
         guard !turns.isEmpty else { return }
         await manage {
             let next = try await current.create()
-            clear()
-            current = next
-            chats = try await next.list()
+            let list = try await next.list()
+            try await select(next.id)
+            chats = list
         }
     }
     func rename(_ id: String, _ title: String) async {
@@ -463,6 +570,12 @@ private final class AssistantSession: ObservableObject {
     func remove(_ id: String) async {
         await manage {
             try await AssistantConversation(id).delete()
+            drafts.removeValue(forKey: id)
+            let file = toolFile(id)
+            if let bytes = try? Data(contentsOf: file), let settings = try? JSONDecoder().decode(AssistantToolSettings.self, from: bytes) {
+                for server in settings.servers where server.hasToken { ModelKeychain.delete(server.credentialRef) }
+                try? FileManager.default.removeItem(at: file)
+            }
             chats.removeAll { $0.id == id }
             if id == current.id { clear(); current = AssistantConversation(""); try await select(chats.first?.id) }
         }
@@ -477,14 +590,19 @@ private final class AssistantSession: ObservableObject {
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if current.api != nil && current.id.isEmpty {
             Task {
-                await manage { current = try await current.create() }
+                await manage {
+                    let draft = toolFile(current.id)
+                    current = try await current.create()
+                    saveTools()
+                    try? FileManager.default.removeItem(at: draft)
+                }
                 if !current.id.isEmpty && canSend { send(tasks: tasks, recordings: recordings, atlas: atlas) }
             }
             return
         }
-        let run = ConversationRun(.dialogue, .assistant, memory: current)
+        let run = ConversationRun(.dialogue, .assistant, memory: current, toolSettings: tools)
         let turn = AssistantTurn(question: question.isEmpty ? "请分析这张图片。" : question,
-                                 image: image, hadImage: image != nil, run: run)
+                                 image: image, hadImage: image != nil, run: run, askedAt: .now)
         let history = turns.filter { $0.run.trace.state == .complete && $0.run.fingerprint == run.fingerprint }.suffix(4)
             .map { "用户：\($0.question.prefix(450))\n助手：\($0.answer.prefix(900))" }.joined(separator: "\n")
         input = ""
@@ -499,9 +617,11 @@ private final class AssistantSession: ObservableObject {
                                                   image: turn.image, workspace: workspace)
                 try Task.checkCancellation()
                 guard let self, self.turns.last?.id == turn.id, self.busy else { return }
-                try await run.remember(turn.question, answer, image: turn.hadImage)
-                guard self.turns.last?.id == turn.id, self.busy else { return }
+                let repliedAt = Date()
                 self.turns[self.turns.count - 1].answer = answer
+                self.turns[self.turns.count - 1].answeredAt = repliedAt
+                try await run.remember(turn.question, answer, image: turn.hadImage, repliedAt: repliedAt)
+                guard self.turns.last?.id == turn.id, self.busy else { return }
                 run.finish(.complete)
                 self.active = nil
                 if let list = try? await self.current.list() { self.chats = list }
@@ -518,6 +638,7 @@ private final class AssistantSession: ObservableObject {
         active = nil
         let index = turns.count - 1
         turns[index].answer = run.preview
+        turns[index].answeredAt = .now
         if let error, !(error is CancellationError) {
             turns[index].failure = error.localizedDescription
             run.finish(.failed)
@@ -528,6 +649,10 @@ private final class AssistantSession: ObservableObject {
 
     func clear() {
         stop()
+        if current.api == nil && !loading {
+            for server in tools.servers where server.hasToken { ModelKeychain.delete(server.credentialRef) }
+            tools = .init()
+        }
         turns = []
         input = ""
         image = nil
@@ -588,8 +713,7 @@ private struct ChatLibrary: View {
                 }
             }
             .padding(.horizontal, 15).frame(minHeight: 46)
-            .background(AppTheme.canvas, in: Capsule())
-            .overlay { Capsule().strokeBorder(AppTheme.line) }
+            .background(ChatColors.bubble, in: Capsule())
             .padding(.horizontal, 16).padding(.top, 14)
             if let warning = session.warning {
                 Text(warning).foregroundStyle(AppTheme.terracotta).font(.footnote)
@@ -626,7 +750,7 @@ private struct ChatLibrary: View {
             account
         }
         .buttonStyle(.plain)
-        .background(AppTheme.surface)
+        .background(ChatColors.canvas)
         .task(id: query) { await findChats(query) }
         .alert("重命名对话", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), presenting: editing) { chat in
             TextField("对话标题", text: $title)
@@ -660,7 +784,7 @@ private struct ChatLibrary: View {
                 if selected { close(); return }
                 Task { await session.open(chat.id); if session.warning == nil { close() } }
             } label: {
-                Text(chat.label).lineLimit(1).foregroundStyle(selected ? AppTheme.pineDark : AppTheme.ink)
+                Text(chat.label).lineLimit(1).foregroundStyle(selected ? ChatColors.accent : Color.primary)
                     .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
                     .padding(.leading, 12).contentShape(Rectangle())
             }
@@ -672,7 +796,7 @@ private struct ChatLibrary: View {
                 Image(systemName: "ellipsis").frame(width: 44, height: 46).foregroundStyle(AppTheme.secondary)
             }.accessibilityLabel(chat.label + "的更多操作")
         }
-        .background(selected ? AppTheme.sage : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(selected ? ChatColors.activity : Color.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var account: some View {
@@ -687,7 +811,7 @@ private struct ChatLibrary: View {
                 Spacer()
                 Image(systemName: "ellipsis").foregroundStyle(AppTheme.secondary)
             }
-            .foregroundStyle(AppTheme.ink).padding(.horizontal, 20).frame(minHeight: 52)
+            .foregroundStyle(.primary).padding(.horizontal, 20).frame(minHeight: 52)
             .contentShape(Rectangle())
         }
         .accessibilityLabel("账户与设置")

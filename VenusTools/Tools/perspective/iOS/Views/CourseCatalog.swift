@@ -166,10 +166,12 @@ struct EnglishTraining: View {
                     HStack(spacing: 2) {
                         ForEach(tabs.indices, id: \.self) { i in
                             if i == 0 || all.contains(where: { matches($0, i) }) {
-                                Button(tabs[i]) { filter = i }.font(.system(size: 12.5, weight: .semibold))
-                                    .fixedSize().padding(.horizontal, 6).frame(height: 36)
-                                    .foregroundStyle(i == filter ? .white : ReaderTheme.muted)
-                                    .background(i == filter ? ReaderTheme.pine : .clear, in: Capsule())
+                                Button { filter = i } label: {
+                                    Text(tabs[i]).font(.system(size: 12.5, weight: .semibold))
+                                        .fixedSize().padding(.horizontal, 6).frame(height: 36)
+                                        .foregroundStyle(i == filter ? .white : ReaderTheme.muted)
+                                        .background(i == filter ? ReaderTheme.pine : .clear, in: Capsule())
+                                }.buttonStyle(ScrollTapButtonStyle())
                             }
                         }
                     }
@@ -217,10 +219,11 @@ struct EnglishTraining: View {
                     }.foregroundStyle(ReaderTheme.muted)
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(ScrollTapButtonStyle())
             if let file = course.audioFile(replay) { CourseDownload(file: file, title: course.material.heading) }
             else {
                 Button { select(course) } label: { Image(systemName: "chevron.right").frame(width: 36, height: 44) }
+                    .buttonStyle(ScrollTapButtonStyle())
                     .accessibilityLabel("打开课程")
             }
         }.padding(.vertical, 15).frame(minHeight: 94)
@@ -246,7 +249,7 @@ struct EnglishTraining: View {
             }
             Button { queue = true } label: { Image(systemName: "list.bullet").frame(width: 36, height: 44) }
                 .accessibilityLabel("播放列表")
-        }.buttonStyle(.plain).foregroundStyle(.white).padding(.horizontal, 11).frame(height: 60)
+        }.buttonStyle(ScrollTapButtonStyle()).foregroundStyle(.white).padding(.horizontal, 11).frame(height: 60)
             .background(ReaderTheme.pineDark, in: .rect(cornerRadius: 15))
             .shadow(color: .black.opacity(0.16), radius: 10, y: 4).padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -318,7 +321,7 @@ private struct CourseDownload: View {
         } label: {
             if working { ProgressView() }
             else { Image(systemName: "arrow.down.circle").font(.system(size: 19)).frame(width: 36, height: 44) }
-        }.accessibilityLabel("下载音频 · " + title).disabled(working)
+        }.buttonStyle(ScrollTapButtonStyle()).accessibilityLabel("下载音频 · " + title).disabled(working)
             .task(id: working) {
                 guard working else { return }
                 defer { working = false }

@@ -147,6 +147,15 @@ struct MeetingMapTree: Equatable, Sendable {
         let step: MeetingExtraction.Step
         let children: [Branch]
         var id: String { step.id }
+
+        func depth(collapsed: Set<String>) -> Int {
+            if collapsed.contains(id) { return 1 }
+            return 1 + (children.map { $0.depth(collapsed: collapsed) }.max() ?? 0)
+        }
+
+        var leafCount: Int {
+            children.isEmpty ? 1 : children.reduce(0) { $0 + $1.leafCount }
+        }
     }
 
     enum NodeID: Hashable, Sendable {

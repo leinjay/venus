@@ -165,6 +165,12 @@ final class TaskConversationTests: XCTestCase {
         XCTAssertNotNil(restored.messages.first?.date)
         XCTAssertFalse(TaskConversationMemory.context(restored.messages).contains("已经收到的部分"))
         XCTAssertThrowsError(try archive.load("../2026-11-23"))
+        try archive.save(TaskDailyConversation(day: first.day, cleared: true))
+        let cleared = try XCTUnwrap(archive.load(first.day))
+        XCTAssertEqual(cleared.cleared, true)
+        XCTAssertTrue(cleared.messages.isEmpty)
+        XCTAssertTrue(cleared.input.isEmpty)
+        XCTAssertEqual(try archive.load("2026-11-24")?.messages.first?.text, "新一天的安排")
         try archive.remove("2026-11-23")
         XCTAssertNil(try archive.load("2026-11-23"))
         XCTAssertEqual(try archive.list().map(\.day), ["2026-11-24"])
@@ -208,6 +214,10 @@ final class TaskConversationTests: XCTestCase {
         XCTAssertEqual(restored.id, conversation.id); XCTAssertEqual(restored.messages.map(\.text), ["明天取快递", "已整理"])
         var other = conversation; other.id = UUID()
         XCTAssertThrowsError(try archive.save(other))
+        XCTAssertEqual(try archive.load(conversation.taskID)?.id, conversation.id)
+        conversation.messages = []
+        try archive.save(conversation)
+        XCTAssertEqual(try archive.load(conversation.taskID)?.messages.count, 0)
         XCTAssertEqual(try archive.load(conversation.taskID)?.id, conversation.id)
         try archive.remove(conversation.taskID); XCTAssertNil(try archive.load(conversation.taskID))
     }

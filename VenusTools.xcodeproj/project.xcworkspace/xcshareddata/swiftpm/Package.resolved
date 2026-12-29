@@ -1,6 +1,15 @@
 {
-  "originHash" : "8633e2aa2b70a599ea185c3b537c46c6d498cb187f08bc58e7110f6a0641e590",
+  "originHash" : "305cceb1a7ce8696446aa4840ba2a248b112948f9775c9ca0362dd8921703e1b",
   "pins" : [
+    {
+      "identity" : "markdowneditorkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/rouzbeh-abadi/MarkdownEditorKit.git",
+      "state" : {
+        "revision" : "bfd99f6337ccfac6dfbd32767df63636aa6362dd",
+        "version" : "1.0.1"
+      }
+    },
     {
       "identity" : "shadkit",
       "kind" : "remoteSourceControl",

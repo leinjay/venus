@@ -55,16 +55,16 @@ struct ReaderBooks: View {
                 Button { Task { await search(ai: true) } } label: {
                     Text("✧ AI 联网找书").padding(.horizontal, 24).frame(maxWidth: .infinity).readerButton()
                 }.accessibilityHint("使用 AI 联网查找电子书，可能产生费用")
-            }.buttonStyle(.plain).disabled(busy != nil).padding(.top, 6)
+            }.buttonStyle(ScrollTapButtonStyle()).disabled(busy != nil).padding(.top, 6)
             ReaderTheme.pine.frame(height: 2).padding(.top, 13)
             Button { importing = true } label: { Text("＋ 导入电子书").readerButton(height: 36) }
-                .buttonStyle(.plain).disabled(busy != nil).padding(.top, 8)
+                .buttonStyle(ScrollTapButtonStyle()).disabled(busy != nil).padding(.top, 8)
             Text("支持未加密的文字版 EPUB、AZW3、PDF，单本最多 256 MB，可拖放导入")
                 .font(.footnote).foregroundStyle(ReaderTheme.muted).lineSpacing(3).padding(.vertical, 8)
             if let session = quota {
                 Button { activeSource = true } label: {
                     Text(session.expires == nil ? "连接 Z-Library" : "管理 Z-Library").readerButton(height: 36)
-                }.buttonStyle(.plain)
+                }.buttonStyle(ScrollTapButtonStyle())
                 Button { Task { await refreshQuota() } } label: {
                     Text((session.expires == nil ? "游客共享 · 参考 5 本/天 · 本站今日已下载 \(session.guestToday ?? 0) 本" : session.label) + "  ↻")
                         .font(.footnote).padding(.horizontal, 10).frame(minHeight: 34).background(ReaderTheme.sage, in: .rect(cornerRadius: 8))
@@ -99,7 +99,7 @@ struct ReaderBooks: View {
                         Text("第 \((book.chapter ?? 0) + 1) / \(book.chapters ?? 1) 节").font(.footnote)
                     }
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(ScrollTapButtonStyle())
             Divider()
             HStack {
                 NavigationLink { BookReader(title: book) } label: {
@@ -107,7 +107,7 @@ struct ReaderBooks: View {
                 }
                 Spacer()
                 Button("移出") { removing = book }.foregroundStyle(ReaderTheme.muted).font(.footnote)
-            }
+            }.buttonStyle(ScrollTapButtonStyle())
         }.readerCard(18)
     }
 
@@ -132,7 +132,7 @@ struct ReaderBooks: View {
                             Text(book.title).font(ReaderTheme.title(17)).multilineTextAlignment(.center).lineLimit(2)
                             Text(book.author ?? "").font(.footnote)
                             Button { Task { await change(book, adding: true) } } label: { Text("＋ 加入书架").readerButton(height: 34) }
-                                .buttonStyle(.plain).disabled(busy != nil)
+                                .buttonStyle(ScrollTapButtonStyle()).disabled(busy != nil)
                         }
                     }
                 }.readerCard()
@@ -208,7 +208,7 @@ struct ReaderBooks: View {
                         } else {
                             Button("加入书架") { Task { await change(book, adding: true) } }.disabled(busy != nil)
                         }
-                    }
+                    }.buttonStyle(ScrollTapButtonStyle())
                     Divider()
                 }
                 ForEach(previews) { book in
@@ -233,7 +233,7 @@ struct ReaderBooks: View {
                             }
                             Spacer()
                         }.padding(14).background(ReaderTheme.sage, in: .rect(cornerRadius: 14))
-                    }
+                    }.buttonStyle(ScrollTapButtonStyle())
                 }
                 shelfContents(shelf)
             } else { ProgressView("正在读取书架") }

@@ -1,12 +1,14 @@
 import { createCipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { allowDeviceKey, readPolicy } from './ai-policy.ts';
 import { join } from 'node:path';
 
 // The gateway checks the live session and origin. Bind each encrypted response to
 // the requested service, account, session CSRF token and ephemeral device key.
 export function accountEnvelope(accountId: string, csrf: string, form: URLSearchParams,
                                 scope: 'venus-model-keys-v1' | 'venus-atlas-key-v1' | 'venus-aliyun-key-v1', load: () => object) {
-    if (form.size !== 3 || form.get('accountId') !== accountId || form.get('csrf') !== csrf) {
+    const expanded = scope === 'venus-model-keys-v1' && form.get('catalog') === '2';
+    if (form.size !== (expanded ? 4 : 3) || form.get('accountId') !== accountId || form.get('csrf') !== csrf) {
         return { status: 403, body: {} };
     }
     const recipient = Buffer.from(form.get('device') ?? '', 'base64url');
@@ -43,6 +45,7 @@ export function atlasKeyEnvelope(folder: string, accountId: string, csrf: string
 
 export function aliyunKeyEnvelope(folder: string, accountId: string, csrf: string, form: URLSearchParams) {
     return accountEnvelope(accountId, csrf, form, 'venus-aliyun-key-v1', () => {
+        if (!allowDeviceKey(readPolicy(folder))) throw new Error('Device key disabled');
         const raw = readFileSync(join(folder, 'alicloud.json'), 'utf8').replace(/^\uFEFF/, '');
         const config = JSON.parse(raw.replace(/,\s*}\s*$/, '}'));
         const aliyun = typeof config?.apiKey === 'string' ? config.apiKey.trim() : '';

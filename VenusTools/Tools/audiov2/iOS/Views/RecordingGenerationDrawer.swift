@@ -3,6 +3,7 @@ import SwiftUI
 struct RecordingGenerationDialogue<Draft: Encodable> {
     struct Turn: Identifiable {
         let id: UUID
+        let date = Date()
         let instruction: String
         let reply: RecordingGenerationReply<Draft>
         let trace: AssistantTrace
@@ -44,6 +45,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
     @State private var height: PresentationDetent = .large
     @State private var request: Task<Void, Never>?
     @State private var pending: Pending?
+    @State private var disabledTools = Set<AssistantAction>()
     @Environment(\.assistantWorkspace) private var workspace
     @State private var interruption: Pending?
     @State private var applying = false
@@ -51,6 +53,7 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
 
     private struct Pending {
         let id = UUID()
+        let date = Date()
         let instruction: String
         let run: ConversationRun
     }
@@ -62,17 +65,17 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         if dialogue.turns.isEmpty && pending == nil && interruption == nil { introduction }
                         ForEach(dialogue.turns) { turn in
-                            ChatMessageCard(text: turn.instruction, isUser: true) { EmptyView() }
+                            ChatMessageCard(text: turn.instruction, isUser: true, date: turn.date) { EmptyView() }
                             ChatMessageCard(text: turn.reply.message, isUser: false, trace: turn.trace) {
                                 if turn.id == dialogue.turns.last?.id { preview(turn.reply.draft) }
                             }
                             .id(turn.id)
                         }
                         if let pending {
-                            ChatMessageCard(text: pending.instruction, isUser: true) { EmptyView() }
+                            ChatMessageCard(text: pending.instruction, isUser: true, date: pending.date) { EmptyView() }
                             ChatMessageCard(text: pending.run.preview, isUser: false, trace: pending.run.trace) { EmptyView() }
                         } else if let interruption {
-                            ChatMessageCard(text: interruption.instruction, isUser: true) { EmptyView() }
+                            ChatMessageCard(text: interruption.instruction, isUser: true, date: interruption.date) { EmptyView() }
                             ChatMessageCard(text: interruption.run.preview, isUser: false, trace: interruption.run.trace) { EmptyView() }
                         }
                         if let error {
@@ -85,14 +88,20 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
                 .chatTranscript(draft: $dialogue.input, focused: $focused, busy: pending != nil || applying)
                 composer.conversationControls(pending?.run)
             }
-            .background(AppTheme.canvas.ignoresSafeArea())
+            .background(ChatColors.canvas.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if pending == nil && !dialogue.turns.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("新对话") { dialogue = .init(); error = nil; interruption = nil }.disabled(applying)
+                ToolbarItem(placement: .topBarLeading) {
+                    ClearChatButton {
+                        focused = false
+                        disabledTools.removeAll()
+                        dialogue = .init()
+                        error = nil
+                        interruption = nil
+                        memory.reset()
                     }
+                    .disabled(pending != nil || applying)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("关闭") { stop(); dismiss() }.disabled(applying)
@@ -136,7 +145,8 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
             ChatComposer(purpose: .dialogue, conversation: modelConversation, draftText: $dialogue.input,
                          generating: pending != nil,
                          canSend: !applying && (pending != nil || (!input.isEmpty && dialogue.input.count <= ChatInput.limit)),
-                         optionsDisabled: pending != nil || applying, onSend: sendOrStop) {
+                         optionsDisabled: pending != nil || applying, scope: scope,
+                         disabledTools: $disabledTools, onSend: sendOrStop) {
                 EmptyView()
             } actions: { EmptyView() } input: {
                 ChatComposerField(placeholder: "输入要求或继续修改…", text: $dialogue.input, focused: $focused,
@@ -146,12 +156,21 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
         }
     }
 
+    private var scope: AssistantScope {
+        if case .meeting = modelConversation { return .meeting }
+        return .document
+    }
+
+    private var memory: SceneConversation {
+        if let selectionKey { return SceneConversation("document", selectionKey) }
+        return SceneConversation.make(modelConversation)
+    }
+
     private func sendOrStop() {
         if pending != nil { stop(); return }
         let instruction = dialogue.input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !applying, !instruction.isEmpty, instruction.count <= ChatInput.limit else { return }
-        let memory = selectionKey.map { SceneConversation("document", $0) }
-        let agent = ConversationRun(.dialogue, modelConversation, memory: memory)
+        let agent = ConversationRun(.dialogue, modelConversation, memory: memory, disabledTools: disabledTools)
         let run = Pending(instruction: instruction, run: agent)
         let guidance = RecordingGenerationGuidance(instruction: instruction,
                                                    previousInstructions: agent.usesMemory ? [] : dialogue.turns.suffix(6).map(\.instruction),
@@ -163,8 +182,6 @@ struct RecordingGenerationDrawer<Draft: Encodable, Preview: View>: View {
         pending = run
         request = Task {
             do {
-                let scope: AssistantScope
-                if case .meeting = modelConversation { scope = .meeting } else { scope = .document }
                 try await agent.prepare(scope, question: instruction, history: guidance.previousInstructions.joined(separator: "\n"),
                                         pageContext: planningMaterial(), workspace: workspace, online: false)
                 let reply = try await generate(guidance, agent)

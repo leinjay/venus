@@ -60,7 +60,7 @@ struct SmartSearchSheet: View {
                         if conversation.messages.isEmpty { introduction }
                         ForEach(conversation.messages) { message in
                             ChatMessageCard(text: message.state == .receiving && message.searchedWeb ? (conversation.agent?.preview ?? "") : message.text,
-                                            isUser: message.isUser, state: message.state,
+                                            isUser: message.isUser, date: message.date, state: message.state,
                                             trace: message.state == .receiving ? conversation.agent?.trace : message.trace) {
                                 if let error = message.error {
                                     Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
@@ -81,12 +81,16 @@ struct SmartSearchSheet: View {
             }
             .chatTranscript(draft: $conversation.input, focused: $focused, busy: conversation.generating)
             .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(conversation.agent) }
-            .background(AppTheme.canvas.ignoresSafeArea())
+            .background(ChatColors.canvas.ignoresSafeArea())
             .navigationTitle(scope.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !conversation.messages.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) { Button("新对话") { conversation.reset() } }
+                ToolbarItem(placement: .topBarLeading) {
+                    ClearChatButton {
+                        focused = false
+                        conversation.reset()
+                    }
+                    .disabled(conversation.generating)
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
             }
@@ -111,7 +115,7 @@ struct SmartSearchSheet: View {
         return ChatComposer(purpose: .search, conversation: conversation.modelConversation, draftText: $conversation.input,
                             generating: conversation.generating,
                             canSend: conversation.generating || (hasText && conversation.input.count <= ChatInput.limit),
-                            onSend: sendOrStop) {
+                            scope: .lookup, disabledTools: .constant([]), onSend: sendOrStop) {
             EmptyView()
         } actions: {
             if !hasText { Button("填入查找示例", systemImage: "text.badge.plus", action: fillExample) }

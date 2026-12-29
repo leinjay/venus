@@ -3,19 +3,12 @@ import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { aiFolder, domesticCatalog, type Policy } from './ai-policy.ts';
 
 export type SearchProgress = { stage: 'searching' | 'sources'; count?: number };
 export type SearchSource = { title: string; url: string };
 export type SearchReply = { text: string; sources: SearchSource[] };
 type Result = { title?: unknown; url?: unknown; ref_id?: unknown; snippet?: unknown };
-type Policy = {
-    enabled:boolean;
-    sources:{codex:{enabled:boolean;executable:string;pool?:{maxConcurrent:number};models:string[]};
-        aliyun:{chatModels:string[]}};
-    purposes:{venusWebSearch:{enabled:boolean;source:string;model?:string;effort?:string};
-        venusGPTChat:{enabled:boolean;models?:string[]};
-        venusDomesticChat:{enabled:boolean;models?:string[]}};
-};
 
 export function verifiedSources(results: unknown[], answer: string): SearchSource[] {
     const found = new Map<string, { source: SearchSource; ref?: string }>();
@@ -94,15 +87,14 @@ export async function nativeCodexSearch(executable: string, model: string, effor
 }
 
 let active = 0;
-export function codexSearch(policy: Policy | undefined) {
+export function codexSearch(policy: Policy | undefined, folder = aiFolder) {
     if (!policy?.enabled || !policy.sources.codex.enabled || !policy.purposes.venusWebSearch.enabled ||
         policy.purposes.venusWebSearch.source !== 'codex') return;
     const source = policy.sources.codex, purpose = policy.purposes.venusWebSearch;
     const maxConcurrent = source.pool?.maxConcurrent ?? 4;
     return {
         gptModels: policy.purposes.venusGPTChat.enabled ? policy.purposes.venusGPTChat.models ?? [] : [],
-        domesticModels: policy.purposes.venusDomesticChat.enabled ?
-            policy.purposes.venusDomesticChat.models ?? policy.sources.aliyun.chatModels : [],
+        domesticModels: domesticCatalog(policy,folder).domesticModels,
         async run(query: string, signal: AbortSignal, progress?: (event: SearchProgress) => void) {
             if (active >= maxConcurrent) throw new Error('Codex search capacity reached');
             active++;

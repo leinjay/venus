@@ -13,6 +13,7 @@ struct AtlasPlannerSheet: View {
     @FocusState private var focused: Bool
     @Environment(\.assistantWorkspace) private var workspace
     @State private var includesLocation = false
+    @State private var confirmingClear = false
 
     var body: some View {
         NavigationStack {
@@ -20,7 +21,7 @@ struct AtlasPlannerSheet: View {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if planner.messages.isEmpty { introduction }
                     ForEach(planner.messages) { message in
-                        ChatMessageCard(text: message.text, isUser: message.isUser, state: message.state,
+                        ChatMessageCard(text: message.text, isUser: message.isUser, date: message.date, state: message.state,
                                         trace: message.state == .receiving ? planner.agent?.trace : message.trace) {
                             if let error = message.error {
                                 Text(error).font(.footnote).foregroundStyle(AppTheme.terracotta).textSelection(.enabled)
@@ -40,7 +41,7 @@ struct AtlasPlannerSheet: View {
             }
             .chatTranscript(draft: $planner.input, focused: $focused, busy: planner.isGenerating)
             .safeAreaInset(edge: .bottom, spacing: 0) { composer.conversationControls(planner.agent) }
-            .background(AppTheme.canvas.ignoresSafeArea())
+            .background(ChatColors.canvas.ignoresSafeArea())
             .navigationTitle("AI 地图助手")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -48,9 +49,16 @@ struct AtlasPlannerSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("模型设置", systemImage: "gearshape", action: onManageModels)
-                        Button("新对话", systemImage: "square.and.pencil") { planner.reset() }
-                            .disabled(planner.messages.isEmpty && planner.input.isEmpty)
+                        Button("清空对话", systemImage: "trash", role: .destructive) { confirmingClear = true }
+                            .disabled(planner.isGenerating)
                     } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("对话选项") }
+                }
+            }
+            .confirmationDialog("清空当前对话？", isPresented: $confirmingClear, titleVisibility: .visible) {
+                Button("清空对话", role: .destructive) {
+                    focused = false
+                    includesLocation = false
+                    planner.reset()
                 }
             }
             .atlasStorageError(store)
@@ -92,7 +100,8 @@ struct AtlasPlannerSheet: View {
         return ChatComposer(purpose: .routePlanning, conversation: planner.conversation, draftText: $planner.input,
                             generating: planner.isGenerating,
                             canSend: planner.isGenerating || (!text.isEmpty && planner.input.count <= ChatInput.limit && !(includesLocation && store.isLocating)),
-                            optionsDisabled: planner.isGenerating, onSend: sendOrStop) {
+                            optionsDisabled: planner.isGenerating, scope: .atlas,
+                            disabledTools: $planner.disabledTools, onSend: sendOrStop) {
             locationControl
         } actions: { EmptyView() } input: {
             ChatComposerField(placeholder: "找地点、问地址，或规划路线…", text: $planner.input, focused: $focused,

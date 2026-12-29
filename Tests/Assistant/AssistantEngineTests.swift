@@ -55,6 +55,115 @@ private final class Harness {
 
 final class AssistantEngineTests: XCTestCase {
     private let finish = #"{"tool":"finish"}"#
+
+    func testModelTimeExcludesApprovalAndSurvivesRestoration() throws {
+        let start = Date()
+        var trace = AssistantTrace(model: "hy4", provider: "腾讯云", started: start)
+        trace.addModelTime(.milliseconds(750))
+        trace.move(to: .waiting, now: start.addingTimeInterval(1))
+        trace.move(to: .answering, now: start.addingTimeInterval(22))
+        trace.addModelTime(.milliseconds(1250))
+        trace.finish(.complete, now: start.addingTimeInterval(24))
+        let restored = try XCTUnwrap(AssistantTrace.restore(trace.archived))
+        XCTAssertEqual(restored.elapsed, 24)
+        XCTAssertEqual(restored.modelTimeMs, 2000)
+        XCTAssertEqual(restored.provider, "腾讯云")
+        XCTAssertEqual(AssistantTrace.modelTimeLabel(61_000), "模型用时 1 分 1 秒")
+        XCTAssertNil(AssistantTrace.modelTimeLabel(nil))
+    }
+
+    func testWorkspaceAndMCPPermissionsAreScopedToTheConversation() throws {
+        var settings = AssistantToolSettings()
+        XCTAssertFalse(settings.available.contains(.readFile))
+        XCTAssertFalse(settings.available.contains(.mcp))
+        settings.folder = .init(name: "demo", bookmark: Data([1]))
+        XCTAssertTrue(settings.requiresApproval(.readFile))
+        XCTAssertTrue(settings.available.contains(.readFile))
+        settings.permission = .read
+        XCTAssertFalse(settings.requiresApproval(.readFile))
+        settings.permission = .deny
+        XCTAssertFalse(settings.available.contains(.files))
+        XCTAssertNil(AssistantToolSettings.Server.url("https://example.invalid/mcp?token=test"))
+        let url = try XCTUnwrap(AssistantToolSettings.Server.url("https://example.invalid/mcp"))
+        settings.servers = [.init(id: UUID(), name: "test", endpoint: url, hasToken: false, tools: ["lookup"])]
+        let request = try AssistantRequest(.mcp, ["server":"S1", "name":"lookup"])
+        XCTAssertNil(settings.server(for: request))
+        settings.servers[0].enabled = true
+        XCTAssertTrue(settings.requiresApproval(.mcp))
+        XCTAssertNotNil(settings.server(for: request))
+        settings.servers[0].disabled.insert("lookup")
+        XCTAssertNil(settings.server(for: request))
+        XCTAssertFalse(AssistantScope.daily.tools.contains(.mcp))
+        XCTAssertFalse(AssistantScope.recording.tools.contains(.readFile))
+        XCTAssertEqual(try JSONDecoder().decode(AssistantToolSettings.self, from: JSONEncoder().encode(settings)), settings)
+    }
+
+    @MainActor func testToolSelectionRestrictsCatalogPlanAndExecution() async throws {
+        let chat = Harness([#"{"tool":"find_tasks","plan":["find_tasks","create_task"]}"#, write])
+        var engine = chat.engine
+        engine.disabledTools = [.create]
+        do {
+            _ = try await engine.run(question: "查看待办并创建任务", history: "")
+            XCTFail("Disabled tool was accepted")
+        } catch AssistantError.invalidDecision {}
+        XCTAssertEqual(chat.approved.map(\.action), [.tasks])
+        XCTAssertEqual(chat.operations.map(\.action), [.tasks])
+        XCTAssertEqual(chat.log.first, AssistantAction.tasks.title)
+        XCTAssertFalse(chat.prompts[0].contains("create_task"))
+
+        let native = Harness([write])
+        var limited = native.engine
+        limited.disabledTools = Set(AssistantScope.daily.tools)
+        let context = try await limited.prepare(question: "汇总任务", history: "", scope: .daily)
+        XCTAssertTrue(context.evidence.isEmpty)
+        XCTAssertTrue(native.prompts.isEmpty)
+    }
+
+    @MainActor func testDirectAnswerSkipsSecondRequestOnlyForOrdinaryChat() async throws {
+        let direct = #"{"tool":"finish","message":"你好！"}"#
+        let chat = Harness([direct])
+        let reply = try await chat.run()
+        XCTAssertEqual(reply, "你好！")
+        XCTAssertEqual(chat.prompts.count, 1)
+        XCTAssertTrue(chat.operations.isEmpty)
+
+        let native = Harness([direct])
+        let context = try await native.engine.prepare(question: "任务", history: "", scope: .daily)
+        XCTAssertNil(context.directAnswer)
+        let withTools = Harness([#"{"tool":"find_tasks"}"#, "今天有两项待办。"])
+        let answer = try await withTools.run()
+        XCTAssertEqual(answer, "今天有两项待办。")
+        XCTAssertEqual(withTools.operations.map(\.action), [.tasks])
+        XCTAssertEqual(withTools.answerCalls, 0)
+    }
+
+    @MainActor func testPlainChatStreamsWithoutJSONRetry() async throws {
+        let text = "能否运行取决于设备系统和可用的终端。"
+        let chat = Harness([text])
+        let reply = try await chat.engine.run(question: "本机是否能运行linux指令", history: "")
+        XCTAssertEqual(reply, text)
+        XCTAssertEqual(chat.prompts.count, 1)
+        XCTAssertTrue(chat.delays.isEmpty)
+        XCTAssertEqual(AssistantDecision.plainPreview("能否运行"), "能否运行")
+        XCTAssertEqual(AssistantDecision.plainPreview("{"), "")
+        XCTAssertEqual(AssistantDecision.plainPreview(String(write.prefix(31))), "")
+        XCTAssertEqual(AssistantDecision.plainPreview("```json\n" + write), "")
+        XCTAssertEqual(AssistantDecision.plainPreview("<think>private"), "")
+        XCTAssertEqual(AssistantDecision.plainPreview("```bash\nuname -s"), "```bash\nuname -s")
+        XCTAssertThrowsError(try AssistantDecision.parse("普通回答"))
+        XCTAssertThrowsError(try AssistantDecision.parse(#"{"tool":"create_task","arguments":{} }"#, allowPlainAnswer: true))
+    }
+
+    @MainActor func testInvalidDirectAnswerIsRetriedBeforeExecutingAnything() async throws {
+        let chat = Harness([#"{"tool":"finish","message":"<think>private</think>"}"#,
+                            #"{"tool":"find_tasks","message":"完成"}"#,
+                            #"{"tool":"finish","message":"请补充日期"}"#])
+        let reply = try await chat.run()
+        XCTAssertEqual(reply, "请补充日期")
+        XCTAssertEqual(chat.delays, [1, 2])
+        XCTAssertTrue(chat.operations.isEmpty)
+    }
+
     private let write = #"{"tool":"create_task","arguments":{"title":"提交周报","time":"2027-01-15 12:30"}}"#
 
     @MainActor func testFifthAnswerSucceedsWithoutReplayingApprovalOrWrite() async throws {
@@ -99,7 +208,7 @@ final class AssistantEngineTests: XCTestCase {
     }
 
     @MainActor func testPlanRepairSharesOneLimitAndCannotExecuteSixthResponse() async {
-        let h = Harness(Array(repeating: "invalid JSON", count: 5) + [write])
+        let h = Harness(Array(repeating: #"{"tool":"create_task","arguments":{}}"#, count: 5) + [write])
         do { _ = try await h.run(); XCTFail("expected invalid plan") }
         catch { XCTAssertTrue(error.localizedDescription.contains("已尝试 5 次")) }
         XCTAssertEqual(h.prompts.count, 5)
@@ -302,7 +411,7 @@ final class AssistantEngineTests: XCTestCase {
     }
 
     @MainActor func testRepairsMalformedPlanAndFiltersUnrecognizedSteps() async throws {
-        let h = Harness(["not JSON", #"{"plan":["internal","find_tasks","irrelevant"],"tool":"find_tasks","arguments":{"status":"pending"}}"#, finish])
+        let h = Harness([#"{"tool":"find_tasks","arguments":{"status":"invalid"}}"#, #"{"plan":["internal","find_tasks","irrelevant"],"tool":"find_tasks","arguments":{"status":"pending"}}"#, finish])
         _ = try await h.run()
         XCTAssertEqual(h.operations.map(\.action), [.tasks])
         XCTAssertEqual(h.log, ["查询庶务", "查询庶务", "完成", "结论"])
@@ -331,8 +440,10 @@ final class AssistantEngineTests: XCTestCase {
         XCTAssertThrowsError(try AssistantRequest(.create, ["title":"   "]))
         XCTAssertThrowsError(try AssistantRequest(.create, ["title":String(repeating: "字", count: 101)]))
         XCTAssertThrowsError(try AssistantRequest(.route, ["from":"P1", "to":"P2", "mode":"fly"]))
-        let (request, plan, _) = try AssistantDecision.parse("<think>private</think>\n```json\n" + write + "\n```")
-        XCTAssertEqual(request?.action, .create)
+        guard case .execute(let request, let plan, _) = try AssistantDecision.parse("<think>private</think>\n```json\n" + write + "\n```") else {
+            return XCTFail("Expected a tool call")
+        }
+        XCTAssertEqual(request.action, .create)
         XCTAssertEqual(plan, [.create])
     }
 
@@ -422,11 +533,15 @@ final class AssistantEngineTests: XCTestCase {
     }
 
     func testPublicCaptionIsIndependentOfToolArguments() throws {
-        let (request, _, caption) = try AssistantDecision.parse(
-            #"{"tool":"find_tasks","progress":"查找今天的待办。","arguments":{"day":"2027-01-15"}}"#)
+        guard case .execute(let request, _, let caption) = try AssistantDecision.parse(
+            #"{"tool":"find_tasks","progress":"查找今天的待办。","arguments":{"day":"2027-01-15"}}"#) else {
+            return XCTFail("Expected a tool call")
+        }
         XCTAssertEqual(caption, "查找今天的待办。")
-        XCTAssertEqual(request?.arguments, ["day": "2027-01-15"])
-        let (_, _, hidden) = try AssistantDecision.parse(#"{"tool":"find_tasks","progress":"<think>private</think>"}"#)
+        XCTAssertEqual(request.arguments, ["day": "2027-01-15"])
+        guard case .execute(_, _, let hidden) = try AssistantDecision.parse(#"{"tool":"find_tasks","progress":"<think>private</think>"}"#) else {
+            return XCTFail("Expected a tool call")
+        }
         XCTAssertNil(hidden)
         XCTAssertThrowsError(try AssistantDecision.parse(#"{"tool":"find_tasks","arguments":{"progress":"不属于参数"}}"#))
     }

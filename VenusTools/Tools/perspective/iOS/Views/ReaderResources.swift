@@ -47,6 +47,7 @@ struct ReaderResources: View {
                                 ForEach(page.breadcrumbs) { crumb in
                                     Image(systemName: "chevron.right")
                                     NavigationLink(crumb.title) { ReaderResources(ref: crumb.ref) }
+                                        .buttonStyle(ScrollTapButtonStyle())
                                 }
                             }.font(.footnote)
                         }.pageSwipeExcluded()
@@ -85,7 +86,7 @@ struct ReaderResources: View {
                                     Text(["directory":"目录","markdown":"Markdown","text":"文本","image":"图片","audio":"音频","video":"视频"][entry.kind] ?? entry.kind)
                                         .font(.system(size: 14)).foregroundStyle(ReaderTheme.muted)
                                 }.frame(minHeight: 33).readerCard(15).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(ScrollTapButtonStyle())
                         }
                     }
                 } else { ProgressView("正在读取资源") }
@@ -150,7 +151,7 @@ struct ReaderSuggestions: View {
                                 .frame(maxWidth: .infinity, minHeight: 38)
                                 .background(category == type ? ReaderTheme.sage : ReaderTheme.surface, in: .rect(cornerRadius: 6))
                                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(category == type ? ReaderTheme.pine : ReaderTheme.line) }
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(ScrollTapButtonStyle())
                     }
                 }.disabled(busy)
                 Text("反馈内容").font(.subheadline.bold()).padding(.top, 12)
@@ -163,7 +164,7 @@ struct ReaderSuggestions: View {
                 let disabled = busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 2000
                 Button { Task { await submit() } } label: {
                     Text(busy ? "正在提交…" : "提交反馈").padding(.horizontal, 12).readerButton(filled: true, height: 44)
-                }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.55 : 1)
+                }.buttonStyle(ScrollTapButtonStyle()).disabled(disabled).opacity(disabled ? 0.55 : 1)
                 if receipt { Label("已收到你的反馈", systemImage: "checkmark.circle") }
             }.readerCard()
             VStack(alignment: .leading, spacing: 12) {

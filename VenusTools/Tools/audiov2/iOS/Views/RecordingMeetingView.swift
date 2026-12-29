@@ -354,68 +354,115 @@ private struct MeetingMindMap: View {
     let tree: MeetingMapTree
     var onPlay: (TimeInterval) -> Void
 
+    @State private var focused: MeetingMapTree.Branch?
+    @State private var collapsed: Set<String>
+
     init(title: String, steps: [MeetingExtraction.Step], edges: [MeetingExtraction.Edge],
          onPlay: @escaping (TimeInterval) -> Void) {
         self.title = title
-        self.tree = MeetingMapTree(steps: steps, edges: edges)
+        let tree = MeetingMapTree(steps: steps, edges: edges)
+        self.tree = tree
         self.onPlay = onPlay
+        let parents = tree.branches.filter { !$0.children.isEmpty }.map(\.id)
+        _collapsed = State(initialValue: tree.leafCount > 4 ? Set(parents) : [])
     }
 
+    private var branches: [MeetingMapTree.Branch] { focused?.children ?? tree.branches }
+    private var parents: Set<String> { Set(branches.filter { !$0.children.isEmpty }.map(\.id)) }
+
     var body: some View {
-        VenusCanvas(title: "会议思维导图", embeddedHeight: 320, centersContent: true) {
-            EmptyView()
+        VenusCanvas(title: "会议思维导图", embeddedHeight: 340, initialAnchor: .center, centeringID: collapsed) {
+            HStack {
+                if focused != nil {
+                    Button("全部分支", systemImage: "arrow.turn.up.left") { focused = nil }
+                }
+                Spacer()
+                if !parents.isEmpty {
+                    let expand = !collapsed.isDisjoint(with: parents)
+                    Button(expand ? "展开全部" : "折叠全部", systemImage: expand ? "plus.square.on.square" : "minus.square") {
+                        if expand { collapsed.removeAll() } else { collapsed.formUnion(parents) }
+                    }
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(AppTheme.pine)
+            .padding(.horizontal, 14)
         } content: { canvas in
-            MeetingMapContent(title: title, tree: tree, canvas: canvas, onPlay: onPlay)
-                .venusCanvasScale(canvas.scale)
+            MeetingMapContent(title: focused?.step.title ?? title, root: focused.map { .topic($0.id) } ?? .root,
+                              branches: branches, tree: tree, canvas: canvas, collapsed: $collapsed,
+                              onFocus: { branch in
+                                  collapsed.remove(branch.id)
+                                  focused = branch
+                              }, onPlay: onPlay)
+                .id(focused?.id)
         }
     }
 }
 
 private struct MeetingMapContent: View {
     let title: String
+    let root: MeetingMapTree.NodeID
+    let branches: [MeetingMapTree.Branch]
     let tree: MeetingMapTree
     let canvas: VenusCanvasContext
+    @Binding var collapsed: Set<String>
+    var onFocus: (MeetingMapTree.Branch) -> Void
     var onPlay: (TimeInterval) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .subheadline) private var nodeWidth = 136.0
+    @ScaledMetric(relativeTo: .subheadline) private var nodeWidth = 132.0
     @State private var selection: MeetingMapTree.Branch?
     @State private var timeToPlay: TimeInterval?
 
-    private let horizontalInset: CGFloat = 12
+    private let gap: CGFloat = 32
 
-    private var availableNodeWidth: CGFloat {
-        canvas.size.width > horizontalInset * 2 ? canvas.size.width - horizontalInset * 2 : nodeWidth * 1.55
-    }
-
-    private var fittedNodeWidth: CGFloat {
-        let preferred = min(nodeWidth, availableNodeWidth)
-        guard tree.leafCount > 0, !dynamicTypeSize.isAccessibilitySize else { return preferred }
-        let spacing = CGFloat(tree.leafCount - 1) * MeetingMapBranchView.horizontalSpacing
-        let fitted = ((availableNodeWidth - spacing) / CGFloat(tree.leafCount)).rounded(.down)
-        return fitted >= nodeWidth * 0.67 ? min(fitted, preferred) : preferred
+    private var columns: (left: [MeetingMapTree.Branch], right: [MeetingMapTree.Branch]) {
+        var left: [MeetingMapTree.Branch] = []
+        var right: [MeetingMapTree.Branch] = []
+        var leftWeight = 0
+        var rightWeight = 0
+        for branch in branches {
+            if rightWeight <= leftWeight {
+                right.append(branch)
+                rightWeight += branch.leafCount
+            } else {
+                left.append(branch)
+                leftWeight += branch.leafCount
+            }
+        }
+        return (left, right)
     }
 
     var body: some View {
-        VStack(spacing: 34) {
-            hub
-                .anchorPreference(key: MeetingMapAnchors.self, value: .bounds) { [.root: $0] }
-            HStack(alignment: .top, spacing: MeetingMapBranchView.horizontalSpacing) {
-                ForEach(Array(tree.branches.enumerated()), id: \.element.id) { index, branch in
-                    MeetingMapBranchView(branch: branch, color: MeetingMapTree.color(for: index),
-                                         width: fittedNodeWidth) { selection = $0 }
-                }
+        let sides = columns
+        let depth = branches.map { $0.depth(collapsed: collapsed) }.max() ?? 0
+        let columnWidth = CGFloat(depth) * (nodeWidth + gap) - gap
+        let baseWidth = nodeWidth + (sides.left.isEmpty ? 1 : 2) * (nodeWidth + gap) + 24
+        let fit = dynamicTypeSize.isAccessibilitySize ? 1 : max(0.72, min(1, canvas.size.width / baseWidth))
+        HStack(spacing: gap) {
+            if !sides.left.isEmpty {
+                column(sides.left, left: true).frame(width: columnWidth, alignment: .trailing)
             }
+            hub.anchorPreference(key: MeetingMapAnchors.self, value: .bounds) { [root: $0] }
+            column(sides.right, left: false).frame(width: columnWidth, alignment: .leading)
         }
-        .padding(.vertical, 18)
-        .padding(.horizontal, horizontalInset)
-        .backgroundPreferenceValue(MeetingMapAnchors.self) { anchors in
-            connectors(anchors)
-        }
+        .padding(12)
+        .backgroundPreferenceValue(MeetingMapAnchors.self) { anchors in connectors(anchors) }
+        .venusCanvasScale(canvas.scale * fit)
         .sheet(item: $selection, onDismiss: playSelectedTime) { branch in
-            topicDetail(branch.step)
+            topicDetail(branch)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func column(_ branches: [MeetingMapTree.Branch], left: Bool) -> some View {
+        VStack(alignment: left ? .trailing : .leading, spacing: 14) {
+            ForEach(branches) { branch in
+                let index = tree.links.first { $0.to == .topic(branch.id) }?.branchIndex ?? 0
+                MeetingMapBranchView(branch: branch, color: MeetingMapTree.color(for: index),
+                                     width: nodeWidth, gap: gap, left: left, collapsed: $collapsed) { selection = $0 }
+            }
         }
     }
 
@@ -426,28 +473,15 @@ private struct MeetingMapContent: View {
     }
 
     private var hub: some View {
-        HStack(alignment: .center, spacing: 9) {
-            Image(systemName: "sparkle")
-                .font(.subheadline.weight(.semibold))
-                .frame(width: 30, height: 30)
-                .background(.white.opacity(0.17), in: RoundedRectangle(cornerRadius: 9))
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.headline)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 13)
-        .padding(.vertical, 11)
-        .frame(minWidth: min(nodeWidth, availableNodeWidth), maxWidth: min(nodeWidth * 1.55, availableNodeWidth))
-        .background {
-            RoundedRectangle(cornerRadius: 15)
-                .fill(LinearGradient(colors: [AppTheme.pine, AppTheme.pineDark],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-        .shadow(color: AppTheme.pine.opacity(0.18), radius: 8, x: 0, y: 4)
-        .accessibilityAddTraits(.isHeader)
+        Text(title)
+            .font(.headline)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(.white)
+            .padding(12)
+            .frame(width: nodeWidth)
+            .background(AppTheme.pine, in: RoundedRectangle(cornerRadius: 14))
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func connectors(_ anchors: [MeetingMapTree.NodeID: Anchor<CGRect>]) -> some View {
@@ -456,18 +490,19 @@ private struct MeetingMapContent: View {
                 for link in tree.links {
                     guard let source = anchors[link.from], let target = anchors[link.to] else { continue }
                     let from = geometry[source], to = geometry[target]
-                    let start = CGPoint(x: from.midX, y: from.maxY)
-                    let end = CGPoint(x: to.midX, y: to.minY)
-                    let middle = (start.y + end.y) / 2
+                    let left = to.midX < from.midX
+                    let start = CGPoint(x: left ? from.minX : from.maxX, y: from.midY)
+                    let end = CGPoint(x: left ? to.maxX : to.minX, y: to.midY)
+                    let middle = (start.x + end.x) / 2
                     let path = Path { path in
                         path.move(to: start)
-                        path.addCurve(to: end, control1: CGPoint(x: start.x, y: middle),
-                                      control2: CGPoint(x: end.x, y: middle))
+                        path.addCurve(to: end, control1: CGPoint(x: middle, y: start.y),
+                                      control2: CGPoint(x: middle, y: end.y))
                     }
                     let style = StrokeStyle(lineWidth: link.secondary ? 1.2 : 2, lineCap: .round,
                                             dash: link.secondary ? [3, 4] : [])
                     let color = link.branchIndex.map(MeetingMapTree.color(for:)) ?? AppTheme.secondary
-                    context.stroke(path, with: .color(color.opacity(link.secondary ? 0.45 : 0.63)), style: style)
+                    context.stroke(path, with: .color(color.opacity(link.secondary ? 0.45 : 0.7)), style: style)
                 }
             }
         }
@@ -475,8 +510,9 @@ private struct MeetingMapContent: View {
         .allowsHitTesting(false)
     }
 
-    private func topicDetail(_ step: MeetingExtraction.Step) -> some View {
-        ScrollView {
+    private func topicDetail(_ branch: MeetingMapTree.Branch) -> some View {
+        let step = branch.step
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(step.title)
                     .font(.title2.weight(.semibold))
@@ -498,6 +534,13 @@ private struct MeetingMapContent: View {
                         .foregroundStyle(AppTheme.secondary)
                     }
                 }
+                if !branch.children.isEmpty {
+                    Button("聚焦此分支", systemImage: "scope") {
+                        selection = nil
+                        onFocus(branch)
+                    }
+                    .buttonStyle(.bordered)
+                }
                 if let time = step.atSeconds {
                     Button {
                         timeToPlay = time
@@ -518,59 +561,79 @@ private struct MeetingMapContent: View {
 }
 
 private struct MeetingMapBranchView: View {
-    static let horizontalSpacing: CGFloat = 12
-
     let branch: MeetingMapTree.Branch
     let color: Color
     let width: CGFloat
+    let gap: CGFloat
+    let left: Bool
+    @Binding var collapsed: Set<String>
     var onSelect: (MeetingMapTree.Branch) -> Void
 
-    var body: some View {
-        VStack(spacing: 28) {
-            Button { onSelect(branch) } label: {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 5) {
-                        Circle().fill(color).frame(width: 7, height: 7)
-                            .accessibilityHidden(true)
-                        Spacer(minLength: 2)
-                        if let time = branch.step.atSeconds {
-                            Label(playerTimeText(time), systemImage: "play.circle")
-                                .font(.caption2.monospacedDigit())
-                        } else {
-                            Image(systemName: "ellipsis")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .foregroundStyle(color)
-                    Text(branch.step.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.ink)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(10)
-                .frame(width: width, alignment: .leading)
-                .background {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(AppTheme.surface)
-                        .overlay { RoundedRectangle(cornerRadius: 12).fill(color.opacity(0.055)) }
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(color.opacity(0.35), lineWidth: 1)
-                }
-                .shadow(color: color.opacity(0.1), radius: 3, x: 0, y: 2)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("查看要点")
-            .anchorPreference(key: MeetingMapAnchors.self, value: .bounds) { [.topic(branch.id): $0] }
+    private var folded: Bool { collapsed.contains(branch.id) }
 
-            if !branch.children.isEmpty {
-                HStack(alignment: .top, spacing: Self.horizontalSpacing) {
-                    ForEach(branch.children) { child in
-                        MeetingMapBranchView(branch: child, color: color, width: width, onSelect: onSelect)
-                    }
+    var body: some View {
+        HStack(spacing: gap) {
+            if left { children }
+            node
+            if !left { children }
+        }
+    }
+
+    @ViewBuilder private var children: some View {
+        if !folded && !branch.children.isEmpty {
+            VStack(alignment: left ? .trailing : .leading, spacing: 12) {
+                ForEach(branch.children) { child in
+                    MeetingMapBranchView(branch: child, color: color, width: width, gap: gap, left: left,
+                                         collapsed: $collapsed, onSelect: onSelect)
                 }
+            }
+        }
+    }
+
+    private var node: some View {
+        Button { onSelect(branch) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(branch.step.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.ink)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let time = branch.step.atSeconds {
+                    Label(playerTimeText(time), systemImage: "play.circle")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(color)
+                }
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .frame(width: width, alignment: .leading)
+            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(color.opacity(0.55), lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("查看要点和回听原录音")
+        .anchorPreference(key: MeetingMapAnchors.self, value: .bounds) { [.topic(branch.id): $0] }
+        .overlay(alignment: left ? .leading : .trailing) {
+            if !branch.children.isEmpty {
+                Button {
+                    if folded { collapsed.remove(branch.id) } else { collapsed.insert(branch.id) }
+                } label: {
+                    Group {
+                        if folded { Text("\(branch.children.count)") }
+                        else { Image(systemName: "minus") }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(color, in: Circle())
+                    .frame(width: 36, height: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .offset(x: left ? -18 : 18)
+                .accessibilityLabel((folded ? "展开" : "折叠") + branch.step.title)
             }
         }
     }

@@ -134,7 +134,7 @@ private struct JournalRow: View {
                     }
                     Text(card.byline).font(.footnote).foregroundStyle(ReaderTheme.muted)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(ScrollTapButtonStyle())
             JournalButtons(card: card)
             Divider()
         }
@@ -179,7 +179,7 @@ struct JournalButtons: View {
             if card.language == "en" {
                 NavigationLink { JournalReader(card: card, initial: .parallel) } label: {
                     Label("翻译", systemImage: "character.bubble").font(.footnote)
-                }
+                }.buttonStyle(ScrollTapButtonStyle())
             }
         }
     }
@@ -201,7 +201,7 @@ struct JournalButtons: View {
                 .font(.footnote.weight(.medium)).padding(.horizontal, 6).frame(minHeight: 38)
                 .foregroundStyle(on ? ReaderTheme.pineDark : ReaderTheme.ink.opacity(0.72))
                 .background(on ? ReaderTheme.sage : .clear, in: .rect(cornerRadius: 7))
-        }.buttonStyle(.plain)
+        }.buttonStyle(ScrollTapButtonStyle())
             .disabled(client.pending.contains(card.id) || client.marks[card.id] == nil)
     }
 }

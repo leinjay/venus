@@ -49,6 +49,7 @@ enum RecordingCaptureSource: CaseIterable, Identifiable, Hashable {
 final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var recordings: [VoiceRecording] = []
     @Published private(set) var analysisHistory: [RecordingAnalysisArchive] = []
+    @Published private(set) var analysisTemplates = RecordingAnalysisTemplates()
     @Published private(set) var isRecording = false
     @Published private(set) var isStarting = false
     @Published private(set) var recordingSeconds = 0
@@ -122,6 +123,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var token = UUID()
     private var writable = true
     private var analysisHistoryWritable = true
+    private var analysisTemplatesWritable = true
     private var watchImportObserver: NSObjectProtocol?
     private var isImportingSharedAudio = false
     private var automaticProcessingTask: Task<Void, Never>?
@@ -203,6 +205,15 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 } catch {
                     analysisHistoryWritable = false
                     errorMessage = "分析缓存暂时无法读取：\(error.localizedDescription)"
+                }
+            }
+            let templatesURL = RecordingStorage.analysisTemplatesURL
+            if FileManager.default.fileExists(atPath: templatesURL.path) {
+                do {
+                    analysisTemplates = try JSONDecoder().decode(RecordingAnalysisTemplates.self, from: Data(contentsOf: templatesURL))
+                } catch {
+                    analysisTemplatesWritable = false
+                    errorMessage = "分析模板暂时无法读取：\(error.localizedDescription)"
                 }
             }
             removeSavedRecordingChunks()
@@ -1207,11 +1218,23 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    func updateAnalysisTemplates(_ change: (inout RecordingAnalysisTemplates) throws -> Void) throws {
+        guard writable, analysisTemplatesWritable else { throw ModelFailure("分析模板不可写，原文件已保留") }
+        var updated = analysisTemplates
+        try change(&updated)
+        try JSONEncoder().encode(updated).write(to: RecordingStorage.analysisTemplatesURL,
+                                                options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        analysisTemplates = updated
+    }
+
     func saveAnalysisArchive(for item: VoiceRecording, messages: [RecordingAnalysisMessage], replacing id: UUID?) throws -> RecordingAnalysisArchive {
         let transcript = item.analysisContext.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !transcript.isEmpty else { throw ModelFailure("没有转写内容可保存。") }
-        guard messages.contains(where: { $0.role == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-            throw ModelFailure("先生成至少一条分析回复，再保存本次记录。")
+        // An empty archive records an explicit clear, including for legacy recordings with a summary.
+        if !messages.isEmpty {
+            guard !transcript.isEmpty else { throw ModelFailure("没有转写内容可保存。") }
+            guard messages.contains(where: { $0.role == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw ModelFailure("先生成至少一条分析回复，再保存本次记录。")
+            }
         }
         let archive = RecordingAnalysisArchive(
             id: id ?? UUID(),
@@ -1251,6 +1274,10 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         RemoteSync.rememberDeletion("audio/" + item.id.uuidString)
         if analysisHistory != archives {
             do { try persistAnalysisHistory() } catch { errorMessage = error.localizedDescription }
+        }
+        if !analysisTemplates.selected(for: item.id).isBuiltIn {
+            do { try updateAnalysisTemplates { $0.select(.inspection, for: item.id) } }
+            catch { errorMessage = error.localizedDescription }
         }
         if workingID == item.id { request?.cancel() }
         pendingAutomaticProcessingIDs.removeAll { $0 == item.id }

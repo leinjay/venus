@@ -53,7 +53,7 @@ struct ReaderTools: View {
                 Text("查词翻译").frame(width: 88, height: 44).background(ReaderTheme.pine, in: .rect(cornerRadius: 8))
             }
         }.font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-            .buttonStyle(.plain).shadow(color: .black.opacity(0.15), radius: 7, y: 4)
+            .buttonStyle(ScrollTapButtonStyle()).shadow(color: .black.opacity(0.15), radius: 7, y: 4)
             .padding(.trailing, 10).padding(.bottom, 12)
     }
 }

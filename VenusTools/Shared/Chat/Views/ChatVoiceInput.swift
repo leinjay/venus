@@ -73,17 +73,17 @@ struct ChatVoiceInput<Field: View>: View {
                                 if recorder.starting || isTranscribing { ProgressView().controlSize(.mini) }
                                 Text(status)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(hold.cancelsOnRelease ? AppTheme.terracotta : AppTheme.pine)
+                                    .foregroundStyle(hold.cancelsOnRelease ? AppTheme.terracotta : ChatColors.accent)
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                            .background(AppTheme.surface)
+                            .background(ChatColors.canvas)
                             .allowsHitTesting(false)
                             .accessibilityLabel(status)
                         }
                     }
                 if canRecord || hold.isActive || isTranscribing {
                     Image(systemName: hold.isActive ? "waveform" : "mic")
-                        .foregroundStyle(AppTheme.pine)
+                        .foregroundStyle(hold.isActive ? ChatColors.accent : Color.secondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .overlay { ChatComposerTouchSurface(onTap: toggleListening, onHold: handleHold).accessibilityHidden(true) }
