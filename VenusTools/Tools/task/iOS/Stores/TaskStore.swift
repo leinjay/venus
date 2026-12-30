@@ -129,6 +129,37 @@ final class TaskStore: NSObject, ObservableObject, WCSessionDelegate, UNUserNoti
         return task.id
     }
 
+    func saveInstallationReminder(key: String, title: String, details: String, due: Date) throws {
+        guard canSync else { throw TaskFailure("任务库暂不可写") }
+        let old = database.tasks.filter { $0.installationReminder == key }
+        let removed = Set(old.map(\.id))
+        var next = database
+        next.tasks.removeAll { removed.contains($0.id) }
+        for id in removed {
+            next.history[id.uuidString] = nil
+            next.executionHistory[id.uuidString] = nil
+        }
+        let now = Date()
+        var task = ReminderItem(title: title, dueAt: due)
+        task.installationReminder = key
+        task.body = details
+        task.priority = .high
+        let saved = try stageSave(task, base: nil, choices: [], among: next.tasks, at: now, into: &next)
+        for index in next.tasks.indices where !removed.isDisjoint(with: next.tasks[index].prerequisiteIDs) {
+            next.tasks[index].prerequisiteIDs.removeAll { removed.contains($0) }
+            next.tasks[index].revision = saved.revision
+            next.tasks[index].fieldVersions[TaskField.prerequisiteIDs.rawValue] = saved.revision
+        }
+        try commit(next)
+        for id in removed {
+            RemoteSync.rememberDeletion("task/" + id.uuidString)
+            try? discardDraft(id.uuidString)
+            do { try removeConversation(id); RemoteSync.rememberDeletion("chat/" + id.uuidString) }
+            catch { errorMessage = error.localizedDescription }
+        }
+        refreshNotifications(requestPermission: true)
+    }
+
     func saveBatch(_ draft: TaskDraft) throws {
         let tasks = draft.tasks
         guard draft.supportsTaskList, tasks.count > 1 else { throw TaskFailure("当前没有多条任务可保存") }

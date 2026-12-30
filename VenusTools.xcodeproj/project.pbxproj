@@ -50,6 +50,8 @@
 		F1BB00000000000000000001 /* SyncPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000001 /* SyncPlan.swift */; };
 		F1BB00000000000000000002 /* RemoteAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000002 /* RemoteAccount.swift */; };
 		F1BB00000000000000000003 /* RemoteAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000003 /* RemoteAPI.swift */; };
+		F1BB00000000000000000061 /* InstallationCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000061 /* InstallationCenter.swift */; };
+		F1BB00000000000000000062 /* InstallationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000062 /* InstallationView.swift */; };
 		F1BB00000000000000000004 /* RemoteLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000004 /* RemoteLibrary.swift */; };
 		F1BB00000000000000000005 /* RemoteLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA00000000000000000005 /* RemoteLoginView.swift */; };
 		B7C100000000000000000002 /* MCPAccessView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C000000000000000000002 /* MCPAccessView.swift */; };
@@ -314,6 +316,8 @@
 		F1AA00000000000000000001 /* SyncPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/Core/SyncPlan.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000002 /* RemoteAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteAccount.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000003 /* RemoteAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteAPI.swift; sourceTree = SOURCE_ROOT; };
+		F1AA00000000000000000061 /* InstallationCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/InstallationCenter.swift; sourceTree = SOURCE_ROOT; };
+		F1AA00000000000000000062 /* InstallationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Settings/Views/InstallationView.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000004 /* RemoteLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteLibrary.swift; sourceTree = SOURCE_ROOT; };
 		F1AA00000000000000000005 /* RemoteLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/RemoteLoginView.swift; sourceTree = SOURCE_ROOT; };
 		B7C000000000000000000002 /* MCPAccessView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenusTools/iOS/Remote/MCPAccessView.swift; sourceTree = SOURCE_ROOT; };
@@ -1028,6 +1032,7 @@
 				F1AA00000000000000000001 /* SyncPlan.swift */,
 				F1AA00000000000000000002 /* RemoteAccount.swift */,
 				F1AA00000000000000000003 /* RemoteAPI.swift */,
+				F1AA00000000000000000061 /* InstallationCenter.swift */,
 				F1AA00000000000000000004 /* RemoteLibrary.swift */,
 				F1AA00000000000000000005 /* RemoteLoginView.swift */,
 				B7C000000000000000000002 /* MCPAccessView.swift */,
@@ -1077,6 +1082,7 @@
 				A91000000000000000000006 /* ModelConfigurationEditor.swift */,
 				E32000000000000000000001 /* AppStorageAnalysisView.swift */,
 				A91000000000000000000005 /* SettingsView.swift */,
+				F1AA00000000000000000062 /* InstallationView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -1463,6 +1469,8 @@
 				F1BB00000000000000000001 /* SyncPlan.swift in Sources */,
 				F1BB00000000000000000002 /* RemoteAccount.swift in Sources */,
 				F1BB00000000000000000003 /* RemoteAPI.swift in Sources */,
+				F1BB00000000000000000061 /* InstallationCenter.swift in Sources */,
+				F1BB00000000000000000062 /* InstallationView.swift in Sources */,
 				F1BB00000000000000000004 /* RemoteLibrary.swift in Sources */,
 				F1BB00000000000000000005 /* RemoteLoginView.swift in Sources */,
 				B7C100000000000000000002 /* MCPAccessView.swift in Sources */,
@@ -1729,7 +1737,7 @@
 				TARGETED_DEVICE_FAMILY = 1;
 				VENUS_APP_ENTITLEMENTS_NO = VenusTools/Tools/audiov2/iOS/Share/VenusAudioGroup.entitlements;
 				VENUS_APP_ENTITLEMENTS_YES = VenusTools/iOS/App/VenusToolsAppleSignIn.entitlements;
-				VENUS_SIGN_IN_WITH_APPLE = NO;
+				VENUS_SIGN_IN_WITH_APPLE = YES;
 			};
 			name = Debug;
 		};
@@ -1767,7 +1775,7 @@
 				TARGETED_DEVICE_FAMILY = 1;
 				VENUS_APP_ENTITLEMENTS_NO = VenusTools/Tools/audiov2/iOS/Share/VenusAudioGroup.entitlements;
 				VENUS_APP_ENTITLEMENTS_YES = VenusTools/iOS/App/VenusToolsAppleSignIn.entitlements;
-				VENUS_SIGN_IN_WITH_APPLE = NO;
+				VENUS_SIGN_IN_WITH_APPLE = YES;
 			};
 			name = Release;
 		};

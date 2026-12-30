@@ -25,6 +25,7 @@ struct RecordingAnalysisView: View {
     @State private var lastReportTemplate: RecordingAnalysisTemplate?
 
     private var generating: Bool { request != nil }
+    private var savedAnalysis: RecordingAnalysisArchive? { store.analysisHistory.first { $0.recordingID == item.id } }
     private var hasCachedMessages: Bool { cache?.messages.isEmpty == false }
     private var modelConversation: ModelConversation { .recordingAnalysis(item.id) }
     private var template: RecordingAnalysisTemplate { store.analysisTemplates.selected(for: item.id) }
@@ -85,6 +86,9 @@ struct RecordingAnalysisView: View {
                 .presentationDetents([.large])
         }
         .onAppear { restore() }
+        .onChange(of: savedAnalysis) { _, updated in
+            if !generating && updated != cache { restore() }
+        }
         .onChange(of: item.transcriptLines.last?.id) { _, _ in stop(); restore() }
         .onChange(of: item.transcriptForAnalysis) { _, _ in stop(); restore() }
         .onChange(of: transcriptionAvailable) { _, ready in if !ready { focused = false; stop() } }
@@ -149,7 +153,7 @@ struct RecordingAnalysisView: View {
     private func clearConversation() {
         guard !generating else { return }
         do {
-            cache = try store.saveAnalysisArchive(for: item, messages: [], replacing: cache?.id)
+            cache = try store.saveAnalysisArchive(for: item, turn: [])
         } catch {
             self.error = "清空失败，\(error.localizedDescription)"
             return
@@ -170,7 +174,7 @@ struct RecordingAnalysisView: View {
     }
 
     private func restore() {
-        let archive = store.analysisHistory.first { $0.recordingID == item.id }
+        let archive = savedAnalysis
         let context = item.analysisContext.trimmingCharacters(in: .whitespacesAndNewlines)
         cache = archive
         cacheMatchesTranscript = archive?.transcript == context
@@ -258,14 +262,19 @@ struct RecordingAnalysisView: View {
                 guard !cleaned.isEmpty else { throw ModelFailure("模型没有返回分析内容。") }
                 let text = report != nil || run.web == nil && !run.committed && latest.summary.isEmpty && messages.count == 1
                     ? try store.analyzedSummary(cleaned, for: item.id) : cleaned
-                try await run.remember(question, text)
-                guard token == id else { return }
+                do { try await run.remember(question, text) }
+                catch {
+                    try Task.checkCancellation()
+                    self.error = "对话记忆保存失败，分析结果仍会同步。"
+                }
+                guard token == id, let current = store.recording(item.id), store.canUseTranscription(for: current),
+                      current.analysisContext == context else { throw CancellationError() }
                 let reply = RecordingAnalysisMessage(role: .assistant, text: run.web?.appendingSources(to: text) ?? text,
                                                      analysisData: run.finish(.complete).archived)
                 messages.append(reply)
                 do {
-                    cache = try store.saveAnalysisArchive(for: latest, messages: messages,
-                                                          replacing: cacheMatchesTranscript ? cache?.id : nil)
+                    cache = try store.saveAnalysisArchive(for: current, turn: Array(messages.suffix(2)),
+                                                          isReport: report != nil)
                     cacheMatchesTranscript = true
                 } catch {
                     self.error = "分析保存失败，回复仍可复制。\(error.localizedDescription)"

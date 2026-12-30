@@ -23,7 +23,7 @@
 
 打开「设置 → 阿里云」，只需输入百炼北京地域的 API Key 并点「保存 API Key」。可点「测试阿里云」检查连接。应用自动使用[北京地域的 DashScope 通用接口](https://help.aliyun.com/zh/model-studio/base-url)。从内置密钥的旧版升级时，只需填写原 CSV 的 `apiKey`。密钥保存在本机钥匙串，供百炼对话、联网搜索、语音输入和录音转写共用。可在同一页更换或移除密钥、调整请求参数和查看用量。
 
-「设置 → Apple 账户」支持 Apple 登录，登录状态与授权姓名保存在当前设备的钥匙串。启用时，使用支持 Sign in with Apple 的开发者团队为 Venus App ID 开通该能力，并将 VenusTools 目标的 `VENUS_SIGN_IN_WITH_APPLE` 设为 `YES` 后重新签名。该设置默认为 `NO`，供个人团队签名安装。 [Apple 签名配置](https://developer.apple.com/help/account/capabilities/about-sign-in-with-apple/)
+在登录页可以通过 Apple 登录或退出登录。登录状态与授权姓名保存在当前设备的钥匙串。同步和在线阅读需要登录 Venus Remotes。VenusTools 默认启用 `VENUS_SIGN_IN_WITH_APPLE`，签名团队需为 Venus App ID 开通 Sign in with Apple。使用个人团队签名时，将该设置改为 `NO`。 [Apple 签名配置](https://developer.apple.com/help/account/capabilities/about-sign-in-with-apple/)
 
 「设置 → GPT」分为「代理订阅」和「GPT」。订阅地址的构建预填值来自本机私有文件 `VenusTools/iOS/Resources/GPTCustomProxySubscription.txt` 或 GitHub Actions 的 `GPT_PROXY_SUBSCRIPTION_URL` Secret。手机上保存的地址优先，下次打开仍可编辑。日本、美国、新加坡和德国都可以作为候选。App 在前台每 30 秒检查节点延迟，当前节点失效或延迟达到其他可用节点平均值的两倍时会切换。
 
@@ -42,7 +42,7 @@ GPT 标签管理 API Key、流式回复、输出上限、超时和测试。代�
 ## 当前实现
 
 - [AI 助手](VenusTools/Tools/assistant/requirements.md)有四张离线常见问题卡片，也支持图文和语音输入。中间页签的助手直接执行明确请求的操作，保留执行记录和停止按钮。
-- 设置集中提供 Venus Remotes、Apple 账户、视角个人资料和阅读入口、外观、模型、路线服务和存储管理。视角账户管理仅对管理员显示。
+- 设置集中提供 Venus Remotes、视角个人资料和阅读入口、外观、模型、路线服务和存储管理。版本号下方显示当前安装包中最早的签名到期时间。视角账户管理仅对管理员显示。
 
 - 设置：任务、智能查找、今日总结和录音分析各自保存对话模型与推理程度，默认使用百炼 GLM-5.4。GPT 仅用于独立配置测试，任务语音使用百炼短音频识别。
 - 录音：主页沿用录音、搜索、筛选和补录交互。详情提供转写、分析、会议流程三个页签。Watch 录音结束后经 WatchConnectivity 回传。

@@ -155,6 +155,7 @@ struct ReaderAccount: View {
             }
         }.readerCard()
         Button("查看用户反馈 →") { dismiss(); feedback() }.readerCard()
+        NavigationLink("安装包管理") { InstallationView(managing: true) }.readerCard()
         ForEach(data.users, id: \.accountId) { user in
             HStack {
                 VStack(alignment: .leading) {
@@ -163,6 +164,10 @@ struct ReaderAccount: View {
                     Text(user.email).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if user.enabled {
+                    NavigationLink("发起安装") { InstallationView(target: user.accountId, name: user.username) }
+                        .buttonStyle(.bordered)
+                }
                 if !user.canCreate {
                     let label = user.enabled ? "停用" : "启用"
                     Button(label) {

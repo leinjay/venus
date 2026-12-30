@@ -85,7 +85,7 @@ struct RemoteLibrary {
                 result.insert("document/" + id + "/" + doc.id.uuidString)
             }
         }
-        for item in audio.analysisHistory { result.insert("analysis/" + item.id.uuidString) }
+        for item in audio.analysisHistory { result.insert("analysis/" + item.recordingID.uuidString) }
         return result
     }
 
@@ -140,8 +140,8 @@ struct RemoteLibrary {
             item.cloudTranscription = nil // processing jobs belong to the originating device
             return try RemoteRecord(item, files: audioFiles(item))
         case .analysis(let id):
-            guard let value = audio.analysisHistory.first(where: { $0.id == id }) else { return nil }
-            return try RemoteRecord(value)
+            guard let value = audio.analysisHistory.first(where: { $0.recordingID == id }) else { return nil }
+            return try RemoteRecord(value.current)
         case .meeting(let id):
             guard let value = try MeetingExtraction.load(for: id) else { return nil }
             return try RemoteRecord(value)
@@ -202,7 +202,7 @@ struct RemoteLibrary {
             return Change(try value.map(audioFiles) ?? []) { try audio.applyRemoteRecording(value, id: id) }
         case .analysis(let id):
             let value = try decode(RecordingAnalysisArchive.self)
-            if let value, value.id != id { throw RemoteFailure.invalid }
+            if let value, value.id != id || value.recordingID != id { throw RemoteFailure.invalid }
             return Change { try audio.applyRemoteAnalysis(value, id: id) }
         case .meeting(let id):
             _ = try decode(MeetingExtraction.self)

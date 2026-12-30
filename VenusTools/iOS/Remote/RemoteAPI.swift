@@ -54,6 +54,31 @@ struct RemoteAPI {
         return try JSONDecoder().decode(RemoteProfile.self, from: data)
     }
 
+    func installations(owner: RemoteProfile, fields: [String: String]? = nil) async throws -> InstallationList {
+        var req = request("oauth2/account/installs")
+        if let fields {
+            struct Identity: Decodable { let accountId: String; let csrf: String }
+            let identity = try JSONDecoder().decode(Identity.self, from: await send(request("oauth2/account")))
+            guard identity.accountId == owner.accountId else { throw RemoteFailure.wrongOwner }
+            var form = URLComponents()
+            form.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
+            form.queryItems?.append(.init(name: "csrf", value: identity.csrf))
+            req.httpMethod = "POST"
+            req.setValue(Self.origin, forHTTPHeaderField: "Origin")
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+        }
+        let (data, response) = try await Self.session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw RemoteFailure.invalid }
+        if http.statusCode == 401 { throw RemoteFailure.expired }
+        guard http.statusCode == 200 else {
+            struct Problem: Decodable { let message: String }
+            let error = try? JSONDecoder().decode(Problem.self, from: data)
+            throw ModelFailure(error?.message ?? "安装服务暂不可用，请刷新后重试。")
+        }
+        return try JSONDecoder().decode(InstallationList.self, from: data)
+    }
+
     func mcpAccess(owner: RemoteProfile, action: String? = nil, id: String? = nil) async throws -> MCPAccessReply {
         struct Identity: Decodable { let accountId: String; let csrf: String }
         let identity = try JSONDecoder().decode(Identity.self, from: await send(request("oauth2/account")))

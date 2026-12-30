@@ -138,6 +138,26 @@ struct RecordingAnalysisArchive: Codable, Equatable, Identifiable {
     var transcript: String
     var messages: [RecordingAnalysisMessage]
 
+    /// Older archives used a UUID per transcript. The live cache has one stable identity per recording.
+    var current: Self {
+        var copy = self
+        copy.id = recordingID
+        return copy
+    }
+
+    static func latest(_ archives: [Self]) -> [Self] {
+        var seen = Set<UUID>()
+        return archives.sorted { $0.savedAt > $1.savedAt }
+            .filter { seen.insert($0.recordingID).inserted }
+            .map(\.current)
+    }
+
+    static func cacheMessages(previous: Self?, transcript: String, turn: [RecordingAnalysisMessage],
+                              isReport: Bool) -> [RecordingAnalysisMessage] {
+        guard !turn.isEmpty, !isReport, let previous, previous.transcript == transcript else { return turn }
+        return previous.messages + turn
+    }
+
     var analysisPreview: String {
         messages.last(where: { $0.role == .assistant })?.text ?? "尚无分析回复"
     }

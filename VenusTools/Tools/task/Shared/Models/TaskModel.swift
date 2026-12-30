@@ -160,6 +160,8 @@ struct ReminderItem: Identifiable, Codable, Equatable {
     var fieldVersions: [String: Int] = [:]
     var lifecycle = UUID()
     var notificationVersion = UUID()
+    // Only tasks created by the installation flow carry this marker.
+    var installationReminder: String?
 
     init() {}
     init(id: UUID = UUID(), title: String, dueAt: Date, isDone: Bool = false) {
@@ -170,6 +172,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, displayID, title, source, summary, body, mapLink, addedAt, addedAtInferred, schedule, tags, prerequisiteIDs
         case priority, isDone, completedAt, deletedAt, revision, fieldVersions, lifecycle, notificationVersion, dueAt
+        case installationReminder
     }
 
     init(from decoder: Decoder) throws {
@@ -203,6 +206,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
         fieldVersions = try c.decodeIfPresent([String: Int].self, forKey: .fieldVersions) ?? [:]
         lifecycle = try c.decodeIfPresent(UUID.self, forKey: .lifecycle) ?? UUID()
         notificationVersion = try c.decodeIfPresent(UUID.self, forKey: .notificationVersion) ?? UUID()
+        installationReminder = try c.decodeIfPresent(String.self, forKey: .installationReminder)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -219,6 +223,7 @@ struct ReminderItem: Identifiable, Codable, Equatable {
         try c.encodeIfPresent(deletedAt, forKey: .deletedAt); try c.encode(revision, forKey: .revision)
         try c.encode(fieldVersions, forKey: .fieldVersions); try c.encode(lifecycle, forKey: .lifecycle)
         try c.encode(notificationVersion, forKey: .notificationVersion)
+        try c.encodeIfPresent(installationReminder, forKey: .installationReminder)
     }
 }
 

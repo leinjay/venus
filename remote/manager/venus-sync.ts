@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
@@ -119,11 +119,18 @@ export function createVenusSync(path: string, memory?: {
         }
         pending = false;
     }
+    function readJson(owner: string, hashes: string[]) {
+        const chunks = hashes.map(digest => {
+            const block = download.get(owner, digest);
+            check(block);
+            return block.bytes as Uint8Array;
+        });
+        return Buffer.concat(chunks).toString('utf8');
+    }
     function metadata(owner:string, encoded:string) {
         const [hashes] = JSON.parse(encoded);
         if (!hashes) return;
-        const bytes = Buffer.concat(hashes.map((digest:string) => download.get(owner,digest)?.bytes as Uint8Array));
-        try { return JSON.parse(bytes.toString('utf8')); } catch { return; }
+        try { return JSON.parse(readJson(owner, hashes)); } catch { return; }
     }
     const chatKey = new RegExp('^'+uuid+'$');
     function track(owner:string, key:string, encoded:string, before:string|undefined, reset:boolean) {
@@ -199,22 +206,28 @@ export function createVenusSync(path: string, memory?: {
         }
         // [] is a permanent deletion marker. The first part is JSON, the rest are immutable attachments.
         check(op === 'put' && typeof base === 'number' && Number.isSafeInteger(base) && base >= 0);
-        check(Array.isArray(parts) && parts.length <= 1024);
-        if (preferences.has(id)) check(parts.length <= 1);
-        for (const part of parts) {
-            validateHashes(part);
-            check(part.length > 0);
-        }
-        check(!parts.length || parts[0].length <= 128);
-        const encoded = JSON.stringify(parts);
+        check(Array.isArray(parts));
+        return publish(owner, id, base, parts, data.resetMemory === true);
+    }
+
+    function publish(owner: string, id: string, base: number, build: string[][] | (() => string[][]), reset = false) {
         db.exec('BEGIN IMMEDIATE');
         try {
             const row = get.get(owner, id);
             const version = Number(row?.version ?? 0);
+            if (typeof build === 'function' && base !== version) return { conflict: true, version };
+            const parts = typeof build === 'function' ? build() : build;
+            check(parts.length <= 1024 && (!preferences.has(id) || parts.length <= 1));
+            for (const part of parts) {
+                validateHashes(part);
+                check(part.length > 0);
+            }
+            check(!parts.length || parts[0].length <= 128);
+            const encoded = JSON.stringify(parts);
             if (row?.parts === encoded) return { version }; // retry after a lost reply
             if (base !== version) return { conflict: true, version };
             for (const value of new Set<string>(parts.flat())) check(lookup.get(owner, value));
-            track(owner,id,encoded,row?.parts as string|undefined,data.resetMemory===true);
+            track(owner,id,encoded,row?.parts as string|undefined,reset);
             // Retention starts when the old manifest stops referring to a block.
             const immediate = encoded === '[]' && immediateContentDeletionFor.has(id.split('/')[0]);
             if (immediate) eraseRemoved.run(owner, owner, id, id);
@@ -255,23 +268,77 @@ export function createVenusSync(path: string, memory?: {
             throw error;
         }
     }
-    // Read only the JSON part of live task records. Never traverse other record
-    // types or attachments, even when a client supplies a malformed manifest.
-    const tasks = db.prepare("SELECT id,version,parts FROM records WHERE owner=? AND id GLOB 'task/*' AND parts!='[]' ORDER BY id");
-    const oneTask = db.prepare("SELECT id,version,parts FROM records WHERE owner=? AND id=? AND parts!='[]'");
-    function* taskRecords(owner: string, taskId?: string) {
-        const rows = taskId ? oneTask.iterate(owner, 'task/' + taskId) : tasks.iterate(owner);
+    // MCP reads live manifests by kind. Only the first part is JSON.
+    const byKind = db.prepare("SELECT id,version,parts FROM records WHERE owner=? AND id GLOB ? AND parts!='[]' ORDER BY id");
+    const byId = db.prepare("SELECT id,version,parts FROM records WHERE owner=? AND id=? AND parts!='[]'");
+    function* liveRecords(owner: string, prefix: string, suffix?: string) {
+        const rows = suffix ? byId.iterate(owner, prefix + suffix) : byKind.iterate(owner, prefix + '*');
         for (const row of rows) {
-            const [hashes] = JSON.parse(String(row.parts));
-            const chunks: Uint8Array[] = [];
-            for (const digest of hashes) {
-                const block = download.get(owner, digest);
-                check(block);
-                chunks.push(block.bytes as Uint8Array);
-            }
-            const bytes = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
-            yield { id: String(row.id).slice(5), version: Number(row.version), json: new TextDecoder().decode(bytes) };
+            const key = String(row.id);
+            if (!record.test(key)) continue;
+            const [hashes, ...attachments] = JSON.parse(String(row.parts)) as string[][];
+            yield { id: key.slice(prefix.length), version: Number(row.version),
+                json: readJson(owner, hashes), attachments: attachments.length };
         }
+    }
+    function taskRecords(owner: string, taskId?: string) {
+        return liveRecords(owner, 'task/', taskId);
+    }
+    function recordingRecords(owner: string, kind: 'audio' | 'analysis' | 'meeting' | 'document', id?: string) {
+        return liveRecords(owner, kind + '/', id);
+    }
+    function recordingDocuments(owner: string, id: string) {
+        return liveRecords(owner, 'document/' + id + '/');
+    }
+    const blockLength = db.prepare('SELECT length(bytes) AS size FROM blocks WHERE owner=? AND digest=?');
+    function recordingAttachment(owner: string, key: string, part: number, offset: number, limit: number) {
+        check(record.test(key) && /^(audio|document)\//.test(key));
+        const row = byId.get(owner, key);
+        if (!row) return;
+        const hashes = (JSON.parse(String(row.parts)) as string[][])[part + 1];
+        if (!hashes) return;
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for (const digest of hashes) {
+            const length = Number(blockLength.get(owner, digest)?.size);
+            check(length > 0);
+            const end = size + length;
+            if (end > offset && size < offset + limit) {
+                const bytes = download.get(owner, digest)?.bytes as Uint8Array;
+                chunks.push(Buffer.from(bytes.subarray(Math.max(0, offset - size), offset + limit - size)));
+            }
+            size = end;
+        }
+        return { size, bytes: Buffer.concat(chunks) };
+    }
+    function storeBlock(owner: string, block: Buffer) {
+        const digest = createHash('sha256').update(block).digest('hex');
+        put.run(owner, digest, block, Date.now());
+        return digest;
+    }
+    function storeMetadata(owner: string, value: object) {
+        const bytes = Buffer.from(JSON.stringify(value));
+        check(bytes.length <= blockSize * 128);
+        const hashes = [];
+        for (let i = 0; i < bytes.length; i += blockSize) {
+            hashes.push(storeBlock(owner, bytes.subarray(i, i + blockSize)));
+        }
+        return hashes;
+    }
+    function insertRecording(owner: string, uuid: string, value: object, fd: number, size: number) {
+        const id = 'audio/' + uuid;
+        check(record.test(id) && size > 0 && size <= 16384 * blockSize);
+        flush();
+        const result = publish(owner, id, 0, () => {
+            const audio = [];
+            for (let offset = 0; offset < size; offset += blockSize) {
+                const block = Buffer.allocUnsafe(Math.min(blockSize, size - offset));
+                check(readSync(fd, block, 0, block.length, offset) === block.length);
+                audio.push(storeBlock(owner, block));
+            }
+            return [storeMetadata(owner, value), audio];
+        });
+        check(!result.conflict && result.version === 1);
     }
     function saveTask(owner: string, uuid: string, value: object, base: number) {
         const id = 'task/' + uuid;
@@ -279,22 +346,14 @@ export function createVenusSync(path: string, memory?: {
         const previous = get.get(owner, id);
         if (Number(previous?.version ?? 0) !== base || previous?.parts === '[]') return;
         const attachments = previous ? JSON.parse(String(previous.parts)).slice(1) : [];
-        const bytes = Buffer.from(JSON.stringify(value));
-        check(bytes.length <= blockSize * 128);
-        const hashes = [];
-        for (let i = 0; i < bytes.length; i += blockSize) {
-            const block = bytes.subarray(i, i + blockSize);
-            const digest = createHash('sha256').update(block).digest('hex');
-            put.run(owner, digest, block, Date.now());
-            hashes.push(digest);
-        }
-        const result = execute(owner, { op: 'put', id, base, parts: [hashes, ...attachments] });
-        if ('version' in result && !result.conflict) return Number(result.version);
+        flush();
+        const result = publish(owner, id, base, () => [storeMetadata(owner, value), ...attachments]);
+        if (!result.conflict) return result.version;
     }
     function insertTask(owner: string, uuid: string, value: object) {
         check(saveTask(owner, uuid, value, 0) === 1);
     }
-    return { handle, taskRecords, insertTask, saveTask,
+    return { handle, taskRecords, insertTask, saveTask, recordingRecords, recordingDocuments, recordingAttachment, insertRecording,
         hasTask:(owner:string,id:string)=>!!get.get(owner,'task/'+id), close: () => db.close() };
 }
 

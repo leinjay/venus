@@ -1,20 +1,43 @@
-import AuthenticationServices
 import SwiftUI
 import UIKit
 
+private enum SigningExpiration {
+    static func earliest(in app: URL) -> Date? {
+        var bundles = [app]
+        for folder in ["PlugIns", "Watch"] {
+            let directory = app.appendingPathComponent(folder, isDirectory: true)
+            let children = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            bundles += (children ?? []).filter { $0.pathExtension == "appex" || $0.pathExtension == "app" }
+        }
+        return bundles.compactMap(expiration).min()
+    }
+
+    private static func expiration(in bundle: URL) -> Date? {
+        // The signed CMS envelope contains the provisioning profile as an XML property list.
+        let url = bundle.appendingPathComponent("embedded.mobileprovision")
+        guard let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<plist".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
+              let profile = try? PropertyListSerialization.propertyList(
+                  from: data[start.lowerBound..<end.upperBound], format: nil
+              ) as? [String: Any] else { return nil }
+        return profile["ExpirationDate"] as? Date
+    }
+}
+
 struct SettingsView: View {
-    let appleAccount: AppleAccountStore
     let page: AppNavigation.SettingsPage
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppSkin.storageKey) private var skin = AppSkin.classic.rawValue
     @ObservedObject private var registry = ModelRegistry.shared
-    private static let buildVersion: String = {
+    static let buildVersion: String = {
         guard let url = Bundle.main.url(forResource: "VenusBuildVersion", withExtension: "plist"),
               let data = try? Data(contentsOf: url),
               let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String],
               let version = values["Version"] else { return "—" }
         return version
     }()
+    static let signatureExpiration = SigningExpiration.earliest(in: Bundle.main.bundleURL)
 
     private var selectedSkin: AppSkin { AppSkin(rawValue: skin) ?? .classic }
     var body: some View {
@@ -39,6 +62,7 @@ struct SettingsView: View {
                 case .aliyun: AliyunSettingsView()
                 case .storage: AppStorageAnalysisView()
                 case .atlasRouting: AtlasRoutingSettingsView()
+                case .installations: InstallationView()
                 }
             }
         }
@@ -49,7 +73,6 @@ struct SettingsView: View {
     private var home: some View {
         List {
             RemoteAccountSection()
-            AppleAccountSection(account: appleAccount)
 
             Section("外观") {
                 Picker("皮肤", selection: $skin) {
@@ -88,6 +111,9 @@ struct SettingsView: View {
                 }
             }
             Section {
+                NavigationLink(value: SettingsRoute.installations) {
+                    InstallationLink()
+                }
                 NavigationLink(value: SettingsRoute.storage) {
                     Label("存储空间分析", systemImage: "internaldrive")
                 }
@@ -95,6 +121,15 @@ struct SettingsView: View {
                     Text(verbatim: Self.buildVersion).monospacedDigit().textSelection(.enabled)
                 } label: {
                     Text("版本号")
+                }
+                LabeledContent("签名到期时间") {
+                    if let expiration = Self.signatureExpiration {
+                        Text(expiration, format: .dateTime.year().month(.twoDigits).day(.twoDigits)
+                            .hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                            .monospacedDigit().textSelection(.enabled)
+                    } else {
+                        Text("无法读取")
+                    }
                 }
             }
             if let error = registry.storageError { Section { Text(error).foregroundStyle(.red) } }
@@ -349,43 +384,6 @@ struct WebSearchSettingsView: View {
             error = nil
         } catch {
             self.error = error.localizedDescription
-        }
-    }
-}
-
-private struct AppleAccountSection: View {
-    @ObservedObject var account: AppleAccountStore
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        Section("Apple 账户") {
-            if let profile = account.profile {
-                HStack(spacing: 12) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 42))
-                        .foregroundStyle(AppTheme.pine)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let name = profile.name {
-                            Text(name).font(.headline)
-                            Text("已通过 Apple 登录").font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text("已通过 Apple 登录")
-                        }
-                    }
-                }
-                Button("退出登录", role: .destructive, action: account.signOut)
-            } else if AppleAccountStore.isSignInEnabled {
-                SignInWithAppleButton(.signIn, onRequest: account.prepareSignIn, onCompletion: account.completeSignIn)
-                    .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                    .frame(height: 44)
-            } else {
-                Label("当前签名不支持 Apple 登录", systemImage: "person.crop.circle")
-                    .foregroundStyle(.secondary)
-            }
-            if let errorMessage = account.errorMessage {
-                Text(errorMessage).font(.footnote).foregroundStyle(.red)
-            }
         }
     }
 }

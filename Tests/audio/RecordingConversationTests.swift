@@ -89,6 +89,37 @@ final class RecordingConversationTests: XCTestCase {
         XCTAssertTrue(prompt.hasSuffix(template.instructions))
     }
 
+    func testRecordingCacheKeepsLatestSnapshotPerRecordingAndPreservesFollowUps() throws {
+        let recordingID = UUID()
+        let report = [RecordingAnalysisMessage(role: .user, text: "生成报告"),
+                      RecordingAnalysisMessage(role: .assistant, text: "旧结论")]
+        let previous = RecordingAnalysisArchive(recordingID: recordingID, title: "会议", recordingCreatedAt: .distantPast,
+                                                savedAt: Date(timeIntervalSince1970: 1), duration: 20,
+                                                transcript: "旧转写", messages: report)
+        var newer = previous
+        newer.id = UUID()
+        newer.savedAt = Date(timeIntervalSince1970: 2)
+        newer.transcript = "新转写"
+        let another = RecordingAnalysisArchive(recordingID: UUID(), title: "访谈", recordingCreatedAt: .distantPast,
+                                               duration: 10, transcript: "访谈", messages: report)
+        let legacy = try JSONDecoder().decode([RecordingAnalysisArchive].self, from: JSONEncoder().encode([previous, newer, another]))
+        let latest = RecordingAnalysisArchive.latest(legacy)
+        XCTAssertEqual(latest, [another.current, newer.current])
+        XCTAssertEqual(latest.last?.id, recordingID)
+        let replacement = [RecordingAnalysisMessage(role: .user, text: "重新生成"),
+                           RecordingAnalysisMessage(role: .assistant, text: "新结论")]
+        let followUp = [RecordingAnalysisMessage(role: .user, text: "谁负责？"),
+                        RecordingAnalysisMessage(role: .assistant, text: "小王")]
+        XCTAssertEqual(RecordingAnalysisArchive.cacheMessages(previous: newer, transcript: "新转写", turn: replacement,
+                                                               isReport: true), replacement)
+        XCTAssertEqual(RecordingAnalysisArchive.cacheMessages(previous: newer, transcript: "新转写", turn: followUp,
+                                                               isReport: false), report + followUp)
+        XCTAssertEqual(RecordingAnalysisArchive.cacheMessages(previous: previous, transcript: "新转写", turn: followUp,
+                                                               isReport: false), followUp)
+        XCTAssertEqual(RecordingAnalysisArchive.cacheMessages(previous: newer, transcript: "新转写", turn: [],
+                                                               isReport: false), [])
+    }
+
     func testNewAndLegacyRecordingRepliesRemainReadable() throws {
         var reply = RecordingAnalysisMessage(role: .assistant, text: "会议摘要")
         let old = try JSONEncoder().encode(reply)

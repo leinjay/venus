@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import WebKit
 
@@ -103,6 +104,8 @@ struct RemoteAccountSection: View {
 
 struct RemoteLoginView: View {
     @EnvironmentObject private var account: RemoteAccount
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var appleAccount: AppleAccountStore
     @State private var gateway = GatewayLogin()
     @State private var form = GatewayForm()
     @State private var pending: (RemoteAPI, RemoteProfile)?
@@ -162,6 +165,25 @@ struct RemoteLoginView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .surfaceCard(padding: 20)
                     .disabled(busy)
+                    if AppleAccountStore.isSignInEnabled, pending == nil, form.mode == .login {
+                        VStack(spacing: 8) {
+                            if let profile = appleAccount.profile {
+                                Text(profile.name ?? "已通过 Apple 登录")
+                                Button("退出 Apple 登录", role: .destructive, action: appleAccount.signOut)
+                            } else {
+                                SignInWithAppleButton(.signIn, onRequest: appleAccount.prepareSignIn) { result in
+                                    appleAccount.completeSignIn(result)
+                                    if case .success = result, appleAccount.profile != nil { close() }
+                                }
+                                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                                .frame(height: 44)
+                            }
+                            if let errorMessage = appleAccount.errorMessage {
+                                Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                            }
+                            hint("通过 Apple 登录后使用本机资料。同步和在线阅读需要登录 Venus Remotes。")
+                        }
+                    }
                     Button(action: close) {
                         Label("暂不登录，离线使用", systemImage: "iphone")
                             .font(.subheadline.weight(.medium)).foregroundStyle(AppTheme.pine)

@@ -200,8 +200,8 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             if FileManager.default.fileExists(atPath: RecordingStorage.analysisHistoryURL.path) {
                 do {
-                    analysisHistory = try JSONDecoder().decode([RecordingAnalysisArchive].self, from: Data(contentsOf: RecordingStorage.analysisHistoryURL))
-                        .sorted { $0.savedAt > $1.savedAt }
+                    let archives = try JSONDecoder().decode([RecordingAnalysisArchive].self, from: Data(contentsOf: RecordingStorage.analysisHistoryURL))
+                    analysisHistory = RecordingAnalysisArchive.latest(archives)
                 } catch {
                     analysisHistoryWritable = false
                     errorMessage = "分析缓存暂时无法读取：\(error.localizedDescription)"
@@ -1227,29 +1227,31 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
         analysisTemplates = updated
     }
 
-    func saveAnalysisArchive(for item: VoiceRecording, messages: [RecordingAnalysisMessage], replacing id: UUID?) throws -> RecordingAnalysisArchive {
+    func saveAnalysisArchive(for item: VoiceRecording, turn: [RecordingAnalysisMessage], isReport: Bool = false) throws -> RecordingAnalysisArchive {
+        guard let live = recording(item.id), live.analysisContext == item.analysisContext else {
+            throw ModelFailure("录音已删除或转写已更新。")
+        }
         let transcript = item.analysisContext.trimmingCharacters(in: .whitespacesAndNewlines)
         // An empty archive records an explicit clear, including for legacy recordings with a summary.
-        if !messages.isEmpty {
+        if !turn.isEmpty {
             guard !transcript.isEmpty else { throw ModelFailure("没有转写内容可保存。") }
-            guard messages.contains(where: { $0.role == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            guard turn.contains(where: { $0.role == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
                 throw ModelFailure("先生成至少一条分析回复，再保存本次记录。")
             }
         }
+        let previous = analysisHistory.first { $0.recordingID == item.id }
+        let messages = RecordingAnalysisArchive.cacheMessages(previous: previous, transcript: transcript,
+                                                               turn: turn, isReport: isReport)
         let archive = RecordingAnalysisArchive(
-            id: id ?? UUID(),
+            id: item.id,
             recordingID: item.id,
-            title: item.title,
+            title: live.title,
             recordingCreatedAt: item.createdAt,
             duration: item.duration,
             transcript: transcript,
             messages: messages
         )
-        let previous = analysisHistory
-        analysisHistory.removeAll { $0.id == archive.id }
-        analysisHistory.insert(archive, at: 0)
-        do { try persistAnalysisHistory() }
-        catch { analysisHistory = previous; throw error }
+        try replaceAnalysis(archive, for: item.id, notifyRemote: true)
         return archive
     }
 
@@ -1272,6 +1274,7 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         RemoteSync.rememberDeletion("audio/" + item.id.uuidString)
+        RemoteSync.rememberDeletion("analysis/" + item.id.uuidString)
         if analysisHistory != archives {
             do { try persistAnalysisHistory() } catch { errorMessage = error.localizedDescription }
         }
@@ -1344,13 +1347,17 @@ final class RecordingStore: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func applyRemoteAnalysis(_ value: RecordingAnalysisArchive?, id: UUID) throws {
+        try replaceAnalysis(value, for: id, notifyRemote: false)
+    }
+
+    private func replaceAnalysis(_ value: RecordingAnalysisArchive?, for id: UUID, notifyRemote: Bool) throws {
         let previous = analysisHistory
-        analysisHistory.removeAll { $0.id == id }
+        analysisHistory.removeAll { $0.recordingID == id }
         if let value {
             analysisHistory.append(value)
             analysisHistory.sort { $0.savedAt > $1.savedAt }
         }
-        do { try persistAnalysisHistory(notifyRemote: false) }
+        do { try persistAnalysisHistory(notifyRemote: notifyRemote) }
         catch { analysisHistory = previous; throw error }
     }
 

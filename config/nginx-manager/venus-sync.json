@@ -147,19 +147,20 @@
         "fields": {
           "id": "string",
           "recordingID": "string",
+          "savedAt": "number",
           "title": "string",
           "transcript": "string",
           "messages": "array"
         },
-        "identity": "id",
+        "identity": "recordingID",
         "attachments": "none"
       },
       "content": [
         {
-          "name": "分析归档",
+          "name": "最新分析缓存",
           "path": "messages",
           "form": "JSON array of RecordingAnalysisMessage",
-          "detail": "录音关联、转写快照和带时间的问答记录"
+          "detail": "每条录音一份缓存，记录键、id 和 recordingID 使用同一录音 UUID。新报告覆盖旧缓存，追问追加到当前报告。"
         }
       ]
     },

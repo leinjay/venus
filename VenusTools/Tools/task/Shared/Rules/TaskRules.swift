@@ -220,6 +220,15 @@ enum TaskRules {
         return result
     }
 
+    static func activationReminder(expiration: Date, timeZone: TimeZone = .current) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let previous = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: expiration)) else {
+            return nil
+        }
+        return calendar.date(bySettingHour: 20, minute: 0, second: 0, of: previous)
+    }
+
     static func validate(_ task: ReminderItem, among tasks: [ReminderItem], previous: ReminderItem? = nil) throws {
         let title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard previous?.title == task.title || (!title.isEmpty && title.count <= 100) else { throw TaskFailure("标题需要 1～100 个字符") }

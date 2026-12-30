@@ -2,6 +2,20 @@ import XCTest
 @testable import VenusTaskCore
 
 final class TaskRulesTests: XCTestCase {
+    func testActivationReminderUsesPreviousLocalCalendarDayAtEight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let expiration = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 14)))
+        let due = try XCTUnwrap(TaskRules.activationReminder(expiration: expiration, timeZone: calendar.timeZone))
+        XCTAssertEqual(calendar.dateComponents([.year, .month, .day, .hour, .minute], from: due),
+                       DateComponents(year: 2026, month: 3, day: 8, hour: 20, minute: 0))
+        var task = ReminderItem(title: "重新认证 Venus", dueAt: due)
+        task.installationReminder = "activation/test"
+        let restored = try JSONDecoder().decode(ReminderItem.self, from: JSONEncoder().encode(task))
+        XCTAssertEqual(restored.installationReminder, task.installationReminder)
+        XCTAssertEqual(restored.schedule.recurrence, .once)
+    }
+
     func testDependencyArrowStartsAtPrerequisiteEdgeAndPointsAtDependent() throws {
         let prerequisite = CGRect(x: 16, y: 16, width: 184, height: 96)
         let dependent = CGRect(x: 276, y: 148, width: 184, height: 96)

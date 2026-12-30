@@ -84,10 +84,14 @@ struct RemoteSync {
         func acknowledge(_ name: String) {
             if let token = deleted[name] { queue.acknowledge(name, token: token) }
         }
-        let names = try library.keys().union(versions.keys).union(checkpoints.keys).union(deleted.keys).filter {
-            index.preferences == true || !$0.hasPrefix("preference/")
-        }
         var result = Result()
+        let migration = try await migrateAnalyses(versions: versions, checkpoints: checkpoints, deleted: deleted)
+        result.pending += migration.deferred.count
+        let names = try library.keys().union(versions.keys).union(checkpoints.keys).union(deleted.keys).filter {
+            (index.preferences == true || !$0.hasPrefix("preference/")) &&
+                migration.legacy[$0] == nil && !migration.deferred.contains($0)
+        }
+        var completed = Set<String>()
         // Prioritize small changes over original audio. Each completed record survives cancellation.
         let ordered = names.sorted {
             if (deleted[$0] != nil) != (deleted[$1] != nil) { return deleted[$0] != nil }
@@ -107,6 +111,7 @@ struct RemoteSync {
                 switch plan {
                 case .unchanged:
                     if checkpoints[name]?.version == 0 && versions[name] == nil { try save(nil, for: name) }
+                    completed.insert(name)
                     acknowledge(name)
                     continue
                 case .publish(let base):
@@ -125,7 +130,9 @@ struct RemoteSync {
                     guard response.version == base, let parts = response.parts else { throw RemoteFailure.changed }
                     var data: Data?
                     if let first = parts.first { data = try await selected.metadata(first) }
-                    if data != local?.data {
+                    if case .analysis = key, let local, let data {
+                        next = try await resolveAnalysis(name: name, key: key, local: local, remote: data, version: base)
+                    } else if data != local?.data {
                         if let data {
                             try await archiveRemote(data, attachments: parts.dropFirst(), key: key, name: name, version: base, transfer: selected)
                             result.conflicts += 1
@@ -149,17 +156,22 @@ struct RemoteSync {
                     }
                     try Task.checkCancellation()
                     guard try library.read(key)?.fingerprint == fingerprint else { throw RemoteFailure.changed }
-                    if data != local?.data {
-                        if keep, let local {
-                            try archive(local, name: name)
-                            result.conflicts += 1
+                    if case .analysis = key, keep, let local, let data {
+                        next = try await resolveAnalysis(name: name, key: key, local: local, remote: data, version: version)
+                    } else {
+                        if data != local?.data {
+                            if keep, let local {
+                                try archive(local, name: name)
+                                result.conflicts += 1
+                            }
+                            try change.commit()
+                            if case .preference(let preference) = key { onPreferenceApplied(preference) }
                         }
-                        try change.commit()
-                        if case .preference(let preference) = key { onPreferenceApplied(preference) }
+                        next = SyncCheckpoint(version: version, fingerprint: try library.read(key)?.fingerprint)
                     }
-                    next = SyncCheckpoint(version: version, fingerprint: try library.read(key)?.fingerprint)
                 }
                 try save(next, for: name)
+                completed.insert(name)
                 acknowledge(name)
             } catch RemoteFailure.expired {
                 throw RemoteFailure.expired
@@ -173,7 +185,80 @@ struct RemoteSync {
             }
             await Task.yield()
         }
+        // A failed or interrupted replacement must leave the old remote snapshot readable.
+        for (name, target) in migration.legacy {
+            try Task.checkCancellation()
+            guard completed.contains(target), let base = versions[name] else { continue }
+            do {
+                let version = try await transfer.publish(nil, key: name, base: base)
+                try save(SyncCheckpoint(version: version, fingerprint: nil), for: name)
+                acknowledge(name)
+            } catch RemoteFailure.expired {
+                throw RemoteFailure.expired
+            } catch {
+                try Task.checkCancellation()
+                result.pending += 1
+            }
+        }
         return result
+    }
+
+    private func migrateAnalyses(versions: [String: Int], checkpoints: [String: SyncCheckpoint],
+                                 deleted: [String: String]) async throws -> (legacy: [String: String], deferred: Set<String>) {
+        var legacy: [String: String] = [:]
+        var deferred = Set<String>()
+        // Old archive IDs have no matching audio key. Resolve them before publishing the current snapshot.
+        for (name, version) in versions where name.hasPrefix("analysis/") {
+            let audioKey = "audio/" + name.dropFirst("analysis/".count)
+            guard versions[audioKey] == nil, checkpoints[name] != SyncCheckpoint(version: version, fingerprint: nil) else {
+                continue
+            }
+            try Task.checkCancellation()
+            do {
+                guard case .analysis(let id) = try RemoteKey(name), library.audio.recording(id) == nil else { continue }
+                let response = try await transfer.call(.init(op: "get", id: name))
+                guard response.version == version, let parts = response.parts, parts.count <= 1 else {
+                    throw RemoteFailure.changed
+                }
+                guard let hashes = parts.first else { continue }
+                let data = try await transfer.metadata(hashes)
+                let archive = try JSONDecoder().decode(RecordingAnalysisArchive.self, from: data)
+                guard archive.id == id else { throw RemoteFailure.invalid }
+                guard archive.recordingID != id else { continue }
+                let target = "analysis/" + archive.recordingID.uuidString
+                if versions[target] == nil, deleted[target] == nil, deleted["audio/" + archive.recordingID.uuidString] == nil {
+                    let current = library.audio.analysisHistory.first { $0.recordingID == archive.recordingID }
+                    if archive.savedAt > (current?.savedAt ?? .distantPast) {
+                        try library.audio.applyRemoteAnalysis(archive.current, id: archive.recordingID)
+                    }
+                }
+                legacy[name] = target
+            } catch RemoteFailure.expired {
+                throw RemoteFailure.expired
+            } catch {
+                try Task.checkCancellation()
+                deferred.insert(name)
+            }
+        }
+        return (legacy, deferred)
+    }
+
+    // Concurrent generation and first sync can both present two complete snapshots.
+    // Keep the newest cache in the same slot, without creating a second archive.
+    private func resolveAnalysis(name: String, key: RemoteKey, local: RemoteRecord, remote: Data,
+                                 version: Int) async throws -> SyncCheckpoint {
+        guard case .analysis(let id) = key else { throw RemoteFailure.invalid }
+        let incoming = try JSONDecoder().decode(RecordingAnalysisArchive.self, from: remote)
+        guard incoming.recordingID == id, incoming.id == id else { throw RemoteFailure.invalid }
+        let existing = try JSONDecoder().decode(RecordingAnalysisArchive.self, from: local.data)
+        try Task.checkCancellation()
+        guard try library.read(key)?.fingerprint == local.fingerprint else { throw RemoteFailure.changed }
+        if existing.savedAt > incoming.savedAt {
+            let published = try await transfer.publish(local, key: name, base: version)
+            return SyncCheckpoint(version: published, fingerprint: local.fingerprint)
+        }
+        if local.data != remote { try library.audio.applyRemoteAnalysis(incoming, id: id) }
+        return SyncCheckpoint(version: version, fingerprint: try library.read(key)?.fingerprint)
     }
 
     private func archiveRemote(_ data: Data, attachments: ArraySlice<[String]>, key: RemoteKey,

@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
-enum SettingsRoute: Hashable { case models, gpt, aliyun, storage, atlasRouting }
+enum SettingsRoute: Hashable { case models, gpt, aliyun, storage, atlasRouting, installations }
 
 @MainActor
 final class AppNavigation: ObservableObject {
@@ -86,6 +86,7 @@ struct ContentView: View {
     @StateObject private var recordingStore = RecordingStore()
     @StateObject private var appleAccount = AppleAccountStore()
     @StateObject private var remote = RemoteAccount()
+    @StateObject private var installations = InstallationCenter()
     @StateObject private var atlas = AtlasStore()
     @State private var miniPlayerPosition = UnitPoint(x: 1, y: 0.70)
     @State private var wasInBackground = false
@@ -111,15 +112,19 @@ struct ContentView: View {
         }
         .onChange(of: skin, initial: true) { _, value in AppTheme.apply(value) }
         .sheet(item: $navigation.settings, onDismiss: navigation.settingsDismissed) { page in
-            SettingsView(appleAccount: appleAccount, page: page)
-                .fullScreenCover(isPresented: $remote.showLogin) { RemoteLoginView() }
+            SettingsView(page: page)
+                .fullScreenCover(isPresented: $remote.showLogin) { RemoteLoginView(appleAccount: appleAccount) }
         }
         .fullScreenCover(isPresented: Binding(
             get: { remote.showLogin && navigation.settings == nil },
             set: { remote.showLogin = $0 }
-        )) { RemoteLoginView() }
+        )) { RemoteLoginView(appleAccount: appleAccount) }
         .modifier(MCPLinkHandler(account: remote))
         .environmentObject(remote)
+        .environmentObject(installations)
+        .task(id: remote.sessionID) {
+            await installations.observe(account: remote, tasks: reminderStore)
+        }
         .task(id: remote.sessionID) {
             if let reader = remote.reader { try? await reader.loadProfile() }
         }
@@ -129,6 +134,7 @@ struct ContentView: View {
             .receive(on: RunLoop.main)) { _ in remote.preferencesChanged() }
         .onChange(of: scenePhase == .active, initial: true) { _, active in
             remote.setActive(active, library: RemoteLibrary(tasks: reminderStore, audio: recordingStore))
+            if active { installations.checkActivation(tasks: reminderStore) }
         }
         .background(KeyboardOutsideTap().allowsHitTesting(false))
         .environmentObject(navigation)

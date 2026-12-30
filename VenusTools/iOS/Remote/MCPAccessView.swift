@@ -90,6 +90,8 @@ struct MCPAccessView: View {
                         Section {
                             Label("查询任务，包括已完成任务和正文", systemImage: "magnifyingglass")
                             Label("添加任务，包括设置提醒", systemImage: "plus.circle")
+                            Label("读取全部已同步录音、文字和分析材料", systemImage: "waveform")
+                            Label("添加录音原件", systemImage: "plus.circle")
                             Toggle("允许修改已有任务，包括完成状态", isOn: $allowEdit)
                             Text("授权有效期 90 天，可随时撤销。仅在你发起了本次连接，且核对码和 Agent 显示的一致时授权。")
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -105,6 +107,8 @@ struct MCPAccessView: View {
                     Button("扫一扫", systemImage: "qrcode.viewfinder") { scanning = true; message = "" }
                     if let grants {
                         Section("已授权客户端") {
+                            Text("已授权客户端可读取拾音录音、文字和分析材料，并添加录音原件。")
+                                .font(.footnote).foregroundStyle(.secondary)
                             if grants.isEmpty { Text("暂无有效授权").foregroundStyle(.secondary) }
                             ForEach(grants) { grant in
                                 VStack(alignment: .leading, spacing: 6) {
@@ -124,7 +128,7 @@ struct MCPAccessView: View {
                 }
             }
             .disabled(busy)
-            .navigationTitle(scanning ? "扫一扫" : link == nil ? "MCP 授权" : "连接 Venus 庶务")
+            .navigationTitle(scanning ? "扫一扫" : link == nil ? "MCP 授权" : "连接 Venus MCP")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() }.disabled(busy) }
             .confirmationDialog(editing?.canEdit == true ? "关闭后仍可查询和添加任务。" : "允许此客户端修改已有任务，包括正文、提醒和完成状态？", isPresented: Binding(
@@ -135,7 +139,7 @@ struct MCPAccessView: View {
                 }
                 Button("取消", role: .cancel) {}
             }
-            .confirmationDialog("撤销后，该客户端将不能再访问任务。", isPresented: Binding(
+            .confirmationDialog("撤销后，该客户端将不能再访问庶务和拾音。", isPresented: Binding(
                 get: { revoke != nil }, set: { if !$0 { revoke = nil } }
             ), titleVisibility: .visible, presenting: revoke) { grant in
                 Button("撤销授权", role: .destructive) { Task { await perform("revoke", id: grant.id) } }
@@ -154,7 +158,7 @@ struct MCPAccessView: View {
     private func read(_ value: String) {
         guard scanning else { return }
         guard let found = MCPLink(value.trimmingCharacters(in: .whitespacesAndNewlines), origin: RemoteAPI.origin) else {
-            message = "请扫描 Venus 庶务的授权二维码。"
+            message = "请扫描 Venus MCP 的授权二维码。"
             return
         }
         scanning = false
